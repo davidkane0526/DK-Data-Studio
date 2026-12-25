@@ -79,7 +79,7 @@ test('new evidence retry is bounded and only an actual stale UIA exception is re
  assert.match(ui,/try\{StockWorkspaceEvidenceOnce\}catch\{if\(!\(StockTransient \$_\)\)\{throw\}\}/);
  assert.match(ui,/if\(!\$e\)\{Start-Sleep -Milliseconds 200;continue\}/);
  assert.match(ui,/STOCK_DKTS_ERROR='\+\$Action\+':'\+\$phase\+':'\+\$kind\+':line='\+\$line/);
- const failure=ui.slice(ui.lastIndexOf('catch{'));
+ const failure=ui.slice(ui.lastIndexOf("\ncatch{\n $kind='other'"));
  assert.doesNotMatch(failure,/\.Message|ScriptStackTrace|Out-String|\.Name/);
  assert.match(failure,/\$line -lt 0 -or \$line -gt 10000/);
 });
@@ -115,7 +115,7 @@ test('normal close only discards the exact single disposable fresh project after
  assert.match(close,/dkds-stock-external-proof-\[a-f0-9\]\{32\}/);
  assert.match(close,/Get-Process -Id \$OwnerPid/);assert.match(close,/StartTime.ToUniversalTime\(\) -ne \$originalStart/);
  assert.doesNotMatch(close,/InvokePattern|Stop-Process|taskkill|closeCurrentWindow|\.Kill\(/);
- const stop=source.slice(source.indexOf('async function stop(input)'),source.indexOf('async function delay('));
+ const stop=source.slice(source.indexOf('async function stopDiscardFixture(input)'),source.indexOf('function savedProjectBytes('));
  assert.match(stop,/native\(input,'StockCloseWindow',\['-Profile',profile\]\)/);
  assert.match(stop,/assert.equal\(result.code,0,'Stock host did not close normally'\)/);
  assert.match(stop,/STOCK_DKTS_CLOSE=exit-timeout/);assert.doesNotMatch(stop,/child.kill|force/i);
@@ -147,4 +147,44 @@ test('actual PowerShell close metadata normalizer accepts only precise disposabl
  ].join('\n');
  const result=require('node:child_process').spawnSync('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',ps],{encoding:'utf8',timeout:10000});
  assert.equal(result.status,0,'actual PowerShell normalization test failed');assert.equal(result.stdout.trim(),'exact-close-meta-pass');
+});
+
+test('ordinary stock proof chooses real Save As to strictly new disposable files and never invokes the old discard helper',()=>{
+ const save=source.slice(source.indexOf('async function saveAndStop('),source.indexOf('async function delay('));
+ assert.match(save,/assert\(!fs.existsSync\(target\),'Disposable Save As target already exists'\)/);
+ assert.match(save,/native\(input,'StockSaveProject'\);native\(input,'StockSavePicker',\['-Profile',target\]\)/);
+ assert.match(save,/native\(input,'StockInspectSaved',\['-Profile',target\]\)/);
+ assert.match(save,/native\(input,'StockCloseClean',\['-Profile',target\]\)/);
+ assert.match(save,/savedProjectBytes\(target\)\.equals\(bytes\)/);
+ assert.match(save,/assert.equal\(result.code,0,'Saved stock host did not close normally'\)/);
+ const main=source.slice(source.indexOf('(async()=>{',source.indexOf('async function delay(')));
+ assert.match(main,/saveAndStop\(input,'before-restart'\)/);assert.match(main,/saveAndStop\(input,'after-restart'\)/);
+ assert.match(main,/savedProjectBytes\(firstSaved.target\)\.equals\(firstSaved.bytes\)/);
+ assert.doesNotMatch(main,/stopDiscardFixture|StockCloseWindow|不保存退出/);
+ assert.match(ui,/StockCloseTab\)\{return \$true\}[\s\S]*StockClick \{StockSaveToolbar\}[\s\S]*StockClick \{StockSaveAsControl\}/);
+ assert.match(ui,/names -cnotcontains '未命名项目'/);assert.match(ui,/StockSavePickerRoot[\s\S]*@\('Save As','另存为'\)/);
+ assert.match(ui,/StockSaveExactNewProject\(\$root,\$dialog,\$edit,\[uint32\]\$OwnerPid,\$target\)/);
+ const clean=ui.slice(ui.indexOf('function StockCloseClean{'),ui.indexOf("$script:StockPhase='dispatch'",ui.indexOf('function StockCloseClean{')));
+ assert.match(clean,/StockInspectSaved[\s\S]*StockClick \{StockOneButton @\('关闭窗口'\)\}/);assert.doesNotMatch(clean,/StockCloseFixture|不保存退出|Stop-Process/);
+ const native=fs.readFileSync(path.join(__dirname,'fixtures/stock-dkts-external/native-save.cs'),'utf8');
+ assert.match(native,/GetDlgCtrlID\(h\)!=1001/);assert.match(native,/Caption\(combo,true\)!="ComboBox"\|\|GetDlgCtrlID\(combo\)!=0/);
+ assert.match(native,/StockSaveComboInfo\(combo,ref info\)&&info.Combo==combo&&info.Edit==h/);
+ assert.match(native,/Owner|GetWindow\(dialog,4\)==root/);
+ assert.match(native,/GetDlgCtrlID\(h\)!=1/);assert.match(native,/StockSaveFocus/);assert.match(native,/SendMessageTimeout\(edit,0x000D/);
+ assert.match(native,/StockSaveTextMatches\(edit,fixture\)&&!System.IO.File.Exists\(fixture\)/);
+ assert.match(native,/WindowFromPoint\(p\)==button&&StockSaveButton\(root,dialog,pid\)==button/);
+ assert.doesNotMatch(native,/SendKeys|InvokePattern|Runtime\.evaluate/);
+});
+test('actual saved-project byte validation rejects any measurement artifact, wrong schema or aliased output',()=>{
+ const a=source.indexOf('function savedProjectBytes(target)'),b=source.indexOf('async function saveAndStop(',a);
+ const root=path.resolve('synthetic-stock-proof'),target=path.join(root,'stock-before-restart.dkds.json');
+ const sample={format:'dk-data-studio-project',schemaVersion:3,dataModel:{artifacts:[]},plugins:{},host:{projectId:'fixture-only'}};
+ let value=sample,link=false,alias=target;
+ const fs={lstatSync:()=>({isFile:()=>true,isSymbolicLink:()=>link,size:100}),realpathSync:{native:()=>alias},readFileSync:()=>Buffer.from(JSON.stringify(value))};
+ const read=vm.runInNewContext(source.slice(a,b)+';savedProjectBytes',{assert,path,root,fs});
+ assert.deepEqual(JSON.parse(read(target)),sample);
+ value={...sample,dataModel:{artifacts:[{id:'raw'}]}};assert.throws(()=>read(target),/must not contain acquired measurement data/);
+ value={...sample,schemaVersion:2};assert.throws(()=>read(target));
+ value=sample;link=true;assert.throws(()=>read(target),/Unexpected disposable project file/);
+ link=false;alias=path.join(root,'other.dkds.json');assert.throws(()=>read(target),/Unexpected disposable project file/);
 });

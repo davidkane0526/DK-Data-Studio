@@ -413,6 +413,113 @@ function StockCloseFixture{
  StockCloseDiagnostic $singleTab $e
  throw 'Normal stock close did not exit or present exact disposable disposition.'
 }
+function StockSaveTarget([string]$pathValue,[bool]$mustBeNew){
+ $target=[IO.Path]::GetFullPath($pathValue);$dir=[IO.Path]::GetDirectoryName($target)
+ $name=[IO.Path]::GetFileName($target)
+ if($name -cnotin @('stock-before-restart.dkds.json','stock-after-restart.dkds.json') -or
+  [IO.Path]::GetDirectoryName($dir) -ine [IO.Path]::GetFullPath($env:RUNNER_TEMP) -or
+  [IO.Path]::GetFileName($dir) -cnotmatch '^dkds-stock-external-proof-[a-f0-9]{32}$'){throw 'Invalid disposable project save destination.'}
+ $item=Get-Item -LiteralPath $dir
+ if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Invalid disposable project save directory.'}
+ if($mustBeNew){
+  if(Test-Path -LiteralPath $target){throw 'Disposable Save As refuses existing file.'}
+ }else{
+  $file=Get-Item -LiteralPath $target
+  if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -lt 1){throw 'Invalid saved disposable project file.'}
+ }
+ return $target
+}
+function StockSaveToolbar{
+ $matches=@(StockButtons @('保存','Save'))
+ $exact=@($matches|Where-Object {$_.Current.AutomationId -ceq 'saveProjectBtn'})
+ if($exact.Count -gt 1){throw 'Ambiguous exact project save toolbar.'}
+ if($exact.Count -eq 1){return $exact[0]}
+ $unnamed=@($matches|Where-Object {!$_.Current.AutomationId})
+ if($unnamed.Count -gt 1){throw 'Ambiguous exact project save toolbar.'}
+ if($unnamed.Count -eq 1){return $unnamed[0]}
+}
+function StockSaveAsControlOnce{
+ $heads=@(StockNodes (StockRoot)|Where-Object {([string]$_.Current.Name).Trim() -ceq '保存项目' -and $_.Current.ControlType -ne [Windows.Automation.ControlType]::Button})
+ $answers=@()
+ foreach($head in $heads){
+  $scope=$head
+  for($i=0;$i -lt 8 -and $scope;$i++){
+   $desc=@($scope.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
+   if($desc.Count -gt 160){break}
+   $owned=@($desc|Where-Object {(Is-StockProcess $_.Current.ProcessId) -and !$_.Current.IsOffscreen})
+   $names=@($owned|ForEach-Object {([string]$_.Current.Name).Trim()})
+   $current=@($owned|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -ceq '保存当前'})
+   $saveAs=@($owned|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -ceq '另存为'})
+   $cancel=@($owned|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -ceq '取消'})
+   if($names -ccontains '保存项目' -and $current.Count -eq 1 -and $saveAs.Count -eq 1 -and $cancel.Count -eq 1){
+    if($names -cnotcontains '未命名项目'){throw 'Save As is not the exact unsaved disposable project.'}
+    $answers+=,$saveAs[0];break
+   }
+   $scope=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($scope)
+  }
+ }
+ if($answers.Count){
+  $unique=@($answers|ForEach-Object {($_.GetRuntimeId()-join ',')}|Select-Object -Unique)
+  if($unique.Count -ne 1){throw 'Ambiguous exact disposable Save As choice.'}
+  return $answers[0]
+ }
+}
+function StockSaveAsControl{
+ try{StockSaveAsControlOnce}catch{if(!(StockTransient $_)){throw}}
+}
+function StockSaveProject{
+ $script:StockPhase='save-fresh-tab'
+ $null=StockAwait {if(StockCloseTab){return $true}} 5
+ $script:StockPhase='save-toolbar'
+ StockClick {StockSaveToolbar}
+ $script:StockPhase='save-choice'
+ StockClick {StockSaveAsControl}
+}
+function StockSavePickerRoot{
+ $dialogs=@(foreach($title in @('Save As','另存为')){[FollowerNativeInput]::Roots([uint32]$OwnerPid,$title,$root)})
+ if($dialogs.Count -gt 1){throw 'Ambiguous parented Save As dialogs.'}
+ if($dialogs.Count -eq 1){return $dialogs[0]}
+}
+function StockSavePicker{
+ $script:StockPhase='save-path'
+ $target=StockSaveTarget $Profile $true
+ $script:StockPhase='save-picker-root'
+ $dialog=StockAwait {StockSavePickerRoot} 30
+ $script:StockPhase='save-picker-edit'
+ [FollowerNativeInput]::FocusOwned($dialog,[uint32]$OwnerPid)
+ $edit=StockAwait {
+  $now=StockSavePickerRoot
+  if($now -ne $dialog){throw 'Exact parented Save As changed.'}
+  $hwnd=[FollowerNativeInput]::StockSaveFilenameEdit($root,$dialog,[uint32]$OwnerPid)
+  if($hwnd -ne [IntPtr]::Zero){return $hwnd}
+ } 15
+ $script:StockPhase='save-native'
+ [FollowerNativeInput]::StockSaveExactNewProject($root,$dialog,$edit,[uint32]$OwnerPid,$target)
+}
+function StockSavedTabOnce([string]$wanted){
+ $lists=@(StockNodes (StockRoot)|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Tab -and
+  ($_.Current.AutomationId -ceq 'projectTabs' -or $_.Current.Name -ceq '项目')})
+ if($lists.Count -ne 1){return $false}
+ $tabs=@(StockNodes $lists[0] $true 80|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::TabItem})
+ return ($tabs.Count -eq 1 -and ([string]$tabs[0].Current.Name).Trim() -ceq $wanted)
+}
+function StockSavedTab([string]$wanted){
+ try{return (StockSavedTabOnce $wanted)}catch{if(!(StockTransient $_)){throw};return $false}
+}
+function StockInspectSaved{
+ $script:StockPhase='save-readback'
+ $target=StockSaveTarget $Profile $false
+ $wanted=[IO.Path]::GetFileName($target) -replace '\.dkds\.json$',''
+ $null=StockAwait {if(StockSavedTab $wanted){return $true}} 20
+}
+function StockCloseClean{
+ $script:StockPhase='clean-close-tab'
+ StockInspectSaved
+ $script:StockPhase='clean-close-window'
+ StockClick {StockOneButton @('关闭窗口')}
+ # No disposition path: normal orderly close or proof fails. A dirty project
+ # confirmation is never answered here; preserved on-disk fixture stays intact.
+}
 $script:StockPhase='dispatch'
 Write-Output ('STOCK_DKTS_ACTION='+$Action+':begin')
 try{
@@ -426,6 +533,10 @@ switch -CaseSensitive ($Action){
  'StockRefresh' {StockClick {StockOneButton @('刷新插件目录')};Write-Output 'STOCK_DKTS_REFRESH=physical';exit 0}
  'StockInspectResource' {if(StockResource){Write-Output 'STOCK_DKTS_RESOURCE=not-local'}else{Write-Output 'STOCK_DKTS_RESOURCE=pending'};exit 0}
  'StockCloseWindow' {StockCloseFixture;exit 0}
+ 'StockSaveProject' {StockSaveProject;Write-Output 'STOCK_DKTS_SAVE=physical-save-as-choice';exit 0}
+ 'StockSavePicker' {StockSavePicker;Write-Output 'STOCK_DKTS_SAVE=exact-native-new-file';exit 0}
+ 'StockInspectSaved' {StockInspectSaved;Write-Output 'STOCK_DKTS_SAVE=exact-renamed-saved-tab';exit 0}
+ 'StockCloseClean' {StockCloseClean;Write-Output 'STOCK_DKTS_CLOSE=physical-clean-close';exit 0}
 }
 }
 catch{
@@ -436,9 +547,10 @@ catch{
  elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
  elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
  $phase=$script:StockPhase
- if($phase -cnotin @('dispatch','super-card','super-selector','super-await','super-reopen','workspace-initial','workspace-return','workspace-await','workspace-overflow','offline-await','close-profile','close-tab','close-window','close-await','close-disposition')){$phase='unknown'}
+ if($phase -cnotin @('dispatch','super-card','super-selector','super-await','super-reopen','workspace-initial','workspace-return','workspace-await','workspace-overflow','offline-await','close-profile','close-tab','close-window','close-await','close-disposition','save-fresh-tab','save-toolbar','save-choice','save-path','save-picker-root','save-picker-edit','save-native','save-readback','clean-close-tab','clean-close-window')){$phase='unknown'}
  $line=[int]$_.InvocationInfo.ScriptLineNumber
  if($line -lt 0 -or $line -gt 10000){$line=0}
+ if($Action -ceq 'StockSavePicker' -and $root){try{Write-Output ('STOCK_DKTS_SAVE_DIAGNOSTIC='+[FollowerNativeInput]::StockSaveShape($root,[uint32]$OwnerPid))}catch{}}
  Write-Output ('STOCK_DKTS_ERROR='+$Action+':'+$phase+':'+$kind+':line='+$line)
  exit 1
 }

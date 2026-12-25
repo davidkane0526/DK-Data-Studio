@@ -68,10 +68,10 @@ async function stagePublic(){
 }
 function inputScript(){
  let base=read('scripts/tauri-project-follower-native-input.ps1');
- base=one(base,"[ValidateSet('FocusOwner','Click','CancelShare','ConfirmShare','VerifyDebugListener')]","[ValidateSet('StockOpenManager','ClickPluginInstall','PickHotZip','ConfirmStockZip','StockInspectCard','StockInspectSuperCard','StockSelectSuper','StockInspectWorkspace','StockInspectOffline','StockRefresh','StockInspectResource','StockCloseWindow')]");
+ base=one(base,"[ValidateSet('FocusOwner','Click','CancelShare','ConfirmShare','VerifyDebugListener')]","[ValidateSet('StockOpenManager','ClickPluginInstall','PickHotZip','ConfirmStockZip','StockInspectCard','StockInspectSuperCard','StockSelectSuper','StockInspectWorkspace','StockInspectOffline','StockRefresh','StockInspectResource','StockCloseWindow','StockSaveProject','StockSavePicker','StockInspectSaved','StockCloseClean')]");
  const start=base.indexOf("if($Action -eq 'VerifyDebugListener'){"),after=base.indexOf('Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',start);
  assert(start>=0&&after>start);base=base.slice(0,start)+base.slice(after);
- base=one(base,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n'+read('scripts/tauri-route-proof-confirm.cs')+'\n'+read('scripts/tauri-pulse-proof-manager.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
+ base=one(base,'  private const int MaxDepth=5,MaxRows=32;',read('scripts/tauri-hot-proof-picker.cs')+'\n'+read('tests/fixtures/stock-dkts-external/native-save.cs')+'\n'+read('scripts/tauri-route-proof-confirm.cs')+'\n'+read('scripts/tauri-pulse-proof-manager.cs')+'\n  private const int MaxDepth=5,MaxRows=32;');
  const rootAt=base.indexOf("$roots=@([FollowerNativeInput]::Roots([uint32]$OwnerPid,'DKDS Disposable LAN Witness',[IntPtr]::Zero))");
  assert(rootAt>=0);base=base.slice(0,rootAt)+
   "$rootDeadline=[DateTime]::UtcNow.AddSeconds(45)\ndo{\n  $roots=@([FollowerNativeInput]::Roots([uint32]$OwnerPid,'DK Data Studio (Tauri preview)',[IntPtr]::Zero))\n  if($roots.Count -gt 1){throw 'Duplicate stock app roots.'}\n  if($roots.Count -eq 1){break}\n  Start-Sleep -Milliseconds 150\n}while([DateTime]::UtcNow -lt $rootDeadline)\nif($roots.Count -ne 1){throw 'Exact stock app root absent.'}\n$root=$roots[0]\n";
@@ -139,7 +139,7 @@ function native(input,action,args=[]){
  try{return command('pwsh',['-NoLogo','-NoProfile','-File',input,'-OwnerPid',String(child.pid),'-Action',action,...args],{timeout:100000,echo:true});}
  catch(error){throw Error('Stock native action failed: '+action+'; '+error.message);}
 }
-async function stop(input){
+async function stopDiscardFixture(input){
  const receipt=native(input,'StockCloseWindow',['-Profile',profile]);
  const closeRows=receipt.trim().split(/\r?\n/).filter(row=>row==='STOCK_DKTS_CLOSE=normal-exit'||row==='STOCK_DKTS_CLOSE=discard-fresh-single-tab');
  assert.equal(closeRows.length,1,'Expected exact ordinary close disposition receipt');
@@ -149,6 +149,36 @@ async function stop(input){
  if(!result){console.log('STOCK_DKTS_CLOSE=exit-timeout');throw Error('Normal stock close timed out after disposition');}
  assert.equal(result.code,0,'Stock host did not close normally');
  console.log('STOCK_DKTS_CLOSE=verified-exit-zero');child=null;closed=null;
+}
+function savedProjectBytes(target){
+ assert(['stock-before-restart.dkds.json','stock-after-restart.dkds.json'].includes(path.basename(target))&&path.dirname(target)===root,'Invalid disposable project path');
+ const file=fs.lstatSync(target);
+ assert(file.isFile()&&!file.isSymbolicLink()&&fs.realpathSync.native(target).toLowerCase()===path.resolve(target).toLowerCase()&&file.size>0&&file.size<=10*1024*1024,'Unexpected disposable project file');
+ const bytes=fs.readFileSync(target),project=JSON.parse(bytes);
+ assert.equal(project.format,'dk-data-studio-project');assert.equal(project.schemaVersion,3);
+ assert(Array.isArray(project.dataModel?.artifacts),'Actual project Artifact model absent');
+ assert.equal(project.dataModel.artifacts.length,0,'Disposable stock proof must not contain acquired measurement data');
+ assert(project.plugins&&typeof project.plugins==='object'&&!Array.isArray(project.plugins));
+ assert.equal(typeof project.host?.projectId,'string');assert(project.host.projectId.length>0);
+ return bytes;
+}
+async function saveAndStop(input,stage){
+ assert(['before-restart','after-restart'].includes(stage));
+ const target=path.join(root,'stock-'+stage+'.dkds.json');assert(!fs.existsSync(target),'Disposable Save As target already exists');
+ native(input,'StockSaveProject');native(input,'StockSavePicker',['-Profile',target]);
+ const until=Date.now()+20000;while(!fs.existsSync(target)&&Date.now()<until)await delay(200);
+ const bytes=savedProjectBytes(target);
+ native(input,'StockInspectSaved',['-Profile',target]);
+ console.log('STOCK_DKTS_SAVE=canonical-new-project-no-measurements');
+ const receipt=native(input,'StockCloseClean',['-Profile',target]);assert(receipt.includes('STOCK_DKTS_CLOSE=physical-clean-close'),'Exact clean close receipt absent');
+ let timer,result;
+ try{result=await Promise.race([closed,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),35000);})]);}
+ finally{clearTimeout(timer);}
+ if(!result){console.log('STOCK_DKTS_CLOSE=clean-exit-timeout');throw Error('Clean stock close timed out');}
+ assert.equal(result.code,0,'Saved stock host did not close normally');
+ assert(savedProjectBytes(target).equals(bytes),'Saved disposable project changed during close');
+ console.log('STOCK_DKTS_CLOSE=verified-saved-exit-zero');child=null;closed=null;
+ return {target,bytes};
 }
 async function delay(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
 (async()=>{
@@ -166,7 +196,7 @@ async function delay(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
   selected(installed,'after-install');
   native(input,'StockSelectSuper');
   native(input,'StockInspectWorkspace');
-  await stop(input);selected(installed,'after-close');
+  const firstSaved=await saveAndStop(input,'before-restart');selected(installed,'after-close');
   // Exact ordinary startup of the approved persisted external workbench.
   start();
   native(input,'StockInspectOffline');
@@ -181,7 +211,8 @@ async function delay(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
   }while(Date.now()<deadline);
   assert(resource,'Actual stock KULT not-local UI status not observed');
   selected(installed,'after-restart');
-  await stop(input);
+  assert(savedProjectBytes(firstSaved.target).equals(firstSaved.bytes),'Saved first disposable project changed across restart');
+  await saveAndStop(input,'after-restart');
   console.log('PASS stock external .273 exact approved ZIP, active main SUPER, normal restart, offline UI and not-local host resource status; no instrument operation.');
  }finally{
   if(child&&child.exitCode===null){child.kill();await Promise.race([closed.catch(()=>{}),delay(5000)]);}
