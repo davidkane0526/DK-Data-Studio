@@ -1,0 +1,39 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{createHash}=require('node:crypto');
+const ROOT=path.resolve(__dirname,'..'),dir=path.join(__dirname,'fixtures');
+const source=fs.readFileSync(path.join(dir,'prove-electron-generated-approval.cjs'),'utf8');
+const ui=fs.readFileSync(path.join(dir,'electron-generated-approval-native.ps1'),'utf8');
+const {normalizePluginPackage}=require('../desktop/plugin-package'),{writePluginPackage,readPluginPackageBytes}=require('../desktop/plugin-package-reader');
+const ID='org.example.generated-approval-proof',sha=b=>createHash('sha256').update(b).digest('hex');
+test('actual deterministic canonical baseline and generated candidate leave no private or mutable capabilities',()=>{
+ const a=source.indexOf('function model(version){'),b=source.indexOf('const old=model(',a);assert(a>=0&&b>a);
+ const model=vm.runInNewContext(source.slice(a,b)+';model',{normalizePluginPackage,ID});
+ const expected=[['1.0.0','ca9b0db339145bff1782c1376d6cbe61d5f656c58c2fe2f19c66d075942f4fc5'],['1.0.1','b678dd4a5fa94de69d8a9c94523af1afe0ec4432287d28fb696777570b7bb82d']];
+ for(const [version,digest] of expected){
+  const modelValue=model(version),raw=writePluginPackage(modelValue),view=readPluginPackageBytes(raw);
+  assert.equal(raw.length,1105);assert.equal(sha(raw),digest);assert.equal(view.manifest.id,ID);assert.equal(view.manifest.version,version);
+  assert.equal(view.manifest.requiresCore.length,0);assert.deepEqual(view.files,modelValue.files);
+  assert(writePluginPackage({...modelValue,installedAt:'2026-01-01T00:00:00Z',generatedBy:'native-reviewed-generated'}).equals(raw));
+ }
+});
+test('actual ordinary synthetic raw/derived model uses signed values and preserves lineage',()=>{
+ const a=source.indexOf('function synthetic(){'),b=source.indexOf('let snapshots;',a);assert(a>=0&&b>a);
+ const synthetic=vm.runInNewContext(source.slice(a,b)+';synthetic',{fs,path,vm,ROOT,structuredClone,console});
+ const [raw,derived]=JSON.parse(JSON.stringify(synthetic()));
+ assert.deepEqual(raw.columns.map(c=>c.values),[[-.75,1.25],[-1e-7,2e-7]]);
+ assert(derived.lineage.parents.includes(raw.id));assert.equal(raw.metadata.importedSource,true);
+});
+test('dedicated same-owner framework approval, protected loopback isolation and exact UI only',()=>{
+ new vm.Script(source);
+ assert.match(source,/127\.0\.0\.1:8766\/mcp/);assert.match(source,/Get-NetFirewallRule -PolicyStore ActiveStore/);
+ assert.match(source,/0\.0\.0\.0-126\.255\.255\.255/);assert.match(source,/128\.0\.0\.0-255\.255\.255\.255/);
+ assert.match(source,/await isolate\(\);[\s\S]*?child=spawn\(electron,\[ROOT,'--user-data-dir='/);
+ assert.match(source,/await review\('CancelGenerated'\)/);assert.match(source,/await review\('AcceptGenerated'\)/);
+ assert.match(source,/assert\.equal\(canceled\.mtime,before\.mtime\);await preserved\(ids\)/);
+ assert.match(source,/await native\('StopMcp'\)/);assert.doesNotMatch(source,/remote-debugging|Runtime\.evaluate|executeJavaScript/);
+ assert.match(ui,/mode=="review"&&o==owner&&c=="Chrome_WidgetWin_1"/);
+ assert.match(ui,/GetWindow\(root,4\)==owner&&Caption\(root,true\)=="Chrome_WidgetWin_1"&&!IsWindowEnabled\(owner\)/);
+ assert.match(ui,/confirmAccept/);assert.match(ui,/confirmCancel/);assert.match(ui,/SHA-256',\$Digest/);
+ assert.match(ui,/SendInput\(2,input/);assert.match(ui,/GetAncestor\(WindowFromPoint\(p\),2\)==root/);
+ assert.doesNotMatch(ui,/InvokePattern|Runtime\.evaluate|Start-Process/);
+});
