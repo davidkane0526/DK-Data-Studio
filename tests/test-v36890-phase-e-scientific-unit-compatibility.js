@@ -80,7 +80,7 @@ assert.strictEqual(store.columnMetadata('table:units')[0].dimension,'voltage');
 assert.strictEqual(store.listMetadata({id:'series:units'})[0].xDimension,'voltage');
 assert.strictEqual(store.listMetadata({id:'matrix:units'})[0].valueUnit,'%');
 
-const index=read('src/index.html'),dedicated=read('src/plugin-window/runtime.js'),pluginApi=read('src/core/plugins/kernel/modules/plugin-api.js');
+const index=read('src/index.html'),dedicated=read('src/plugin-window/package-loader.js'),pluginApi=read('src/core/plugins/kernel/modules/plugin-api.js');
 assert(index.includes('core/scientific/unit-runtime.js')&&index.indexOf('core/scientific/unit-runtime.js')<index.indexOf('generated/runtime/ui-infrastructure.js'),'Main host must load Scientific Units before Interaction Runtime composition.');
 assert(dedicated.includes("'scientific-unit-runtime':'../core/scientific/unit-runtime.js'")&&dedicated.indexOf("'scientific-unit-runtime'")<dedicated.indexOf("'entity-runtime'"),'Dedicated TOP must load the same unit owner before UI infrastructure.');
 assert(pluginApi.includes('science: window.DKDSScience || null'),'Plugin API must expose the Core unit owner through the existing ctx.science facade.');

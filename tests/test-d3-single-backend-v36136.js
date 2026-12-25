@@ -13,7 +13,8 @@ const index=read('src/index.html');
 const chartExport=read('src/core/scientific/chart-export-runtime.js');
 const charts=read('src/core/scientific/chart-runtime.js');
 const d3Renderer=read('src/core/scientific/d3-chart-renderer.js');
-const dedicated=read('src/plugin-window/runtime.js');
+const dedicated=read('src/plugin-window/package-loader.js');
+const dedicatedRuntime=read('src/plugin-window/runtime.js');
 const manager=read('desktop/plugin-window-manager.js');
 const ui=read('src/generated/runtime/ui-infrastructure.js');
 const scientific=read('src/core/scientific/plot-runtime.js');
@@ -33,7 +34,7 @@ assert(d3Renderer.includes("new Set(['scatter','scattergl','heatmap'])"),'D3 ada
 for(const token of ['layout?.shapes','layout?.annotations','yaxis2','dkds-d3-colorbar','hovertemplate','restyle','relayout','toImage'])assert(d3Renderer.includes(token),`D3 parity capability missing: ${token}`);
 assert(dedicated.includes("requestedIds.includes('scientific-renderer')")&&dedicated.includes("if(key==='scientific-renderer')continue"),'Dedicated TOP must accept only the vendor-neutral scientific-renderer dependency and keep vendor modules inside Core composition.');
 assert(dedicated.includes("preferredRenderer:'d3',host:'dedicated-top'"),'Dedicated TOP must configure D3 only.');
-assert(!/plotly/i.test(dedicated),'Dedicated TOP runtime must contain no Plotly compatibility loader.');
+assert(!/plotly/i.test(dedicated)&&!/plotly/i.test(dedicatedRuntime),'Dedicated TOP runtime must contain no Plotly compatibility loader.');
 assert(!manager.includes("'plotly'")&&!manager.includes("'d3',"),'Plugin window dependency allowlist must not expose renderer vendors.');
 assert(!ui.includes('createPlotly')&&!ui.includes('js-plotly')&&!ui.includes('dkds-plotly'),'Core UI must expose only renderer-neutral scientific surfaces.');
 assert(!scientific.includes('plotly_')&&!scientific.includes('dkds-scientific-plotly'),'ScientificPlot must consume only neutral chart events and D3 presentation classes.');

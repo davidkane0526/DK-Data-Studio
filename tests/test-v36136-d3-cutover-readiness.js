@@ -9,7 +9,7 @@ const json=rel=>JSON.parse(read(rel));
 const index=read('src/index.html');
 const charts=read('src/core/scientific/chart-runtime.js');
 const d3Renderer=read('src/core/scientific/d3-chart-renderer.js');
-const dedicated=read('src/plugin-window/runtime.js');
+const dedicated=read('src/plugin-window/package-loader.js');
 const sdkTool=read('sdk/tools/dkds-plugin.js');
 const pkg=json('package.json');
 
@@ -21,7 +21,7 @@ assert(d3Renderer.includes("const VERSION='1.2.0'")&&d3Renderer.includes("new Se
 for(const token of ['layout?.shapes','layout?.annotations','yaxis2','dkds-d3-colorbar','hovertemplate','restyle','relayout','toImage'])assert(d3Renderer.includes(token),`D3 adapter parity contract missing ${token}`);
 assert(dedicated.includes("if(requestedIds.includes('scientific-renderer'))ordered.push('d3')")&&dedicated.includes("'scientific-display-runtime'")&&dedicated.includes("'heatmap-canvas-runtime'")&&dedicated.includes("preferredRenderer:'d3',host:'dedicated-top'"),'Dedicated windows must resolve scientific-renderer to the D3 backend with shared display/raster Core dependencies.');
 assert(sdkTool.includes('Renderer vendors are Core implementation details'),'SDK validation must keep renderer vendors private Core details.');
-for(const rel of ['src/core/scientific/chart-runtime.js','src/core/scientific/d3-chart-renderer.js','src/core/scientific/plot-runtime.js','src/generated/runtime/ui-infrastructure.js','src/generated/runtime/app.js','src/plugin-window/runtime.js']){
+for(const rel of ['src/core/scientific/chart-runtime.js','src/core/scientific/d3-chart-renderer.js','src/core/scientific/plot-runtime.js','src/generated/runtime/ui-infrastructure.js','src/generated/runtime/app.js','src/plugin-window/runtime.js','src/plugin-window/package-loader.js']){
   const source=read(rel);assert(!source.includes('plotly_'),`${rel} must consume only renderer-neutral chart events.`);
 }
 for(const id of ['data-center','pulse-analysis','resonance-workbench','ter-analysis']){

@@ -12,6 +12,7 @@ function assert(ok,message){if(!ok)fail(message);}
 
 const shellHtml=read('src/plugin-window/index.html');
 const shellRuntime=read('src/plugin-window/runtime.js'),shellLifecycle=read('src/plugin-window/lifecycle.js');
+const shellLoader=read('src/plugin-window/package-loader.js');
 const shellStyle=read('src/plugin-window/style.css');
 const main=read('desktop/main.js');
 const auxiliary=read('desktop/main-modules/auxiliary-window-runtime.js');
@@ -35,8 +36,8 @@ assert(!shellHtml.includes('plotly.min.js'),'Plugin dependencies must be loaded 
 assert(!shellHtml.includes('../science/'),'Plugin science dependencies must be loaded on demand.');
 assert(!shellHtml.includes('../generated/runtime/plugin-kernel.js'),'Plugin kernel must be loaded on demand with the target plugin dependencies.');
 assert(!shellStyle.includes('.plugin-window-loading'),'Startup loading overlay CSS must be removed.');
-assert(shellRuntime.includes('DEPENDENCY_SCRIPTS'),'Dedicated runtime must have an allowlisted shared dependency map.');
-assert(shellRuntime.includes('loadDependencies(spec)'),'Dedicated runtime must load dependencies declared by the target plugin.');
+assert(shellLoader.includes('DEPENDENCY_SCRIPTS'),'Dedicated runtime must have an allowlisted shared dependency map.');
+assert(shellLoader.includes('loadDependencies(spec)')&&shellRuntime.includes('loadDependencies(spec)'),'Dedicated runtime must load dependencies declared by the target plugin.');
 assert(shellRuntime.includes('for(const file of (spec.scripts||[]))'),'Dedicated runtime must support plugin-local support scripts without host changes.');
 assert(shellLifecycle.includes('onActivityWillHide'),'Dedicated lifecycle owner must flush its project snapshot before a cached window is hidden.');
 assert(shellRuntime.includes('pushSnapshot(true);'),'Dedicated runtime must persist a final snapshot before hiding/closing.');

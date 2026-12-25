@@ -28,6 +28,7 @@ const chartRuntime=read('src/core/scientific/chart-runtime.js');
 const chartExportRuntime=read('src/core/scientific/chart-export-runtime.js');
 const mainIndex=read('src/index.html');
 const pluginWindowRuntime=read('src/plugin-window/runtime.js');
+const pluginWindowLoader=read('src/plugin-window/package-loader.js');
 const io=read('src/core/host/io-runtime.js');
 assert(chart.includes("require('./data-export')"),'PlotView must use the shared data-export serializer.');
 assert(chart.includes("window.DKDSCharts?.sourceData"),'PlotView must read logical Scientific Chart source data rather than renderer DOM state.');
@@ -38,7 +39,7 @@ assert(chartExportRuntime.includes('const snapshots=new WeakMap()')&&chartExport
 assert(chartRuntime.includes('ChartExport.adopt(el,rows)')&&chartRuntime.includes('const sourceData=target=>ChartExport.sourceData'),'Scientific Chart Runtime must delegate export snapshots instead of growing another owner.');
 assert(chartRuntime.includes('window.DKDSCharts=Object.freeze')&&chartRuntime.includes('bind,toImage,saveImage,sourceData,themeLayout'),'The public Scientific Chart facade must retain sourceData/image export APIs.');
 assert(mainIndex.indexOf('core/scientific/chart-export-runtime.js')<mainIndex.indexOf('core/scientific/chart-runtime.js'),'Main renderer must load Chart Export Runtime before Chart Runtime.');
-assert(pluginWindowRuntime.includes("'chart-export-runtime':'../core/scientific/chart-export-runtime.js'")&&pluginWindowRuntime.indexOf("'chart-export-runtime'")<pluginWindowRuntime.indexOf("'chart-runtime'",pluginWindowRuntime.indexOf("for(const id of")),'Dedicated TOP must load the same shared Chart Export Runtime before Chart Runtime.');
+assert(pluginWindowLoader.includes("'chart-export-runtime':'../core/scientific/chart-export-runtime.js'")&&pluginWindowLoader.indexOf("'chart-export-runtime'")<pluginWindowLoader.indexOf("'chart-runtime'",pluginWindowLoader.indexOf("for(const id of")),'Dedicated TOP must load the same shared Chart Export Runtime before Chart Runtime.');
 assert(Buffer.byteLength(chartRuntime,'utf8')<48*1024,'Chart Runtime must stay below the repository 48 KiB module boundary.');
 assert(io.includes("const nativeCopy=bridge()?.copyText"),'Host I/O clipboard must use the desktop/Android bridge before plain-web clipboard fallback.');
 

@@ -20,13 +20,14 @@ for(const dependency of ['parameter-schema','performance-runtime','scientific-pi
 assert(derived.includes('platform')&&derived.includes('plugin-kernel'),'All dedicated TOP windows must still receive the generic host/kernel floor.');
 
 const runtime=read('src/plugin-window/runtime.js');
+const packageLoader=read('src/plugin-window/package-loader.js');
 const lifecycle=read('src/plugin-window/lifecycle.js');
 const main=read('desktop/main.js');
 const auxiliary=read('desktop/main-modules/auxiliary-window-runtime.js');
 const preload=read('desktop/preload.js');
 const app=read('src/generated/runtime/app.js');
-assert(runtime.includes("'parameter-schema':'../core/data/parameter-schema.js'"),'Dedicated runtime allowlist must include parameter-schema.');
-assert(runtime.includes("'scientific-pipeline-runtime':'../core/scientific/pipeline-runtime.js'"),'Dedicated runtime allowlist must include Scientific Pipeline Runtime.');
+assert(packageLoader.includes("'parameter-schema':'../core/data/parameter-schema.js'"),'Dedicated runtime allowlist must include parameter-schema.');
+assert(packageLoader.includes("'scientific-pipeline-runtime':'../core/scientific/pipeline-packageLoader.js'"),'Dedicated runtime allowlist must include Scientific Pipeline Runtime.');
 assert(runtime.includes('window.electronAPI?.markActivityWindowFailed?.'),'Dedicated startup catch must report failure to the main process.');
 assert(auxiliary.includes('const auxiliaryFailures=new Map()'),'Auxiliary-window runtime must retain explicit failed-window state.');
 assert(main.includes("ipcMain.on('windows:activityFailed'"),'Main process must receive dedicated startup failures.');

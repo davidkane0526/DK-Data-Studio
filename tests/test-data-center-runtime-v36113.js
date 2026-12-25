@@ -249,19 +249,19 @@ const views={pageHtml:()=>'',attach:()=>presentationStub};
   ctx.data.artifacts=initialStore;
   // Exercise the dedicated renderer's own manifest-based loader. Running
   // only src/index.html cannot catch a missing dependency in a separate TOP.
-  const runtime=read('src/plugin-window/runtime.js'),dedicated={window:{DKDSPlugins:{}},startupProfile:{},measure:(_id,fn)=>fn()};
+  const dedicated={window:{DKDSPlugins:{}},startupProfile:{dependencies:[]},measure:(_id,fn)=>fn()};
   const scriptNames=[];
+  dedicated.document={createElement:()=>({}),head:{appendChild(script){
+    const src=script.src;
+    if(src.startsWith('../core/data/')){
+      scriptNames.push(src);
+      if(src.endsWith('/model.js')||src.endsWith('/statistics.js'))vm.runInContext(read(path.join('src/plugin-window',src)),dedicated);
+    }
+    script.onload();
+  }}};
   vm.createContext(dedicated);
-  dedicated.loadScript=src=>{
-    if(!src.startsWith('../core/data/'))return;
-    scriptNames.push(src);
-    if(src.endsWith('/model.js')||src.endsWith('/statistics.js'))vm.runInContext(read(path.join('src/plugin-window',src)),dedicated);
-  };
-  const loader=vm.runInContext([
-    runtime.slice(runtime.indexOf('const DEPENDENCY_SCRIPTS'),runtime.indexOf('let bootstrap =')),
-    runtime.slice(runtime.indexOf('async function loadDependencies'),runtime.indexOf('function beginDeclaredChartPreload')),
-    'loadDependencies'
-  ].join('\n'),dedicated);
+  vm.runInContext(read('src/plugin-window/package-loader.js'),dedicated,{filename:'package-loader.js'});
+  const loader=dedicated.window.DKDSPluginWindowPackageLoader.create({measure:dedicated.measure,startupProfile:dedicated.startupProfile,readBootstrap:()=>null,setStatus:()=>{},assertCandidateWritable:()=>{}}).loadDependencies;
   const spec=JSON.parse(read('src/plugins/data-center/plugin.json')).window;
   await loader({...spec,dependencies:[...spec.dependencies,'data-model']});
   strict.equal(scriptNames.filter(p=>p.endsWith('/statistics.js')).length,1);

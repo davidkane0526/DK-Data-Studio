@@ -10,7 +10,7 @@ const stat=rel=>fs.statSync(path.join(root,rel)).size;
 const rasterSource=read('src/core/scientific/heatmap-canvas-runtime.js');
 const renderer=read('src/core/scientific/d3-chart-renderer.js');
 const index=read('src/index.html');
-const dedicated=read('src/plugin-window/runtime.js');
+const dedicated=read('src/plugin-window/package-loader.js');
 const css=read('src/styles/structure/sdk-semantic-surfaces.css');
 
 assert(index.includes('core/scientific/heatmap-canvas-runtime.js'),'Main host must load the dedicated Canvas heatmap owner.');

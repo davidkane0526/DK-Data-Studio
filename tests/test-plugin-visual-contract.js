@@ -12,6 +12,7 @@ const shellCss=read('src/styles/structure/shell-navigation.css');
 const schemaCss=read('src/styles/structure/schema-and-plugin-ui.css');
 const safeguardCss=read('src/styles/structure/workspace-safeguards.css');
 const runtime=read('src/plugin-window/runtime.js');
+const packageLoader=read('src/plugin-window/package-loader.js');
 const resonancePresentation=read('src/plugins/resonance-workbench/unit-presentation.js');
 const resonanceRuntime=read('src/plugins/resonance-workbench/feature-runtime.js');
 const resonanceMainPlot=read('src/plugins/resonance-workbench/feature-main-plot-runtime.js');
@@ -44,7 +45,7 @@ assert(unitFoundation.includes('dkds-list-item-meta dkds-meta')&&dataCenterRunti
 assert(!shell.includes('ctx.ui.styles.add')&&schemaCss.includes('var(--plugin-font-body')&&schemaCss.includes('var(--plugin-font-meta')&&schemaCss.includes('var(--plugin-control-height'),'Plugin manager must consume shared Core text/control tokens from its schema/plugin UI structure owner rather than shell navigation or runtime-injected CSS.');
 assert(!safeguards.includes('ctx.ui.styles.add')&&safeguardCss.includes('var(--plugin-font-meta'),'Import/workspace warnings must consume the shared plugin meta text token from Core structure CSS.');
 assert(runtime.includes('document.body.dataset.pluginId'),'Dedicated TOP windows must expose plugin identity for domain/lifecycle routing without using identity as a visual-theme opt-out.');
-assert(runtime.includes("d3:'../../node_modules/d3/dist/d3.min.js'"),'Dedicated plugin dependency loader must support D3 for the GRS main renderer.');
+assert(packageLoader.includes("d3:'../../node_modules/d3/dist/d3.min.js'"),'Dedicated plugin dependency loader must support D3 for the GRS main renderer.');
 assert((manifest.window?.dependencies||[]).includes('scientific-renderer'),'Resonance TOP must declare the renderer-neutral Core scientific renderer.');
 assert(resonanceCss.includes('display:grid;grid-template-columns:minmax(0,1fr);height:100%'),'GRS plugin-owned layout must preserve a non-zero chart surface inside AnalysisWorkbench.');
 assert(resonancePresentation.includes('respar-main-legend dkds-scroll-x-compact dkds-legend-strip')&&!resonancePresentation.includes('respar-main-legend dkds-scroll-x-compact dkds-toolbar'),'Resonance production Unit legend must remain a lightweight content strip rather than a second ToolbarGroup/Surface.');

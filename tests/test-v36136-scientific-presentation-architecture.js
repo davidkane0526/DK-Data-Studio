@@ -23,7 +23,7 @@ const css=readCoreCss(root);
 const modern=readCoreCss(root);
 const motionRecipes=read('src/styles/motion/recipes.css');
 const index=read('src/index.html');
-const dedicated=read('src/plugin-window/runtime.js');
+const dedicated=read('src/plugin-window/package-loader.js');
 
 assert(index.indexOf('core/scientific/plot-presentation-runtime.js') < index.indexOf('core/scientific/chart-runtime.js'),'Presentation runtime must load before Chart Runtime.');
 assert(dedicated.includes("'plot-presentation-runtime':'../core/scientific/plot-presentation-runtime.js'")&&dedicated.indexOf("'plot-presentation-runtime'")<dedicated.indexOf("'chart-runtime'"),'Dedicated windows must load the shared presentation runtime before charts.');
