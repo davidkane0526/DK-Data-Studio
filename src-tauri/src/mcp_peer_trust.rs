@@ -227,21 +227,10 @@ mod dpapi {
         "Peer trust store unavailable.".into()
     }
     pub(super) fn load(root: &Path, owner: [u8; 32]) -> Result<Book, String> {
-        let file = path(root);
-        let m = match fs::symlink_metadata(&file) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Book::empty(owner).map_err(|_| err())
-            }
-            Err(_) => return Err(err()),
+        let sealed=match crate::mcp_peer_account_file::read_optional(root,"mcp-peer-trust.dpapi").map_err(|_|err())?{
+            Some(bytes)=>bytes,
+            None=>return Book::empty(owner).map_err(|_|err()),
         };
-        if !m.file_type().is_file() || m.len() > MAX_DISK as u64 {
-            return Err(err());
-        }
-        let sealed = fs::read(&file).map_err(|_| err())?;
-        if sealed.len() > MAX_DISK {
-            return Err(err());
-        }
         let plain = crate::account_dpapi::protect(&sealed, false)?;
         Book::from_bytes(&plain, owner).map_err(|_| err())
     }

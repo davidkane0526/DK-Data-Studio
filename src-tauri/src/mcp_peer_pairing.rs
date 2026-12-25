@@ -66,14 +66,8 @@ impl DeviceKey {
         // root must be app_local_data_dir, not a caller/renderer path.
         let file = root.join("mcp-device-key.dpapi");
         let load = || -> Result<Self, String> {
-            let meta = fs::symlink_metadata(&file).map_err(|_| "Peer key unavailable.")?;
-            if !meta.file_type().is_file() || meta.len() > 4096 {
-                return Err("Invalid peer key file.".into());
-            }
-            let sealed = fs::read(&file).map_err(|_| "Peer key read failed.")?;
-            if sealed.len() > 4096 {
-                return Err("Invalid peer key file.".into());
-            }
+            let sealed = crate::mcp_peer_account_file::read_optional(root,"mcp-device-key.dpapi")
+                .map_err(|_|"Peer key read failed.")?.ok_or("Peer key unavailable.")?;
             let mut bytes = crate::account_dpapi::protect(&sealed, false)?;
             let result = Self::from_pkcs8(&bytes).map_err(|_| "Invalid peer key.".into());
             for b in &mut bytes {

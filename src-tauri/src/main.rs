@@ -10,6 +10,8 @@ mod js_authoring_draft;
 #[cfg(any(test, feature = "top-ci"))]
 mod agent_fixture;
 mod account_dpapi;
+#[cfg(windows)]
+mod mcp_peer_account_file;
 mod agent_secret;
 mod agent_stream;
 mod agent_transport;

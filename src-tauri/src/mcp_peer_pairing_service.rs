@@ -18,7 +18,7 @@ pub(super) fn private_scope(index:u32,ip:Ipv4Addr)->Result<NetScope,String>{NetS
 pub(super) fn open_device_key(root:&Path,create:bool,slot:&mut Option<(PathBuf,File)>)->Result<Option<Arc<DeviceKey>>,String>{
   let exists=match fs::symlink_metadata(root.join("mcp-device-key.dpapi")){Ok(m) if m.file_type().is_file()=>true,Ok(_)=>return Err(deny()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>false,Err(_)=>return Err(deny())};
   if !exists{match fs::symlink_metadata(root.join("mcp-peer-trust.dpapi")){Ok(_)=>return Err("设备密钥缺失，已有配对记录保持不变。请先恢复原密钥。".into()),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>{},Err(_)=>return Err(deny())}if !create{return Ok(None);}}
-  if let Some((p,_))=&*slot{if p!=root{return Err(deny());}}else{fs::create_dir_all(root).map_err(|_|deny())?;let file=OpenOptions::new().read(true).write(true).create(true).share_mode(0).open(root.join("peer-owner.lock")).map_err(|_|"另一软件实例正在使用配对设置。")?;*slot=Some((root.to_owned(),file));}
+  if let Some((p,_))=&*slot{if p!=root{return Err(deny());}}else{fs::create_dir_all(root).map_err(|_|deny())?;let file=OpenOptions::new().read(true).write(true).create(true).share_mode(0).custom_flags(crate::mcp_peer_account_file::OPEN_REPARSE_POINT).open(root.join("peer-owner.lock")).map_err(|_|"另一软件实例正在使用配对设置。")?;crate::mcp_peer_account_file::checked_lock(root,&file).map_err(|_|deny())?;*slot=Some((root.to_owned(),file));}
   Ok(Some(Arc::new(DeviceKey::load_or_create(root)?)))
 }
 pub(super) fn public_book_rows(root:&Path,key:&DeviceKey)->Result<Value,String>{

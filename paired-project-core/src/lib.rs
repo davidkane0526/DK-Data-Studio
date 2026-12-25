@@ -2,6 +2,9 @@
 //! No listener starts at module load; no process or native host commands.
 #[path="../../src-tauri/src/account_dpapi.rs"]
 mod account_dpapi;
+#[cfg(windows)]
+#[path="../../src-tauri/src/mcp_peer_account_file.rs"]
+mod mcp_peer_account_file;
 #[path="../../src-tauri/src/lan_project_companion.rs"]
 mod lan_project_companion;
 #[path="../../src-tauri/src/lan_project_companion_private.rs"]

@@ -21,8 +21,7 @@ mod windows_profile {
         // The account book may create/replace its own exact files; it may
         // not be silently redirected through a renamed/junction directory.
         let file=fs::OpenOptions::new().read(true).share_mode(3).custom_flags(BACKUP_SEMANTICS).open(path)?;
-        let meta=file.metadata()?;
-        if !ordinary(&meta)||!meta.is_dir(){return Err(denied())}
+        crate::mcp_peer_account_file::checked_directory_handle(path,&file)?;
         Ok(file)
     }
     fn known_local_app_data()->io::Result<PathBuf>{
