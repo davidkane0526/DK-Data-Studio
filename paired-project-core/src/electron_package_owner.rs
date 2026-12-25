@@ -143,7 +143,7 @@ impl OwnerWitness{
 #[cfg(windows)]
 mod native{
     use super::*;
-    use std::os::windows::ffi::OsStringExt;
+    use std::{os::windows::ffi::OsStringExt,sync::{Arc,atomic::{AtomicBool,Ordering}}};
     use windows_sys::Win32::{
         Foundation::{CloseHandle,FILETIME,HANDLE,INVALID_HANDLE_VALUE},
         Storage::FileSystem::{GetFileType,FILE_TYPE_PIPE},
@@ -192,7 +192,14 @@ mod native{
     }
     // This is an exact launched packaged-parent witness, not a renderer
     // authorization or a substitute for a distinct private-project consent.
-    pub(crate) struct PackagedOwner{handle:isize,witness:OwnerWitness,_files:SealedFiles}
+    struct ProcessLife{handle:isize,open:AtomicBool}
+    impl Drop for ProcessLife{fn drop(&mut self){unsafe{CloseHandle(self.handle as HANDLE);}}}
+    #[derive(Clone)]
+    pub(crate) struct NativeOwnerLife(Arc<ProcessLife>);
+    impl NativeOwnerLife{
+        pub(crate) fn current(&self)->bool{self.0.open.load(Ordering::Acquire)&&(unsafe{WaitForSingleObject(self.0.handle as HANDLE,0)})==WAIT_TIMEOUT_VALUE}
+    }
+    pub(crate) struct PackagedOwner{life:NativeOwnerLife,witness:OwnerWitness,_files:SealedFiles}
     impl PackagedOwner{
         pub(crate) fn capture(seal:&PackageSeal)->Option<Self>{
             let paths=PackagePaths::from_helper(&std::env::current_exe().ok()?)?;
@@ -208,18 +215,20 @@ mod native{
                 Some((OwnerWitness::checked(nonce,pid,created,unsafe{GetCurrentProcessId()})?,files))
             })();
             match result{
-                Some((witness,files))=>Some(Self{handle:handle as isize,witness,_files:files}),
+                Some((witness,files))=>Some(Self{life:NativeOwnerLife(Arc::new(ProcessLife{handle:handle as isize,open:AtomicBool::new(true)})),witness,_files:files}),
                 None=>{unsafe{CloseHandle(handle);}None}
             }
         }
-        pub(crate) fn current(&self)->bool{(unsafe{WaitForSingleObject(self.handle as HANDLE,0)})==WAIT_TIMEOUT_VALUE}
+        pub(crate) fn current(&self)->bool{self.life.current()}
+        pub(crate) fn life(&self)->NativeOwnerLife{self.life.clone()}
+        pub(crate) fn retire(&self){self.life.0.open.store(false,Ordering::Release)}
         pub(crate) fn witness(&self)->&OwnerWitness{&self.witness}
         pub(crate) fn accept_echo(&self,echo:&OwnerWitness)->bool{self.current()&&self.witness.matches_echo(echo)}
     }
-    impl Drop for PackagedOwner{fn drop(&mut self){unsafe{CloseHandle(self.handle as HANDLE);}}}
+    impl Drop for PackagedOwner{fn drop(&mut self){self.retire();}}
 }
 #[cfg(windows)]
-pub(crate) use native::PackagedOwner;
+pub(crate) use native::{PackagedOwner,NativeOwnerLife};
 
 #[cfg(test)]
 mod tests{

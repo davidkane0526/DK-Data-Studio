@@ -88,23 +88,24 @@ impl NativeControl{
         Some(Self{owner,state})
     }
     pub(crate) fn current(&self)->bool{!self.state.revoked&&self.owner.current()}
+    pub(crate) fn life(&self)->crate::electron_package_owner::NativeOwnerLife{self.owner.life()}
     pub(crate) fn accept(&mut self,bytes:&[u8])->Option<AcceptedCommand>{
         if !self.current(){self.close();return None}
-        self.state.accept(bytes)
+        let result=self.state.accept(bytes);if result.is_none(){self.owner.retire();}result
     }
     pub(crate) fn complete(&mut self,sequence:u64)->bool{
         if !self.current(){self.close();return false}
-        self.state.complete(sequence)
+        let result=self.state.complete(sequence);if !result{self.owner.retire();}result
     }
     pub(crate) fn begin_consent(&mut self,sequence:u64,scope:ConsentScope)->Option<ConsentGate>{
         if !self.current(){self.close();return None}
-        self.state.begin_consent(sequence,scope)
+        let result=self.state.begin_consent(sequence,scope);if result.is_none(){self.owner.retire();}result
     }
     pub(crate) fn finish_consent(&mut self,sequence:u64,gate:ConsentGate,reply:&[u8])->Option<ConsentReceipt>{
         if !self.current(){self.close();return None}
-        self.state.finish_consent(sequence,gate,reply)
+        let result=self.state.finish_consent(sequence,gate,reply);if result.is_none(){self.owner.retire();}result
     }
-    pub(crate) fn close(&mut self){self.state.close()}
+    pub(crate) fn close(&mut self){self.state.close();self.owner.retire()}
 }
 #[cfg(test)]
 mod tests{
