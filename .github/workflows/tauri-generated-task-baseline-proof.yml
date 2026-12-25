@@ -1,0 +1,32 @@
+name: Corrected production baseline normal suites
+on:
+  push:
+    branches: [feat/tauri-generated-task-baseline-proof]
+permissions:
+  contents: read
+jobs:
+  production-core-normal-suites:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-generated-task-baseline-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-generated-task-baseline-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [test, check, 'mobile:test']
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      DKDS_TESTS_COLLECT_FAILURES: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Production normal test suite
+        run: npm run "${{ matrix.suite }}"
