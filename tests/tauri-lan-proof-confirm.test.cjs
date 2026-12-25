@@ -1,0 +1,32 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),test=require('node:test');
+const {buildFollowerNativeInput}=require('../scripts/prove-tauri-project-follower.cjs');
+const read=name=>fs.readFileSync(path.join(__dirname,'..',name),'utf8').replaceAll('\r\n','\n');
+const base=read('scripts/tauri-project-follower-native-input.ps1'),owned=read('scripts/tauri-route-proof-confirm.cs'),dialog=read('scripts/tauri-lan-proof-confirm.ps1');
+test('stage current native parented framework consent and preserve shared helper contract',()=>{
+ const staged=buildFollowerNativeInput(base,owned,dialog);
+ assert.ok(staged.includes(owned));assert.ok(staged.includes(dialog));
+ assert.ok(staged.includes(base.slice(0,base.indexOf('  private const int MaxDepth=5,MaxRows=32;'))));
+ assert.ok(staged.includes("$root=$roots[0]"));assert.ok(staged.includes("ClickCss($root,[uint32]$OwnerPid"));
+ assert.ok(staged.includes('VerifyDebugListener'));
+ assert.ok(!staged.includes('Expected exactly one native parented share confirmation.'));
+ assert.ok(!staged.includes("Roots([uint32]$OwnerPid,'共享当前工程',$root)"));
+ assert.match(dialog,/ClickOwnedConfirm\(\$root,\$dialog,\[uint32\]\$OwnerPid,\$title,/);
+ assert.match(owned,/GetWindow\(h,4\)==owner/);
+ assert.match(owned,/!IsWindowEnabled\(owner\)&&LiveRoot\(dialog,pid\)/);
+ assert.equal(buildFollowerNativeInput(base.replaceAll('\n','\r\n'),owned,dialog),staged);
+ assert.throws(()=>buildFollowerNativeInput(base.replace('  private const int MaxDepth=5,MaxRows=32;','  changed class seam'),owned,dialog),/seam changed/);
+ assert.throws(()=>buildFollowerNativeInput(staged,owned,dialog),/seam changed/);
+});
+test('consent fixture must match exact actual public project scope and button names',()=>{
+ const source=read('src-tauri/src/lan_project_native.rs');
+ const msg=dialog.match(/\$wantedName='([^']+)'/)[1];
+ assert.ok(source.includes('None=>"'+msg+'".into()'));
+ assert.ok(source.includes('(message, "共享当前工程")'));
+ assert.ok(source.includes('crate::confirm::Prompt::new(title, message, "共享")'));
+ assert.ok(dialog.includes("$title='共享当前工程'"));
+ assert.ok(dialog.includes("$accept='共享'"));
+ assert.match(dialog,/\$nameCount -ge 1 -and \$yes.Count -eq 1 -and \$no.Count -eq 1/);
+ assert.match(dialog,/if\(\$caption -ceq \$wantedName\)/);
+ assert.match(dialog,/Is-ExactFixtureProcess \$row.ProcessId/);
+});

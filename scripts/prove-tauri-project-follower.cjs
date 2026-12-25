@@ -178,10 +178,29 @@ async function session(target){
   return r.result.value;
  }};
 }
+function buildFollowerNativeInput(base,ownedConfirm,frameworkConfirm){
+ const normalize=s=>s.replaceAll('\r\n','\n');
+ base=normalize(base);ownedConfirm=normalize(ownedConfirm);frameworkConfirm=normalize(frameworkConfirm);
+ const classSeam='  private const int MaxDepth=5,MaxRows=32;';
+ const tailSeam='$deadline=[DateTime]::UtcNow.AddSeconds(10)';
+ if(base.split(classSeam).length!==2||base.split(tailSeam).length!==2)throw Error('Native follower confirmation seam changed');
+ if(!base.includes("Roots([uint32]$OwnerPid,'共享当前工程',$root)"))throw Error('Expected superseded native confirmation seam');
+ // Keep exact native owner and trusted button mechanics; use the current
+ // framework-owned WebView2 confirmation, never the legacy TaskDialog.
+ return base.slice(0,base.indexOf(tailSeam)).replace(classSeam,()=>ownedConfirm+'\n'+classSeam)+frameworkConfirm+"\nthrow 'Unsupported hosted follower input.'\n";
+}
+let nativeInputPath=null;
 function native(pid,action,rect={}){
- const args=['-NoProfile','-File',path.join(__dirname,'tauri-project-follower-native-input.ps1'),'-OwnerPid',String(pid),'-Action',action];
+ if(!nativeInputPath)throw Error('Owned input fixture not staged');
+ const args=['-NoProfile','-File',nativeInputPath,'-OwnerPid',String(pid),'-Action',action];
  for(const k of ['X','Y','Width','Height','Scale','Port','Profile'])if(rect[k]!==undefined)args.push('-'+k,String(rect[k]));
- const child=spawnSync('pwsh',args,{encoding:'utf8',timeout:20000});
+ const child=spawnSync('pwsh',args,{encoding:'utf8',timeout:25000});
+ if(['ConfirmShare','CancelShare'].includes(action)){
+  const marker=/^DKDS_LAN_CONFIRM_(?:EVENT=trusted-framework-click|FAILURE=[a-z-]+);[a-zA-Z0-9;=_-]{1,260}$/;
+  const observed=String(child.stdout||'').split(/\r?\n/).filter(line=>marker.test(line)).slice(0,1);
+  for(const line of observed)console.log(line);
+  if(child.status===0&&!observed.some(line=>line.startsWith('DKDS_LAN_CONFIRM_EVENT=')))throw Error('Missing trusted framework consent witness');
+ }
  if(child.status!==0){
   const shape=/^DKDS_MODAL_SHAPE [NU]:[a-zA-Z0-9,;_-]{0,1200}$/;
   for(const line of String(child.stdout||'').split(/\r?\n/).filter(line=>shape.test(line)).slice(0,2))console.error(line);
@@ -245,6 +264,9 @@ async function main(){
  if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted')
   throw Error('Hosted Windows only');
  const temp=fs.realpathSync(process.env.RUNNER_TEMP),root=fs.mkdtempSync(path.join(temp,'dkds-lan-owned-'));
+ const read=name=>fs.readFileSync(path.join(__dirname,name),'utf8');
+ nativeInputPath=path.join(root,'follower-input.ps1');
+ fs.writeFileSync(nativeInputPath,buildFollowerNativeInput(read('tauri-project-follower-native-input.ps1'),read('tauri-route-proof-confirm.cs'),read('tauri-lan-proof-confirm.ps1')),{flag:'wx'});
  const exe=fs.realpathSync(process.argv[2]);
  if(!exe.toLowerCase().startsWith(temp.toLowerCase()+path.sep)||path.basename(exe)!=='dkds-tauri-desktop.exe')throw Error('Expected fresh Cargo host beneath disposable runner temp');
  for(const key of ['APPDATA','LOCALAPPDATA']){
@@ -432,4 +454,4 @@ if(require.main===module)main().catch(err=>{
  console.error(s.slice(0,700));process.exitCode=1;
 });
 
-module.exports={targetSocket,originClass,summarizeDescriptors,descriptorsToTargets,followerTarget,readBoot,nativeMailbox,followerBootProbe};
+module.exports={buildFollowerNativeInput,targetSocket,originClass,summarizeDescriptors,descriptorsToTargets,followerTarget,readBoot,nativeMailbox,followerBootProbe};
