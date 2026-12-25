@@ -304,7 +304,13 @@ pub fn activity_hot_current(app:AppHandle,window:WebviewWindow,windows:State<'_,
     local_main(&window)?;
     windows.hot_main(&document_token,||{
         let child=app.get_webview_window(&label).ok_or("TOP not current")?;
-        local_child(&child)?;
+        if let Err(error)=local_child(&child){
+            #[cfg(feature="top-ci")]
+            if windows.lock()?.get(child.label()).is_some_and(|s|s.automatic_pulse().is_some()){
+                pulse_owner_trace("automatic-owner-route-pending");
+            }
+            return Err(error);
+        }
         let mut slot=windows.lock()?;
         Ok(child_session(child.label(),&mut slot)?.hot_scope())
     })
@@ -860,7 +866,9 @@ pub fn activity_hot_candidate_discard(app:AppHandle,window:WebviewWindow,windows
 pub async fn activity_window_bootstrap(window: WebviewWindow, windows: State<'_, ActivityWindows>) -> Result<Value, String> {
     local_child(&window)?;
     let mut slot = windows.lock()?;
-    child_session(window.label(), &mut slot)?.bootstrap().map(Value::clone)
+    let session=child_session(window.label(), &mut slot)?;
+    if session.automatic_pulse().is_some(){pulse_owner_trace("automatic-owner-bootstrap");}
+    session.bootstrap().map(Value::clone)
 }
 
 #[tauri::command]

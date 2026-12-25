@@ -7,10 +7,10 @@ for(const name of ['edit-memory','model'])vm.runInNewContext(fs.readFileSync(pat
 const model=modelWindow.DKDSData;
 const source=fs.readFileSync(path.join(__dirname,'../src/core/host/tauri-activity-host.js'),'utf8');
 const json=data=>JSON.parse(JSON.stringify(data));
-function fixture(page,invoke,{enabled=false,hostname='tauri.localhost',realTimers=false}={}){
+function fixture(page,invoke,{enabled=false,hostname='tauri.localhost',realTimers=false,clock=null}={}){
   const clicks=new Map(),document={documentElement:{dataset:{dkdsTauriTop:enabled?'enabled':''}},body:{inert:false},addEventListener:(name,fn)=>clicks.set(name,fn)},queue=[];
   const window={location:{protocol:'http:',hostname,pathname:page},__TAURI__:{core:{invoke}},crypto:{randomUUID:()=> 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'}};
-  vm.runInNewContext(source,{window,document,setTimeout:realTimers?setTimeout:fn=>queue.push(fn)});
+  vm.runInNewContext(source,{window,document,setTimeout:realTimers?setTimeout:fn=>queue.push(fn),...(clock?{Date:{now:clock}}:{})});
   return {window,document,host:window.DKDSTauriActivityHost,poll:()=>queue.shift()(),clickImport:(trusted=true,match=true)=>clicks.get('click')?.({type:'click',isTrusted:trusted,target:{closest:()=>match?{}:null}})};
 }
 
@@ -715,28 +715,38 @@ test('signed candidate rollback reports bounded structural phase but never forei
  }
 });
 
-test('unopened approved Pulse uses the ordinary project opener then retires only the exact automatic owner on rollback',async()=>{
+test('unopened approved Pulse retries pending local route only until the existing deadline, then retires exact automatic owner',async()=>{
+ for(const recover of [true,false]){
  const id='com.dkds.tools.pulse-sampler',old={pluginId:id,ownerId:'tab',projectId:'p',tabId:'tab',activityId:'pulse-sampler-tool',sessionId:'old',documentGeneration:'g1',version:'1.0.0'};
  const pending={version:'1.1.0',packageDigest:'a'.repeat(64)},checkpoint={owner:old,leaseId:'lease',receipt:'receipt',artifactRevision:1,pluginState:null},seen=[];
  const workspace={projectId:'p',projectTabId:'tab',pluginId:id,activityId:old.activityId,artifactRevision:1,artifactSnapshot:[],pluginState:null};
- let operation,phase='failed';
+ let operation,phase='failed',readinessReads=0,fakeNow=0;
  const descriptor={owner:{...old,version:pending.version,sessionId:'new',documentGeneration:'g2'},previousOwner:old,ticket:'candidate',packageDigest:pending.packageDigest,checkpointReceipt:'receipt',artifactRevision:1,isolationProven:true,signedBundledFactory:true,manifest:{id,version:pending.version}};
  const f=fixture('/src/index.html',async(name,args)=>{
   if(name==='activity_window_open')return {label:'old'};
   if(name==='activity_hot_main_scope')return 'doc';
-  if(name==='activity_hot_current')return {owner:old,checkpointIdle:true};
+  if(name==='activity_hot_current'){if(readinessReads++===0||!recover)throw Error('Invalid local dedicated window');return {owner:old,checkpointIdle:true};}
   if(name==='activity_hot_request'){operation=args.operation;return operation;}
   if(name==='activity_hot_result'){if(operation==='prepare')return {ready:true,owner:old,leaseId:'lease'};if(operation==='checkpoint')return checkpoint;if(operation==='release')return {state:'released'};}
   if(name==='activity_hot_candidate_stage'||name==='activity_hot_candidate_status')return {...descriptor,state:phase};
   if(name==='activity_hot_candidate_discard'){phase='discarded';return {...descriptor,state:phase};}
- },{enabled:true});
+ },{enabled:true,clock:()=>fakeNow});
  f.window.DKDSTauriPluginStageHost={signedPulse:{productAvailable:true,approvedOwner:async(...args)=>{seen.push(['approve',...args]);return true;},closeTransient:async(...args)=>{seen.push(['close',...args]);return true;}}};
  f.window.DKDSPlugins={manager:{get:()=>({active:true,isSuper:false})},activities:{set:async(activity,options)=>{
   seen.push(['open',activity,json(options)]);await f.host.connect({projectTabId:'tab',artifactRevision:1,artifactSnapshot:[]},()=>true,()=>{},null,null,null,()=>workspace,()=>({...workspace,artifactSnapshot:undefined}));return 'window';
  }}};
  f.host.configureMainWorkspaceHotUpdate({stage:()=>assert.fail('failed child never stages main'),verify:()=>false,commit:()=>false,rollback:()=>false,current:()=>null,pending:()=>null});
- assert.equal((await f.host.updateDedicatedPlugin(id,pending)).state,'rollback');
+ const flight=f.host.updateDedicatedPlugin(id,pending);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(readinessReads,1);
+ if(!recover)fakeNow=20001;
+ for(let i=0;i<6&&readinessReads<2;i++){await f.poll();await new Promise(resolve=>setImmediate(resolve));}
+ assert.equal(readinessReads,2);
+ const result=await flight;
+ assert.equal(result.state,recover?'rollback':'deferred-unsupported');
+ if(!recover)assert.equal(result.reason,'owner-unavailable');
  assert.deepEqual(seen,[['approve',pending.version,pending.packageDigest],['open',old.activityId,{automaticPulse:pending}],['close','old',pending.version,pending.packageDigest]]);
+ }
 });
 test('no mounted Pulse owner uses only exact-approved restart, never opening another activity',async()=>{
  const id='com.dkds.tools.pulse-sampler',pending={version:'1.1.0',packageDigest:'a'.repeat(64)},seen=[];

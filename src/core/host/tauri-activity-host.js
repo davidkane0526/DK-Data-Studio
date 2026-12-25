@@ -418,12 +418,22 @@
       const current=plugins?.manager?.get?.('com.dkds.tools.pulse-sampler');
       if(!current?.active||current.isSuper||typeof plugins?.activities?.set!=='function')return {restart:true};
       if(await plugins.activities.set(activity,{automaticPulse:pending})!=='window')return {restart:true};
+      let label=null;
       const deadline=Date.now()+20000;
       for(;;){
-        const found=await findDedicatedOwner('com.dkds.tools.pulse-sampler');
+        // Native creation can return while the exact child is still loading
+        // its local document. A transient readiness read must not abandon
+        // the already-approved hidden owner or launch another window.
+        let found;
+        try{found=await findDedicatedOwner('com.dkds.tools.pulse-sampler');}
+        catch{found={reason:'owner-unavailable'};}
+        label=found.owner?.sessionId||found.label||label;
+        if(!label){
+          const matches=[...sessions.values()].filter(s=>{try{return s.readRouteWitness?.()?.pluginId==='com.dkds.tools.pulse-sampler';}catch{return false;}});
+          if(matches.length===1)label=matches[0].label;
+        }
         if(found.owner&&found.ready)return {...found,automatic:true};
         if(found.reason==='multiple-owners'||Date.now()>=deadline){
-          const label=found.owner?.sessionId||found.label;
           if(label)try{await update.closeTransient(label,pending.version,pending.packageDigest);}catch{}
           return {reason:found.reason||'owner-unavailable'};
         }
