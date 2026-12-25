@@ -70,13 +70,13 @@ fn cooperative_scripts(manifest:&Value)->bool {
     let Some(entry)=scripts.iter().position(|v|v==&manifest["entry"]) else{return false;};
     entry>0&&scripts[entry-1]==helper&&scripts.iter().filter(|v|*v==&helper).count()==1
 }
-pub(crate) fn is_embedded_cooperative_owner(spec:&Value)->bool {
-    if spec["source"]!="builtin"||spec["pluginId"]!=ID||spec["activity"]!=ACTIVITY{return false;}
-    let Ok(catalog)=crate::window_catalog::WindowCatalog::bundled() else{return false;};
-    if catalog.spec(ACTIVITY)!=Some(spec){return false;}
-    let Ok(Some((_,zip)))=crate::plugin_export::builtin_zip(ID) else{return false;};
-    cooperative_scripts(&zip.manifest)&&zip.files.contains_key("cooperative-hot-lifecycle.js")&&
-        matches_catalog_manifest(&spec["packageManifest"],&zip.manifest)&&matches_worker_sources(spec,&zip.files)
+pub(crate) fn embedded_cooperative_digest(spec:&Value)->Option<String> {
+    if spec["source"]!="builtin"||spec["pluginId"]!=ID||spec["activity"]!=ACTIVITY{return None;}
+    let catalog=crate::window_catalog::WindowCatalog::bundled().ok()?;
+    if catalog.spec(ACTIVITY)!=Some(spec){return None;}
+    let (bytes,zip)=crate::plugin_export::builtin_zip(ID).ok()??;
+    (cooperative_scripts(&zip.manifest)&&zip.files.contains_key("cooperative-hot-lifecycle.js")&&
+        matches_catalog_manifest(&spec["packageManifest"],&zip.manifest)&&matches_worker_sources(spec,&zip.files)).then(||sha(bytes))
 }
 impl Baseline{
     fn embedded(core:&str)->Result<Self,String>{
@@ -151,13 +151,14 @@ fn verify(record:&Record,key:&str,baseline:&Baseline)->Result<VerifiedBundledToo
     Ok(VerifiedBundledTool{index,zip,baseline_spec:baseline.spec.clone()})
 }
 // Only a revalidated exact signed pending selector can construct this native
-// token. First adoption is from the embedded cooperative baseline; switching
-// already-updated main factories requires the future authoritative registry.
-pub(crate) struct StagedBundledTool { verified:VerifiedBundledTool,ticket:String,previous_version:Version }
+// token. Exact previous digest is retained for both embedded and already
+// selected verified owners; version equality alone is insufficient.
+pub(crate) struct StagedBundledTool { verified:VerifiedBundledTool,ticket:String,previous_version:Version,previous_digest:String }
 impl StagedBundledTool {
     pub(crate) fn verified(&self)->&VerifiedBundledTool{&self.verified}
     pub(crate) fn ticket(&self)->&str{&self.ticket}
     pub(crate) fn old_version(&self)->String{self.previous_version.to_string()}
+    pub(crate) fn old_digest(&self)->&str{&self.previous_digest}
 }
 #[derive(Default,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -209,17 +210,17 @@ impl Selector<'_>{
         state.pending=Some(Pending{record,ticket:ticket.clone(),previous_digest});self.save(&state)?;
         Ok((ticket,digest))
     }
-    fn pending_embedded_trial(&self,ticket:&str,digest:&str)->Result<StagedBundledTool,String>{
+    fn pending_trial(&self,ticket:&str,digest:&str)->Result<StagedBundledTool,String>{
         ordinary_dir(&self.root)?;
         let _lock=plugin_revision::lock(&self.root)?;
         let state=self.load()?;
         let pending=state.pending.as_ref().filter(|p|p.ticket==ticket).ok_or("Bundled-tool ticket stale")?;
         let verified=verify(&pending.record,self.key,self.baseline)?;
         let (previous_version,before)=self.current(&state)?;
-        if state.selected.is_some()||before!=self.baseline.digest||pending.previous_digest!=before||verified.digest()!=digest{
+        if pending.previous_digest!=before||verified.digest()!=digest||version(&verified.index.version).is_none_or(|v|v<=previous_version){
             return Err("Bundled-tool staged owner identity changed".into());
         }
-        Ok(StagedBundledTool{verified,ticket:ticket.into(),previous_version})
+        Ok(StagedBundledTool{verified,ticket:ticket.into(),previous_version,previous_digest:before})
     }
     // Private atomic selector CAS. Production publication is only reachable
     // through Authority::commit after exact main and child acknowledgements.
@@ -297,6 +298,10 @@ impl Authority{
                 let selector=provider.selector();let state=selector.load()?;
                 if state.selected.is_none(){return Err("Hosted restart requires successful signed selector publication".into());}
                 selector.current(&state)?;
+                if std::env::var("DKDS_SIGNED_PULSE_REPEAT").as_deref()==Ok("1"){
+                    let next:Record=serde_json::from_value(fixture["next"].clone()).map_err(|_|"Invalid disposable repeat record")?;
+                    selector.stage(next)?;
+                }
             }
             Err(e)=>return Err(e.to_string())
         }
@@ -379,13 +384,18 @@ impl Authority{
         crate::external_activity::ExternalActivity::make_verified_bundled_tool(&selected,token).map(Some).ok_or("Signed Pulse selected owner invalid".into())
     }
     pub(crate) fn pending(&self,version:&str,digest:&str)->Result<StagedBundledTool,String>{
-        self.with_provider(|selector|{
-            let state=selector.load()?;
-            let pending=state.pending.as_ref().ok_or("No approved signed bundled revision")?;
-            let staged=selector.pending_embedded_trial(&pending.ticket,digest)?;
-            if staged.verified.manifest()["version"].as_str()!=Some(version){return Err("Signed bundled approved version changed".into());}
-            Ok(staged)
-        })
+        let held=self.0.lock().map_err(|_|"Signed bundled authority unavailable")?;
+        let provider=held.as_ref().ok_or("Independent signed bundled channel unavailable")?;
+        let pin=provider.startup.lock().map_err(|_|"Signed bundled running authority unavailable")?;
+        let selector=provider.selector();
+        let state=selector.load()?;
+        let pending=state.pending.as_ref().ok_or("No approved signed bundled revision")?;
+        let staged=selector.pending_trial(&pending.ticket,digest)?;
+        if staged.verified.manifest()["version"].as_str()!=Some(version){return Err("Signed bundled approved version changed".into());}
+        if state.selected.is_some()&&!pin.as_ref().is_some_and(|r|!r.trial&&r.digest==staged.old_digest()){
+            return Err("Signed bundled selected main factory not acknowledged".into());
+        }
+        Ok(staged)
     }
     pub(crate) fn discard(&self,ticket:&str,digest:&str)->Result<(),String>{
         self.with_provider(|selector|selector.settle(ticket,digest,false))
@@ -407,13 +417,14 @@ impl Authority{
         old.live_hot_workspace(&trial.descriptor.checkpoint,workspace)?;
         let mut main=previous.clone();main.session_id="main".into();main.document_generation=document.into();
         let mut next=main.clone();next.version=trial.descriptor.owner.version.clone();
-        host.with_exact_ack(ticket,document,&main,&next,digest,||{
+        host.with_exact_ack(ticket,document,&main,&next,old.signed_bundled_digest().ok_or("Missing previous signed digest")?,digest,||{
             let held=self.0.lock().map_err(|_|"Signed bundled authority unavailable")?;
             let provider=held.as_ref().ok_or("Independent signed bundled channel unavailable")?;
             let mut pin=provider.startup.lock().map_err(|_|"Signed bundled startup unavailable")?;
             let selector=provider.selector();
-            let staged=selector.pending_embedded_trial(ticket,digest)?;
-            if staged.old_version()!=previous.version||staged.verified.manifest()["version"].as_str()!=Some(next.version.as_str()){return Err("Exact signed selector owner drift".into());}
+            let staged=selector.pending_trial(ticket,digest)?;
+            if staged.old_version()!=previous.version||!old.signed_bundled_digest_matches(staged.old_digest())||staged.verified.manifest()["version"].as_str()!=Some(next.version.as_str()){return Err("Exact signed selector owner drift".into());}
+            if staged.old_digest()!=provider.baseline.digest.as_str()&&!pin.as_ref().is_some_and(|r|!r.trial&&r.digest==staged.old_digest()){return Err("Signed bundled selected main factory changed".into());}
             let loaded=Loaded::new(staged.verified(),false)?;
             selector.settle(ticket,digest,true)?;
             *pin=Some(loaded);
@@ -506,8 +517,8 @@ mod tests{
         old.hot_reply(&owner,&job,json!({"owner":owner,"leaseId":"lease","receipt":"r","artifactRevision":4,"pluginState":{"wave":[1,2]}})).unwrap();old.hot_result(&job).unwrap();
         let witness=WorkspaceWitness{project_id:"project".into(),project_tab_id:"tab".into(),plugin_id:ID.into(),activity_id:ACTIVITY.into(),
             artifact_revision:4,artifact_snapshot:vec![json!({"id":"old","y":[1,2]})],plugin_state:json!({"wave":[1,2]})};
-        assert!(selector.pending_embedded_trial(&ticket,&"a".repeat(64)).is_err());
-        let staged=selector.pending_embedded_trial(&ticket,&target).unwrap();
+        assert!(selector.pending_trial(&ticket,&"a".repeat(64)).is_err());
+        let staged=selector.pending_trial(&ticket,&target).unwrap();
         // The same exact signed selector supplies a private protocol grant
         // for the main factory; no renderer-callable constructor or key.
         let host=crate::signed_bundled_main_factory::Host::default();
@@ -597,8 +608,42 @@ mod tests{
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
         authority.discard(&second_ticket,&second).unwrap();
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
-        let (second_ticket,second)=selector.stage(f.next).unwrap();selector.settle(&second_ticket,&second,true).unwrap();
+        let next_verified=verify(&f.next,&f.public_key,&baseline).unwrap();
+        let next_version=next_verified.manifest()["version"].as_str().unwrap().to_owned();
+        let (second_ticket,second)=selector.stage(f.next).unwrap();
+        let current_scope=authority.selected_activity(&baseline.spec,"repeat-source-grant".into()).unwrap().unwrap();
+        let request=serde_json::from_value(json!({"activityId":ACTIVITY,"projectTabId":"tab","title":"Pulse repeat",
+            "project":{"format":"dk-data-studio-project","schemaVersion":3,"host":{"projectId":"project"},"plugins":{(ID):witness.plugin_state}},
+            "artifactSnapshot":witness.artifact_snapshot,"artifactRevision":4})).unwrap();
+        let mut source=Session::new_signed_selected("dkds-top-reopened".into(),request,current_scope).unwrap();
+        assert!(source.start_result(true));assert!(source.signed_bundled_digest_matches(&target));
+        let source_owner=source.hot_owner_identity().unwrap();
+        assert_eq!(source_owner.version,main_candidate.version);
+        let lease=source.hot_request(&source_owner,Operation::Prepare,json!({"owner":source_owner}),&"d".repeat(32)).unwrap();
+        source.hot_take();source.hot_reply(&source_owner,&lease,json!({"ready":true,"owner":source_owner,"leaseId":"repeat-lease"})).unwrap();source.hot_result(&lease).unwrap();
+        let checkpoint=source.hot_request(&source_owner,Operation::Checkpoint,json!({"owner":source_owner,"leaseId":"repeat-lease"}),&"e".repeat(32)).unwrap();
+        source.hot_take();source.hot_reply(&source_owner,&checkpoint,json!({"owner":source_owner,"leaseId":"repeat-lease","receipt":"repeat-r","artifactRevision":4,"pluginState":witness.plugin_state})).unwrap();source.hot_result(&checkpoint).unwrap();
+        let repeat=authority.pending(&next_version,&second).unwrap();assert_eq!(repeat.old_digest(),target);
+        assert!(old.signed_bundled_staged_candidate("wrong-old".into(),&repeat,"wrong-grant".into(),"r",4,&witness).is_err());
+        let mut second_candidate=source.signed_bundled_staged_candidate("dkds-top-repeat-candidate".into(),&repeat,"repeat-grant".into(),"repeat-r",4,&witness).unwrap();
+        assert!(second_candidate.signed_bundled_digest_matches(&second));
+        let second_owner=second_candidate.hot_owner_identity().unwrap();
+        second_candidate.accept_candidate_ready(Ready{ticket:second_ticket.clone(),owner:second_owner.clone(),package_digest:second.clone(),checkpoint_receipt:"repeat-r".into(),artifact_revision:4,restored:true}).unwrap();
+        let trial=second_candidate.candidate_trial_mut().unwrap();trial.isolation_proven=true;trial.reserve_commit().unwrap();trial.reply("commit",&second_ticket,&second_owner,"repeat-r",true).unwrap();trial.reserve_publish().unwrap();trial.reply("publish",&second_ticket,&second_owner,"repeat-r",true).unwrap();
+        source.reserve_candidate(&second_ticket);
+        let verify_job=source.hot_request(&source_owner,Operation::VerifyCheckpoint,json!({"owner":source_owner,"leaseId":"repeat-lease","receipt":"repeat-r","artifactRevision":4}),&"f".repeat(32)).unwrap();
+        source.hot_take();source.hot_reply(&source_owner,&verify_job,json!(true)).unwrap();source.hot_result(&verify_job).unwrap();
+        let mut previous_main=source_owner.clone();previous_main.session_id="main".into();previous_main.document_generation="main-repeat".into();
+        let grant=host.reserve(&repeat,&previous_main,"main-repeat").unwrap();assert_eq!(grant["previousPackageDigest"],target);
+        let next_main=serde_json::from_value(grant["mainOwner"].clone()).unwrap();
+        assert!(host.acknowledge(&second_ticket,"main-repeat",&next_main,grant["checkpointReceipt"].as_str().unwrap()));
+        assert!(!second_candidate.publish_candidate());assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,target);
+        let proof=authority.commit(&host,"main-repeat",&second_ticket,&source,&second_candidate,&witness).unwrap();
+        source.retire_exact(&second_ticket);assert!(second_candidate.publish_signed_bundled_candidate(&proof));assert!(!second_candidate.live_permission());
+        second_candidate.candidate_trial_mut().unwrap().presentation_ready=true;
+        assert!(second_candidate.live_permission());assert!(!source.live_permission());assert!(host.finish(&second_ticket,"main-repeat"));
         assert_eq!(selector.current(&selector.load().unwrap()).unwrap().1,second);
+        println!("PASS repeated exact signed bundled native selection from previously verified startup owner.");
         authority.invalidate_startup();let startup=authority.startup_list().unwrap();
         let selected=&startup["packages"][0];let version=selected["manifest"]["version"].as_str().unwrap();
         let base=selected["scriptBase"].as_str().unwrap();

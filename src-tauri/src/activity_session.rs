@@ -61,6 +61,7 @@ pub struct Session {
     hot_owner: Option<crate::activity_hot_owner::Owner>,
     signed_bundled_owner: bool,
     signed_bundled_candidate: bool,
+    signed_bundled_digest:Option<String>,
     hot: crate::activity_hot_owner::Broker,
     fixture_seed: Option<Value>,
     live_hot_baseline: Option<LiveHotBaseline>,
@@ -192,9 +193,25 @@ impl LiveHotBaseline {
 
 impl Session {
     pub fn new(label: String, request: OpenRequest, spec: Value) -> Result<Self, String> {
-        Self::new_inner(label,request,spec,false)
+        Self::new_inner(label,request,spec,false,None)
     }
-    fn new_inner(label: String, request: OpenRequest, spec: Value,signed_bundled_candidate:bool) -> Result<Self, String> {
+    pub(crate) fn new_with_external(label:String,request:OpenRequest,spec:Value,external:Option<crate::external_activity::ExternalActivity>)->Result<Self,String>{
+        #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+        if external.as_ref().is_some_and(|scope|scope.signed_bundled_digest().is_some()){
+            return Self::new_signed_selected(label,request,external.expect("verified selected scope"));
+        }
+        let mut session=Self::new(label,request,spec)?;session.attach_external(external);Ok(session)
+    }
+    #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
+    pub(crate) fn new_signed_selected(label:String,request:OpenRequest,scope:crate::external_activity::ExternalActivity)->Result<Self,String>{
+        let digest=scope.signed_bundled_digest().ok_or("Verified selected bundled scope missing").map(str::to_owned)?;
+        if scope.spec["packageDigest"].as_str()!=Some(digest.as_str())||scope.spec["pluginId"]!="com.dkds.tools.pulse-sampler"||scope.spec["source"]!="override"{
+            return Err("Verified selected bundled scope changed".into());
+        }
+        let mut session=Self::new_inner(label,request,scope.spec.clone(),false,Some(digest))?;
+        session.attach_external(Some(scope));Ok(session)
+    }
+    fn new_inner(label: String, request: OpenRequest, spec: Value,signed_bundled_candidate:bool,verified_digest:Option<String>) -> Result<Self, String> {
         let plugin_id = spec["pluginId"].as_str().ok_or("Missing bundled plugin ID")?.to_owned();
         if spec["activity"].as_str() != Some(request.activity_id.as_str())
             || !bounded_project_key(&request.project_tab_id)
@@ -219,9 +236,10 @@ impl Session {
             && matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("native-top-hot-owner-proof"|"native-top-hot-candidate-proof"|"native-top-hot-registry-proof"))
             && plugin_id=="org.dkds.fixture.nativetop";
         #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
-        let signed_bundled_owner=crate::signed_bundled_tool::is_embedded_cooperative_owner(&spec);
+        let signed_bundled_digest=verified_digest.or_else(||crate::signed_bundled_tool::embedded_cooperative_digest(&spec));
         #[cfg(not(all(windows,target_arch="x86_64",feature="preview-updater")))]
-        let signed_bundled_owner=false;
+        let signed_bundled_digest=verified_digest;
+        let signed_bundled_owner=signed_bundled_digest.is_some();
         let live_hot=(cooperative_external(&spec)||signed_bundled_owner||signed_bundled_candidate)&&live_owner_artifacts;
         let mut hot_owner=if fixture||live_hot {
             match (observation_project.as_ref(),spec["version"].as_str()) {
@@ -261,7 +279,7 @@ impl Session {
             activity_id: request.activity_id,
             tab_id: request.project_tab_id,
             plugin_id,
-            hot_owner,signed_bundled_owner,signed_bundled_candidate,hot:Default::default(),fixture_seed,live_hot_baseline,candidate_reserved:None,candidate:None,retired:false,retired_ticket:None,
+            hot_owner,signed_bundled_owner,signed_bundled_candidate,signed_bundled_digest,hot:Default::default(),fixture_seed,live_hot_baseline,candidate_reserved:None,candidate:None,retired:false,retired_ticket:None,
             persistence,
             bootstrap,
             phase: Phase::Loading,
@@ -291,13 +309,13 @@ impl Session {
     pub(crate) fn signed_bundled_staged_candidate(&self,label:String,stage:&crate::signed_bundled_tool::StagedBundledTool,
         grant:String,receipt:&str,revision:u64,witness:&crate::activity_hot_candidate::WorkspaceWitness)->Result<Self,String>{
         use crate::activity_hot_candidate::{Descriptor,Trial};
-        if !self.signed_bundled_owner{return Err("Exact embedded bundled owner required".into());}
+        if !self.signed_bundled_owner||!self.signed_bundled_digest_matches(stage.old_digest()){return Err("Exact previous signed bundled owner required".into());}
         let old=self.hot_owner_identity().filter(|o|o.version==stage.old_version()).ok_or("Bundled owner version changed")?;
         let checkpoint=self.hot_checkpoint(receipt,revision).ok_or("Exact bundled owner checkpoint required")?;
         let request=self.live_candidate_request(&checkpoint,witness)?;
         let scope=crate::external_activity::ExternalActivity::make_verified_bundled_tool(stage.verified(),grant).ok_or("Signed bundled worker scope invalid")?;
         let spec=scope.spec.clone();
-        let mut candidate=Self::new_inner(label,request,spec.clone(),true)?;
+        let mut candidate=Self::new_inner(label,request,spec.clone(),true,Some(stage.verified().digest().into()))?;
         let owner=candidate.hot_owner_identity().ok_or("Signed bundled candidate lost owner")?;
         candidate.attach_external(Some(scope));
         let mut trial=Trial::new_product(Descriptor{ticket:stage.ticket().into(),owner,previous_owner:old,
@@ -307,6 +325,8 @@ impl Session {
         Ok(candidate)
     }
     pub(crate) fn signed_bundled_candidate(&self)->bool{self.signed_bundled_candidate}
+    pub(crate) fn signed_bundled_digest(&self)->Option<&str>{self.signed_bundled_digest.as_deref()}
+    pub(crate) fn signed_bundled_digest_matches(&self,digest:&str)->bool{self.signed_bundled_digest.as_deref()==Some(digest)}
     pub fn owns_plugin(&self,id:&str)->bool { self.plugin_id.eq_ignore_ascii_case(id) }
 
     pub fn candidate_staged(&self)->bool{self.candidate.as_ref().is_some_and(|t|t.staged()||t.product&&!t.presentation_ready)}

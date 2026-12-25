@@ -30,7 +30,7 @@ impl Host{
         }
         let worker=verified.files().get("steady-state-task.js").ok_or("Signed main worker missing")?;
         let metadata=json!({"ticket":staged.ticket(),"packageDigest":verified.digest(),"manifest":manifest,
-            "mainOwner":owner,"previousMainOwner":previous,"checkpointReceipt":receipt,
+            "mainOwner":owner,"previousMainOwner":previous,"previousPackageDigest":staged.old_digest(),"checkpointReceipt":receipt,
             "scriptBase":format!("http://dkds-plugin.localhost/{token}/"),"taskSources":{"steady-state-task.js":worker},
             "taskCoreSources":verified.baseline()["taskCoreSources"]});
         let mut held=self.0.lock().map_err(|_|"Main factory grant unavailable")?;
@@ -63,10 +63,10 @@ impl Host{
     pub(crate) fn acknowledged(&self,ticket:&str,document:&str)->bool{
         self.0.lock().ok().is_some_and(|held|held.as_ref().is_some_and(|g|g.ticket==ticket&&g.document==document&&g.acknowledged))
     }
-    pub(crate) fn with_exact_ack<T>(&self,ticket:&str,document:&str,previous:&crate::activity_hot_owner::Owner,next:&crate::activity_hot_owner::Owner,digest:&str,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
+    pub(crate) fn with_exact_ack<T>(&self,ticket:&str,document:&str,previous:&crate::activity_hot_owner::Owner,next:&crate::activity_hot_owner::Owner,previous_digest:&str,digest:&str,f:impl FnOnce()->Result<T,String>)->Result<T,String>{
         let held=self.0.lock().map_err(|_|"Main factory grant unavailable")?;
         let grant=held.as_ref().filter(|g|g.ticket==ticket&&g.document==document&&g.acknowledged&&
-            g.metadata["previousMainOwner"]==json!(previous)&&g.metadata["mainOwner"]==json!(next)&&g.metadata["packageDigest"].as_str()==Some(digest))
+            g.metadata["previousMainOwner"]==json!(previous)&&g.metadata["mainOwner"]==json!(next)&&g.metadata["previousPackageDigest"].as_str()==Some(previous_digest)&&g.metadata["packageDigest"].as_str()==Some(digest))
             .ok_or("Exact signed main acknowledgement missing")?;
         let _=grant;
         f()

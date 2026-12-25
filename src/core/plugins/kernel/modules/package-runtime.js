@@ -332,7 +332,7 @@ purgeRetiredPluginPreferences();
           return await originalActivate(api);
         };
       }
-      if(source==='override')overridePackages.set(manifest.id,pkg);
+      if(source==='override'){overridePackages.set(manifest.id,pkg);if(manifest.id==='com.dkds.tools.pulse-sampler'&&native)require('./main-bundled-factory-adapter').markStartupDefinition(definition,pkg,native);}
       else externalPackages.set(manifest.id,pkg);
       return definition;
     }catch(err){

@@ -24,7 +24,7 @@ function descriptorMatches(a,b){
 }
 function grantMatches(d,g){
  const a=g?.mainOwner,b=g?.previousMainOwner;
- return !!g&&g.ticket===d.ticket&&g.packageDigest===d.packageDigest&&equal(g.manifest,d.manifest)&&
+ return !!g&&g.ticket===d.ticket&&g.packageDigest===d.packageDigest&&digest(g.previousPackageDigest)&&g.previousPackageDigest!==g.packageDigest&&equal(g.manifest,d.manifest)&&
    valid(a)&&valid(b)&&a.pluginId===ID&&b.pluginId===ID&&a.activityId===d.owner.activityId&&a.sessionId==='main'&&b.sessionId==='main'&&
    a.ownerId===b.ownerId&&a.projectId===b.projectId&&a.tabId===b.tabId&&a.documentGeneration===b.documentGeneration&&
    a.version===d.owner.version&&b.version===d.previousOwner.version&&typeof g.checkpointReceipt==='string'&&!!g.checkpointReceipt&&

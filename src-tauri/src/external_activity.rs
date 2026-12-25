@@ -9,6 +9,7 @@ pub struct ExternalActivity {
     pub spec: Value,
     scripts: BTreeMap<String,String>,
     token: String,
+    signed_bundled_digest:Option<String>,
 }
 
 fn add_script(files: &BTreeMap<String,String>, selected: &mut BTreeMap<String,String>, name: &str, capture:bool) -> Option<()> {
@@ -80,7 +81,7 @@ impl ExternalActivity {
     #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
     pub(crate) fn make_verified_bundled_tool(verified:&crate::signed_bundled_tool::VerifiedBundledTool,token:String)->Option<Self>{
         let mut activity=Self::make_scope(verified.manifest(),verified.files(),token,Some(verified.baseline()))?;
-        activity.spec["packageDigest"]=json!(verified.digest());
+        activity.spec["packageDigest"]=json!(verified.digest());activity.signed_bundled_digest=Some(verified.digest().into());
         Some(activity)
     }
 
@@ -140,9 +141,10 @@ impl ExternalActivity {
                 if let Some(data)=baseline.get(key){spec[key]=data.clone();}
             }
         }
-        Some(Self{spec,scripts,token})
+        Some(Self{spec,scripts,token,signed_bundled_digest:None})
     }
 
+    pub(crate) fn signed_bundled_digest(&self)->Option<&str>{self.signed_bundled_digest.as_deref()}
     pub fn script(&self,path:&str)->Option<String>{
         let (token,name)=path.strip_prefix('/')?.split_once('/')?;
         if self.token.is_empty() || token!=self.token {return None;}

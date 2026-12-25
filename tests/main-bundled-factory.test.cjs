@@ -12,7 +12,7 @@ const owner={...baseOwner,sessionId:'child-next',documentGeneration:'child-next-
 const oldMain={...oldOwner,sessionId:'main',documentGeneration:'main-doc'};
 const nextMain={...oldMain,version:nextManifest.version};
 const candidate={ticket:'signed-ticket',owner,previousOwner:oldOwner,packageDigest:'a'.repeat(64),checkpointReceipt:'child-r',artifactRevision:7,manifest:nextManifest};
-const grant={ticket:candidate.ticket,packageDigest:candidate.packageDigest,manifest:nextManifest,mainOwner:nextMain,previousMainOwner:oldMain,checkpointReceipt:'main-r',
+const grant={ticket:candidate.ticket,packageDigest:candidate.packageDigest,previousPackageDigest:'e'.repeat(64),manifest:nextManifest,mainOwner:nextMain,previousMainOwner:oldMain,checkpointReceipt:'main-r',
  scriptBase:'http://dkds-plugin.localhost/'+'b'.repeat(48)+'/',taskSources:{'steady-state-task.js':fs.readFileSync(path.join(root,'steady-state-task.js'),'utf8')},taskCoreSources:{}};
 function realm(version,stageBit){
  let activate,lifecycle,domain,slice;
@@ -68,4 +68,44 @@ test('actual module runtime keeps old namespace until candidate installation and
  modules.define(ID,'x',old);const draft=host.beginReplacement(ID);modules.define(ID,'x',next);
  assert.equal(modules.get(ID,'x'),old);assert.throws(()=>modules.define('other','bad',{}),/Unexpected/);assert.equal(draft.install(),true);
  assert.equal(modules.get(ID,'x'),next);assert.equal(draft.rollback(),true);assert.equal(modules.get(ID,'x'),old);
+});
+
+test('actual main adapter repeats replacement only from native-pinned selected definition digest',async()=>{
+ const selectedDigest='1'.repeat(64),nextDigest='2'.repeat(64),version=nextManifest.version;
+ const parts=version.split('.').map(Number),repeatManifest={...nextManifest,version:[parts[0],parts[1],parts[2]+1].join('.')};
+ const previous={...baseOwner,sessionId:'selected-child',documentGeneration:'selected-doc',version};
+ const repeatOwner={...previous,sessionId:'repeat-child',documentGeneration:'repeat-doc',version:repeatManifest.version};
+ const repeat={...candidate,ticket:'repeat-ticket',owner:repeatOwner,previousOwner:previous,manifest:repeatManifest,packageDigest:nextDigest};
+ const repeatGrant={...grant,ticket:repeat.ticket,manifest:repeatManifest,packageDigest:nextDigest,previousPackageDigest:selectedDigest,
+  mainOwner:{...repeatOwner,sessionId:'main',documentGeneration:'main-doc'},previousMainOwner:{...previous,sessionId:'main',documentGeneration:'main-doc'}};
+ const oldDef={manifest:nextManifest,packageSource:'override'},definitions=[oldDef],active=new Map(),stagedMainFactories=new Set(),bundledDefinitions=new WeakSet(),overridePackages=new Map();
+ let runtime=realm(version,()=>stagedMainFactories.has(ID));active.set(ID,{instance:await runtime.activate()});
+ const oldRuntime=runtime,snapshot=runtime.serialize(),exactPackage={manifest:nextManifest};
+ let controller,nativePhase='ready',offeredDigest='bad',names=[],installed=false,finished=false,adapter;
+ const context={definitions,active,stagedMainFactories,bundledDefinitions,overridePackages,state:{superPluginId:null},
+  beginModuleReplacement(){names=[];installed=false;finished=false;return {names:()=>names.slice(),verify:()=>!finished,install(){installed=true;return true;},rollback(){finished=true;return true;},commit(){if(!installed)return false;finished=true;return true;}};}};
+ const module={exports:{}},requires={'./context':context,'./bootstrap':{definitionById:id=>definitions.find(d=>d.manifest.id===id)},'./project/status':{serializeProject:()=>({[ID]:runtime.serialize()})},
+  './lifecycle':{restorePluginProjectState(_id,data){runtime.restore(data[ID]);return true;}},'./events/history':{eventEmit(){}},'./main-bundled-factory':require('../src/core/plugins/kernel/modules/main-bundled-factory')};
+ const adapterSource=fs.readFileSync(path.join(__dirname,'../src/core/plugins/kernel/modules/main-bundled-factory-adapter.js'),'utf8');
+ vm.runInNewContext(adapterSource,{module,require:name=>requires[name],structuredClone});adapter=module.exports;
+ const native={signedPulsePackageDigest:pkg=>pkg===exactPackage?selectedDigest:null};
+ assert.equal(adapter.markStartupDefinition(oldDef,{...exactPackage},native),false);
+ assert.equal(adapter.markStartupDefinition(oldDef,exactPackage,native),true);
+ const host={isAuxiliaryWindow:false,registerSignedBundledMainFactory(c){controller=c;return true;},captureSignedBundledMainFactory:()=>({pluginState:snapshot,verify:()=>true}),freezeMainHotUpdate:()=>()=>{},
+  mainHotUpdateNativeStatus:async()=>({...repeat,state:nativePhase,isolationProven:true,presentationReady:nativePhase==='published'}),
+  readSignedBundledMainFactoryPackage:async()=>({...repeatGrant,previousPackageDigest:offeredDigest}),
+  async loadSignedBundledMainScript(g,file){
+   if(file===g.manifest.entry){const d={manifest:g.manifest,packageSource:'override'};assert.equal(adapter.captureDefinition(d,{src:g.scriptBase+file,dataset:{dkdsPackageSource:'override'}}),true);}
+   else names.push(file.replace(/\.js$/,''));
+  }};
+ const lock=()=>{const release=()=>{};release.deactivate=async()=>{await active.get(ID)?.instance.deactivate();active.delete(ID);};release.activateFactory=async d=>{runtime=realm(d.manifest.version,()=>stagedMainFactories.has(ID));const instance=await runtime.activate();active.set(ID,{instance});return instance;};return release;};
+ assert.equal(adapter.bind(host,lock),true);
+ offeredDigest='3'.repeat(64);
+ assert.equal((await controller.stage(repeat)).state,'deferred-unsupported');assert.equal(definitions[0],oldDef);assert.deepEqual(oldRuntime.serialize(),snapshot);
+ offeredDigest=selectedDigest;
+ assert.equal((await controller.stage(repeat)).state,'ready');assert.equal(definitions[0].manifest.version,repeatManifest.version);assert.deepEqual(runtime.serialize(),snapshot);
+ assert.throws(()=>runtime.domain.actions.setParameters({voltageMax:12}),/paused/);
+ nativePhase='published';assert.equal((await controller.commit(ID,repeat.ticket)).state,'applied');
+ assert.equal(overridePackages.get(ID).packageDigest,nextDigest);assert.equal(stagedMainFactories.has(ID),false);
+ assert.deepEqual(oldRuntime.serialize(),snapshot);
 });

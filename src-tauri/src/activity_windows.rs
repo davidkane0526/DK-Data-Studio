@@ -214,8 +214,7 @@ pub async fn activity_window_open(
                 .ok_or("Activity has no supported, unambiguous installed TOP window")?;
             (scope.spec.clone(),Some(scope))
         };
-        let mut session=Session::new(label.clone(),request,spec.clone())?;
-        session.attach_external(external);
+        let session=Session::new_with_external(label.clone(),request,spec.clone(),external)?;
         slot.insert(label.clone(), session);
         (label,spec)
     };

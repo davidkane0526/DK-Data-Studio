@@ -22,7 +22,9 @@ try{
  }
  if(plugin().version===pending.version)throw Error('pending signed revision leaked into original startup');
  const call=(name,args)=>window.DKDSKernel.call(name,args,{source:'view'});
- const table=window.DKDSData.createTable({id:'signed-pulse-protected',name:'Synthetic Pulse witness',semanticType:'science.transport.iv',metadata:{synthetic:true},columns:[
+ const rowId='signed-pulse-protected-'+pending.version;
+ if(await call('data.artifacts.get',{id:rowId}))throw Error('Synthetic proof row must be new.');
+ const table=window.DKDSData.createTable({id:rowId,name:'Synthetic Pulse witness',semanticType:'science.transport.iv',metadata:{synthetic:true},columns:[
  {id:'t',key:'t',name:'Time',unit:'s',role:'x',values:[0,1,2]},{id:'I',key:'I',name:'Current',unit:'A',role:'y',values:[1,3,5]}]});
  await call('data.artifacts.upsert',{artifact:table});
  if(await window.DKDSPlugins.activities.set(activity)!=='window')throw Error('real old Pulse dedicated window did not open');
@@ -38,7 +40,7 @@ try{
  });
  const final=await invoke('activity_signed_bundled_startup',{request:{operation:'list'}});
  if(final.digest!==pending.packageDigest||final.trialIds.length||plugin().version!==pending.version)throw Error('main factory durable publication mismatch');
- const saved=await call('data.artifacts.get',{id:'signed-pulse-protected'});
+ const saved=await call('data.artifacts.get',{id:rowId});
  if(JSON.stringify(saved?.columns?.find(c=>c.id==='I')?.values)!=='[1,3,5]')throw Error('protected synthetic data changed');
  await invoke('top_fixture_report',{passed:true,message:'PASS real signed Pulse isolated native child and main factory CAS, protected synthetic data unchanged.'});
 }catch(error){await invoke('top_fixture_report',{passed:false,message:'Signed Pulse real WebView proof: '+(error?.message||error)});}

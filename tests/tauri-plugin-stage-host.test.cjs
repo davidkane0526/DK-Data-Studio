@@ -137,6 +137,7 @@ test('signed Pulse startup admits only exact native package and receipt, never g
  assert.equal(result.packages[0],pkg);assert.ok(Object.isFrozen(pkg.manifest)&&Object.isFrozen(pkg.files));
  assert.doesNotThrow(()=>host.preflight(pkg,[id],new Set(),'override'));
  assert.throws(()=>host.preflight({...pkg},[id],new Set(),'override'));
+ assert.equal(host.signedPulsePackageDigest(pkg),digest);assert.equal(host.signedPulsePackageDigest({...pkg}),null);
  assert.throws(()=>host.preflight(pkg,[id],new Set(),'external'));
  await host.loadScript(pkg,'plugin.js');assert.equal(added[0].dataset.dkdsPackageSource,'override');
  await assert.rejects(host.signedPulse.settle('9.0.0',true),/receipt stale/);
