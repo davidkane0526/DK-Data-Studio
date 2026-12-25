@@ -135,29 +135,39 @@ function create({primary,accept,entry,timeoutMs=3500}){
    }
    return result;
   }
+  async function readOwned(request,includeHeader){
+   if(!valid())return {status:403};
+   if(busy)return {status:503};
+   busy=true;
+   try{
+    if(request.kind==='rows'){
+     const h=await read({kind:'header',artifactId:request.range.artifactId});
+     if(h.status!==200)return h;
+     const q=request.range,t=h.payload;
+     if(t.id!==q.artifactId||t.lifetime!==q.lifetime||t.revision!==q.revision||q.start>t.rowCount)return {status:409};
+     const r=await read(request,t);if(r.status!==200)return r;
+     // A different table lifetime/revision or schema after the bounded row
+     // read must not publish an old response.
+     const after=await read({kind:'header',artifactId:q.artifactId});
+     if(after.status!==200||JSON.stringify(after.payload)!==JSON.stringify(t))return {status:valid()?409:403};
+     const result=await revalidate(r);
+     return includeHeader&&result.status===200?{...result,header:t}:result;
+    }
+    if(!['index','workflows'].includes(request.kind))return {status:403};
+    return await revalidate(await read(request));
+   }finally{busy=false;}
+  }
   return Object.freeze({
    live:valid,scope,
-   // Only fixed, bounded reader requests from the local authenticated HTTP
-   // route reach this owner. Reads never mutate the renderer or storage.
-   async read(request){
-    if(!valid())return {status:403};
-    if(busy)return {status:503};
+   // Existing localhost HTTP shape is unchanged. The future native helper
+   // caller can additionally obtain the exact revalidated same-table header.
+   read:request=>readOwned(request,false),
+   readPaired:request=>readOwned(request,true),
+   async attest(){
+    if(!valid()||busy)return false;
     busy=true;
-    try{
-     if(request.kind==='rows'){
-      const h=await read({kind:'header',artifactId:request.range.artifactId});
-      if(h.status!==200)return h;
-      const q=request.range,t=h.payload;
-      if(t.id!==q.artifactId||t.lifetime!==q.lifetime||t.revision!==q.revision||q.start>t.rowCount)return {status:409};
-      const r=await read(request,t);if(r.status!==200)return r;
-      // A different table lifetime/revision or schema after the bounded row
-      // read must not publish an old response.
-      const after=await read({kind:'header',artifactId:q.artifactId});
-      return after.status===200&&JSON.stringify(after.payload)===JSON.stringify(t)?await revalidate(r):{status:valid()?409:403};
-     }
-     if(!['index','workflows'].includes(request.kind))return {status:403};
-     return await revalidate(await read(request));
-    }finally{busy=false;}
+    try{return (await revalidate({status:200})).status===200;}
+    finally{busy=false;}
    }
   });
  }

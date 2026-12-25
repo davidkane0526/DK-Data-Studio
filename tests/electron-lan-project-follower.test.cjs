@@ -61,6 +61,17 @@ test('actual bounded Core projection cannot send stale in-flight rows after moun
  const remote={top:null,location:{protocol:'http:',pathname:'/src/index.html'},electronAPI:{isElectronApp:true}};remote.top=remote;
  assert.equal(install({win:remote}),false);assert.equal(remote.__DKDSElectronProjectProjection,undefined);
 });
+test('native paired owner supplies only exact post-validated header and retires on scope change',async()=>{
+ const f=fake(),owner=await f.broker.capture(f.win);assert.equal(await owner.attest(),true);
+ const table=(await owner.read(fetchIndex)).payload.tables[0];
+ const q={kind:'rows',range:{artifactId:table.id,lifetime:table.lifetime,revision:table.revision,start:0,limit:100}};
+ const http=await owner.read(q);assert.deepEqual(Object.keys(http).sort(),['payload','status']);
+ const paired=await owner.readPaired(q);assert.deepEqual(paired.header,{...table,name:'4200A 数值表'});assert.deepEqual(paired.payload,http.payload);
+ assert.doesNotMatch(JSON.stringify(paired),/PRIVATE_CAPTURED|555555/);
+ f.setHook(async js=>{if(js.includes('"kind":"rows"'))f.change();});
+ const revoked=await owner.readPaired(q);assert.equal(revoked.status,403);assert.equal(revoked.payload,undefined);assert.equal(revoked.header,undefined);
+ assert.equal(await owner.attest(),false);assert.equal(owner.live(),false);
+});
 test('native validation rejects extra/private response fields and wrong row shape',async()=>{
  const f=fake(),owner=await f.broker.capture(f.win);
  const original=f.wc.executeJavaScript;
