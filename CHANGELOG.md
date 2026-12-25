@@ -1,3 +1,8 @@
+# 3.72.102
+
+- Add an opt-in, stateless single-algorithm SDK hot-update lifecycle for Electron desktop. A busy registry/RPC owner keeps its current computation; an idle owner applies the already-approved exact ZIP without restarting.
+- Roll back a failed candidate without re-executing the previous script or changing existing project results, data, or algorithm provenance. Existing non-opt-in plugins retain their normal update path.
+
 # 3.72.101
 
 - Publish the Electron current-project follower after restoring Core module boundaries and immutable projection exports; preserve the exact owner-scoped read-only feed and existing measurement data.
