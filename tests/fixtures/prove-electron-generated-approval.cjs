@@ -49,14 +49,30 @@ async function verifyListener(){
  assert.equal(await powershellCommand("$ls=@(Get-NetTCPConnection -State Listen -LocalPort 8766 -ErrorAction SilentlyContinue); if($ls.Count -ne 1 -or $ls[0].OwningProcess -ne [int]$env:DKDS_GEN_PID -or $ls[0].LocalAddress -cnotin @('127.0.0.1','0.0.0.0')){throw 'Listener owner mismatch'}; 'owned'",{DKDS_GEN_PID:String(child.pid)}),'owned');
 }
 async function noListener(){return (await powershellCommand("if(@(Get-NetTCPConnection -State Listen -LocalPort 8766 -ErrorAction SilentlyContinue).Count){'running'}else{'stopped'}"))==='stopped';}
+// Log only the closed fixture protocol, never arbitrary stderr, UI text or token.
+function nativeReceipts(action,stdout){
+ const phases='setup-assembly|setup-csharp|setup-owner|setup-root|dispatch|manage-menu|settings-menu|settings-ready|settings-stopped|token-field|token-pattern|remote-field|token-value|start-click|stop-ready|settings-close|stop-click|window-close|manual-manager|manual-picker|manual-confirm|generated-review|no-generated|unknown',facts='owner=[01],root=[01],candidate=[01],geometry=[01],hit=[01],clicked=[01],settings=[01],statusStopped=[01],statusError=[01],fieldId=[01],fieldName=[01],password=[01],fieldEnabled=[01],pattern=[01],readOnly=[01],remote=[01],remotePattern=[01],remoteBlank=[01],valueSet=[01],start=[01],stop=[01],close=[01]';
+ const diagnostic=new RegExp('^GENERATED_NATIVE_DIAGNOSTIC='+action+':phase=('+phases+'):'+facts+'$');
+ const failure=new RegExp('^GENERATED_NATIVE_INPUT='+action+':failed:phase=('+phases+'):kind=(uia-stale|csharp|method-invocation|invalid-operation|argument|runtime|other):line=\\d{1,5}$');
+ const begin='GENERATED_NATIVE_INPUT='+action+':begin',pass='GENERATED_NATIVE_INPUT='+action+':pass';
+ return String(stdout||'').trim().split(/\r?\n/).filter(line=>line===begin||line===pass||diagnostic.test(line)||failure.test(line));
+}
 async function native(action,args=[]){
- assert(child&&child.pid&&exit===null,'Exact launched host not alive');
- const env={...safeEnv,...(action==='StartMcp'?{DKDS_GENERATED_PROOF_TOKEN:token}:{})};
- let response;
- try{response=await run('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-File',path.join(__dirname,'electron-generated-approval-native.ps1'),'-OwnerPid',String(child.pid),'-Action',action,...args],{env,timeout:90000,maxBuffer:65536});}
- catch(e){const line=String(e.stdout||'').trim();if(new RegExp('^GENERATED_NATIVE_INPUT='+action+':failed:(uia-stale|method-invocation|invalid-operation|other):line=\\d{1,5}$').test(line))console.log(line);throw Error('Exact native input failed: '+action);}
- assert.equal(response.stdout.trim(),'GENERATED_NATIVE_INPUT='+action+':pass','Unexpected native proof receipt');
- console.log(response.stdout.trim());
+ assert(child&&child.pid&&exit===null,'Exact native owner not alive');
+ const expectedEnv={...safeEnv,...(action==='StartMcp'?{DKDS_GENERATED_PROOF_TOKEN:token}:{})};
+ let result;
+ try{
+  result=await run('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-File',path.join(__dirname,'electron-generated-approval-native.ps1'),'-OwnerPid',String(child.pid),'-Action',action ,...args],{env:expectedEnv,timeout:90000,maxBuffer:65536});
+ }catch(error){
+  for(const line of nativeReceipts(action,error.stdout))console.log(line);
+  throw Error('Exact native input failed: '+action);
+ }
+ const lines=nativeReceipts(action,result.stdout);
+ for(const line of lines)console.log(line);
+ assert.equal(lines.length,3,'Missing closed native input receipt');
+ assert.equal(lines[0],'GENERATED_NATIVE_INPUT='+action+':begin');
+ assert(lines[1].startsWith('GENERATED_NATIVE_DIAGNOSTIC='+action+':phase='));
+ assert.equal(lines[2],'GENERATED_NATIVE_INPUT='+action+':pass');
 }
 async function wait(label,probe,timeout=40000){
  const until=Date.now()+timeout;do{if(exit!==null)throw Error('Exact product exited during '+label);try{const value=await probe();if(value)return value;}catch{}await delay(250);}while(Date.now()<until);throw Error(label+' timed out.');

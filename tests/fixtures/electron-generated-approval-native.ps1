@@ -5,7 +5,30 @@ param(
 )
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REF -cne 'refs/heads/feat/electron-generated-approval-proof'){throw 'Disposable hosted Windows only.'}
+$script:ProofPhase='setup-assembly'
+$script:ProofFacts=[ordered]@{owner=0;root=0;candidate=0;geometry=0;hit=0;clicked=0;settings=0;statusStopped=0;statusError=0;fieldId=0;fieldName=0;password=0;fieldEnabled=0;pattern=0;readOnly=0;remote=0;remotePattern=0;remoteBlank=0;valueSet=0;start=0;stop=0;close=0}
+function Fact([string]$name,$value){
+ if(!$script:ProofFacts.Contains($name)){throw 'Invalid closed proof fact.'}
+ $script:ProofFacts[$name]=[int][bool]$value
+}
+function NativeTransient($record){
+ $err=$record.Exception
+ for($i=0;$i -lt 5 -and $err;$i++){
+  if($err.GetType().FullName -ceq 'System.Windows.Automation.ElementNotAvailableException'){return $true}
+  $err=$err.InnerException
+ }
+ return $false
+}
+function NativeDiagnostic{
+ $phase=$script:ProofPhase
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated')){$phase='unknown'}
+ $bits=@(foreach($key in $script:ProofFacts.Keys){$key+'='+[int][bool]$script:ProofFacts[$key]})
+ Write-Output ('GENERATED_NATIVE_DIAGNOSTIC='+$Action+':phase='+$phase+':'+($bits -join ','))
+}
+Write-Output ('GENERATED_NATIVE_INPUT='+$Action+':begin')
+try{
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$script:ProofPhase='setup-csharp'
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -58,7 +81,7 @@ public static class GeneratedProofInput {
  static bool Hit(IntPtr root,uint pid,POINT p){return Live(root,pid)&&GetForegroundWindow()==root&&GetAncestor(WindowFromPoint(p),2)==root;}
  public static POINT Hover(IntPtr root,uint pid,double l,double t,double w,double h){
   var old=SetThreadDpiAwarenessContext(new IntPtr(-4));Require(old!=IntPtr.Zero,"Physical DPI mapping unavailable.");
-  try{RECT r;Require(Live(root,pid)&&GetForegroundWindow()==root&&GetWindowRect(root,out r),"Exact native root changed.");
+  try{RECT r=new RECT();Require(Live(root,pid)&&GetForegroundWindow()==root&&GetWindowRect(root,out r),"Exact native root changed.");
    Require(w>=8&&h>=8&&l>=r.L&&t>=r.T&&l+w<=r.R&&t+h<=r.B,"Unsafe UIA geometry.");
    var p=new POINT{X=(int)Math.Round(l+w/2),Y=(int)Math.Round(t+h/2)};
    Require(Hit(root,pid,p)&&SetCursorPos(p.X,p.Y),"Exact hit unavailable.");return p;
@@ -76,8 +99,10 @@ public static class GeneratedProofInput {
  }
 }
 '@
+$script:ProofPhase='setup-owner'
 $ownerEntry=Get-CimInstance Win32_Process -Filter "ProcessId=$OwnerPid"
 if(!$ownerEntry -or !$ownerEntry.ExecutablePath -or $ownerEntry.Name -ine 'electron.exe'){throw 'Exact disposable Electron process unavailable.'}
+Fact 'owner' $true
 $binary=[IO.Path]::GetFullPath($ownerEntry.ExecutablePath)
 $ownerStart=$ownerEntry.CreationDate
 $cache=@{}
@@ -96,13 +121,15 @@ function Is-Owned([int]$id){
 }
 function Wait-Exact([scriptblock]$probe,[int]$seconds=30){
  $end=[DateTime]::UtcNow.AddSeconds($seconds)
- do{try{$result=& $probe;if($result){return $result}}catch [Windows.Automation.ElementNotAvailableException]{};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $end)
+ do{try{$result=& $probe;if($result){return $result}}catch{if(!(NativeTransient $_)){throw}};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $end)
  throw 'Exact visible proof evidence timed out.'
 }
+$script:ProofPhase='setup-root'
 $root=Wait-Exact {
  $roots=@([GeneratedProofInput]::Roots([uint32]$OwnerPid,'DK Data Studio',[IntPtr]::Zero,'main'))
  if($roots.Count -gt 1){throw 'Ambiguous main roots.'};if($roots.Count -eq 1){return $roots[0]}
 } 40
+Fact 'root' $true
 function RootElement([IntPtr]$h){
  $el=[Windows.Automation.AutomationElement]::FromHandle($h)
  if($el.Current.ProcessId -ne $OwnerPid -or $el.Current.NativeWindowHandle -ne $h.ToInt64()){throw 'Exact UIA root changed.'}
@@ -111,10 +138,10 @@ function RootElement([IntPtr]$h){
 function Nodes($el,[int]$limit=8000){
  $rows=@($el.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
  if($rows.Count -gt $limit){throw 'Proof UI inventory exceeded bound.'}
- foreach($node in $rows){try{$c=$node.Current;if((Is-Owned $c.ProcessId) -and !$c.IsOffscreen){$node}}catch [Windows.Automation.ElementNotAvailableException]{}}
+ foreach($node in $rows){try{$c=$node.Current;if((Is-Owned $c.ProcessId) -and !$c.IsOffscreen){$node}}catch{if(!(NativeTransient $_)){throw}}}
 }
 function Controls($nodes,[string[]]$names){
- @($nodes | Where-Object {$_.Current.IsEnabled -and $_.Current.Name.Trim() -cin $names -and
+ @($nodes | Where-Object {$_.Current.IsEnabled -and ([string]$_.Current.Name).Trim() -cin $names -and
   ($_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -or $_.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem)})
 }
 function Unique($rows){$rows=@($rows);if($rows.Count -gt 1){throw 'Ambiguous exact control.'};if($rows.Count -eq 1){return $rows[0]}}
@@ -131,34 +158,42 @@ function Hit($target,$point){
 }
 function Click([IntPtr]$h,[scriptblock]$find,[bool]$review=$false){
  [GeneratedProofInput]::Focus($h,[uint32]$OwnerPid)
+ Fact 'candidate' $false;Fact 'geometry' $false;Fact 'hit' $false;Fact 'clicked' $false
  $end=[DateTime]::UtcNow.AddSeconds(18)
  do{
   try{
    $el=& $find
    if($el){
+    Fact 'candidate' $true
     $rect=$el.Current.BoundingRectangle
     if(!$rect.IsEmpty){
+     Fact 'geometry' $true
      $pt=[GeneratedProofInput]::Hover($h,[uint32]$OwnerPid,$rect.Left,$rect.Top,$rect.Width,$rect.Height)
      Start-Sleep -Milliseconds 220
      $fresh=& $find
      if($fresh){
       $r=$fresh.Current.BoundingRectangle
       if(!$r.IsEmpty -and [Math]::Abs(($r.Left+$r.Width/2)-$pt.X) -le .5 -and [Math]::Abs(($r.Top+$r.Height/2)-$pt.Y) -le .5 -and (Hit $fresh $pt)){
-       [GeneratedProofInput]::Click($h,[uint32]$OwnerPid,$pt,$root,$review);return
+       Fact 'hit' $true
+       [GeneratedProofInput]::Click($h,[uint32]$OwnerPid,$pt,$root,$review);Fact 'clicked' $true;return
       }
      }
     }
    }
-  }catch [Windows.Automation.ElementNotAvailableException]{}
+  }catch{if(!(NativeTransient $_)){throw}}
   Start-Sleep -Milliseconds 150
  }while([DateTime]::UtcNow -lt $end)
  throw 'Exact visual target not physically hittable.'
 }
 function OpenMcp {
- if(MainButton @('启动 MCP','Start MCP')){return}
+ if(MainButton @('启动 MCP','Start MCP')){Fact 'settings' $true;return}
+ $script:ProofPhase='manage-menu'
  Click $root {MainButton @('软件管理 ▾','软件管理')}
+ $script:ProofPhase='settings-menu'
  Click $root {MainButton @('AI Agent / MCP…','AI Agent / MCP...')}
+ $script:ProofPhase='settings-ready'
  $null=Wait-Exact {MainButton @('启动 MCP','Start MCP')} 30
+ Fact 'settings' $true
 }
 function McpCloseControl {
  $heads=@(Nodes (RootElement $root)|Where-Object {([string]$_.Current.Name).Trim() -ceq 'AI Agent / MCP'})
@@ -177,7 +212,27 @@ function McpCloseControl {
   }
  }
 }
-function CloseMcpSettings {Click $root {McpCloseControl}}
+function CloseMcpSettings {
+ $script:ProofPhase='settings-close'
+ Click $root { $control=McpCloseControl;if($control){Fact 'close' $true;return $control} }
+}
+function StoppedSettings{
+ $names=@(Nodes (RootElement $root)|ForEach-Object {([string]$_.Current.Name).Trim()})
+ $stopped=$names -ccontains '未启动'
+ Fact 'statusStopped' $stopped
+ Fact 'statusError' (@($names|Where-Object {$_ -clike '未启动 ·*' -or $_ -clike '状态不可用：*'}).Count -gt 0)
+ return $stopped
+}
+function TokenField{
+ $nodes=@(Nodes (RootElement $root))
+ Fact 'fieldId' (@($nodes|Where-Object {$_.Current.AutomationId -ceq 'dkaiMcpToken'}).Count -eq 1)
+ $field=Unique @($nodes|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and $_.Current.Name -ceq '访问 Token'})
+ Fact 'fieldName' ([bool]$field)
+ if(!$field){return}
+ Fact 'password' $field.Current.IsPassword
+ Fact 'fieldEnabled' $field.Current.IsEnabled
+ if($field.Current.IsPassword -and $field.Current.IsEnabled){return $field}
+}
 function OpenManager {
  Click $root {MainButton @('软件管理 ▾','软件管理')}
  Click $root {MainButton @('插件管理')}
@@ -225,14 +280,14 @@ function PickerFilenameEdit([IntPtr]$dlg){
 }
 function BaselineConfirm {
  $rows=@(Nodes (RootElement $root))
- $heads=@($rows|Where-Object {$_.Current.Name.Trim() -ceq 'org.example.generated-approval-proof'})
+ $heads=@($rows|Where-Object {([string]$_.Current.Name).Trim() -ceq 'org.example.generated-approval-proof'})
  foreach($head in $heads){
   $node=$head
   for($i=0;$i -lt 8 -and $node;$i++){
    $desc=@($node.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
    if($desc.Count -gt 160){break}
    $owned=@($desc|Where-Object {(Is-Owned $_.Current.ProcessId) -and !$_.Current.IsOffscreen})
-   $names=@($owned|ForEach-Object {$_.Current.Name.Trim()})
+   $names=@($owned|ForEach-Object {([string]$_.Current.Name).Trim()})
    if($names -ccontains 'Generated Approval Proof v1.0.0' -and $names -ccontains 'org.example.generated-approval-proof' -and
       @($names|Where-Object {$_ -clike '*插件包含可执行 JavaScript，并可访问其声明的 DKDS 能力和工作区数据。*'}).Count -gt 0){
     $yes=Unique (Controls $owned @('安装插件'));$no=Unique (Controls $owned @('取消'))
@@ -242,26 +297,38 @@ function BaselineConfirm {
   }
  }
 }
-$phase=$Action
-try{
+$script:ProofPhase='dispatch'
  switch -CaseSensitive ($Action){
   'OpenMcp' {OpenMcp}
   'StartMcp' {
    OpenMcp
-   $null=Wait-Exact {if(@(Nodes (RootElement $root)|Where-Object {([string]$_.Current.Name).Trim() -ceq '未启动'}).Count -ge 1){return $true}} 30
-   $field=Wait-Exact {Unique @(Nodes (RootElement $root)|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and $_.Current.Name -ceq '访问 Token' -and $_.Current.IsPassword -and $_.Current.IsEnabled})}
+   $script:ProofPhase='settings-stopped'
+   $null=Wait-Exact {StoppedSettings} 30
+   $script:ProofPhase='token-field'
+   $field=Wait-Exact {TokenField}
    if($env:DKDS_GENERATED_PROOF_TOKEN -cnotmatch '^[a-f0-9]{64}$'){throw 'Missing disposable proof token.'}
+   $script:ProofPhase='token-pattern'
    $pattern=$null
-   if(!$field.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -or $pattern.Current.IsReadOnly){throw 'Token edit unavailable.'}
+   $supports=$field.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)
+   Fact 'pattern' $supports
+   if(!$supports){throw 'Token edit unavailable.'}
+   Fact 'readOnly' $pattern.Current.IsReadOnly
+   if($pattern.Current.IsReadOnly){throw 'Token edit unavailable.'}
+   $script:ProofPhase='token-value'
    $pattern.SetValue($env:DKDS_GENERATED_PROOF_TOKEN)
+   Fact 'valueSet' $true
+   $script:ProofPhase='start-click'
    Click $root {MainButton @('启动 MCP','Start MCP')}
-   # Close only the open settings overlay, not the window.
+   Fact 'start' $true
+   $script:ProofPhase='stop-ready'
    $null=Wait-Exact {MainButton @('停止','Stop')}
+   Fact 'stop' $true
    CloseMcpSettings
   }
-  'StopMcp' {OpenMcp;Click $root {MainButton @('停止','Stop')};CloseMcpSettings}
-  'OpenManager' {OpenManager;Click $root {MainButton @('安装插件')}}
+  'StopMcp' {OpenMcp;$script:ProofPhase='stop-click';Click $root {MainButton @('停止','Stop')};Fact 'stop' $true;CloseMcpSettings}
+  'OpenManager' {$script:ProofPhase='manual-manager';OpenManager;Click $root {MainButton @('安装插件')}}
   'PickBaseline' {
+   $script:ProofPhase='manual-picker'
    $fixture=[IO.Path]::GetFullPath($PackagePath);$dir=[IO.Path]::GetDirectoryName($fixture)
    if([IO.Path]::GetDirectoryName($dir) -ine [IO.Path]::GetFullPath($env:RUNNER_TEMP) -or [IO.Path]::GetFileName($dir) -cnotmatch '^dkds-generated-approval-[a-f0-9]{32}$' -or [IO.Path]::GetFileName($fixture) -cne 'baseline.dkplugin'){throw 'Invalid disposable baseline ZIP path.'}
    $file=Get-Item -LiteralPath $fixture
@@ -278,10 +345,12 @@ try{
    Click $dlg {Unique @(Nodes (RootElement $dlg) 400|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and $_.Current.AutomationId -ceq '1' -and $_.Current.Name.Replace('&','') -cin @('Open','打开','打开(O)','Open(O)')})}
   }
   'ConfirmBaseline' {
+   $script:ProofPhase='manual-confirm'
    if([GeneratedProofInput]::ReviewCount([uint32]$OwnerPid,'确认安装生成插件') -ne 0){throw 'Manual picker unexpectedly used generated approval.'}
    Click $root {BaselineConfirm}
   }
   'CancelGenerated' {
+   $script:ProofPhase='generated-review'
    if($Digest -cnotmatch '^[a-f0-9]{64}$'){throw 'Invalid expected canonical digest.'}
    $dlg=Wait-Exact {ReviewRoot} 30
    # Shared confirm input arms after 350ms from actual window readiness.
@@ -289,6 +358,7 @@ try{
    Click $dlg {ReviewButton $dlg '取消'} $true
   }
   'AcceptGenerated' {
+   $script:ProofPhase='generated-review'
    if($Digest -cnotmatch '^[a-f0-9]{64}$'){throw 'Invalid expected canonical digest.'}
    $dlg=Wait-Exact {ReviewRoot} 30
    # Shared confirm input arms after 350ms from actual window readiness.
@@ -296,16 +366,27 @@ try{
    Click $dlg {ReviewButton $dlg '安装'} $true
   }
   'NoGenerated' {
+   $script:ProofPhase='no-generated'
    $end=[DateTime]::UtcNow.AddMilliseconds(1200)
    do{if([GeneratedProofInput]::ReviewCount([uint32]$OwnerPid,'确认安装生成插件') -ne 0){throw 'Unexpected extra native review.'};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $end)
   }
-  'Close' {Click $root {MainButton @('关闭窗口')}}
+  'Close' {$script:ProofPhase='window-close';Click $root {MainButton @('关闭窗口')}}
  }
+ NativeDiagnostic
  Write-Output ('GENERATED_NATIVE_INPUT='+$Action+':pass')
 }catch{
+ $kind='other'
+ if(NativeTransient $_){$kind='uia-stale'}
+ elseif($script:ProofPhase -ceq 'setup-csharp'){$kind='csharp'}
+ elseif($_.Exception -is [System.Management.Automation.MethodInvocationException]){$kind='method-invocation'}
+ elseif($_.Exception -is [System.InvalidOperationException]){$kind='invalid-operation'}
+ elseif($_.Exception -is [System.ArgumentException]){$kind='argument'}
+ elseif($_.Exception -is [System.Management.Automation.RuntimeException]){$kind='runtime'}
+ $phase=$script:ProofPhase
+ if($phase -cnotin @('setup-assembly','setup-csharp','setup-owner','setup-root','dispatch','manage-menu','settings-menu','settings-ready','settings-stopped','token-field','token-pattern','remote-field','token-value','start-click','stop-ready','settings-close','stop-click','window-close','manual-manager','manual-picker','manual-confirm','generated-review','no-generated')){$phase='unknown'}
  $line=[int]$_.InvocationInfo.ScriptLineNumber
  if($line -lt 0 -or $line -gt 10000){$line=0}
- $kind=if($_.Exception -is [Windows.Automation.ElementNotAvailableException]){'uia-stale'}elseif($_.Exception -is [System.Management.Automation.MethodInvocationException]){'method-invocation'}elseif($_.Exception -is [System.InvalidOperationException]){'invalid-operation'}else{'other'}
- Write-Output ('GENERATED_NATIVE_INPUT='+$phase+':failed:'+ $kind +':line='+$line)
+ NativeDiagnostic
+ Write-Output ('GENERATED_NATIVE_INPUT='+$Action+':failed:phase='+$phase+':kind='+$kind+':line='+$line)
  exit 1
 }
