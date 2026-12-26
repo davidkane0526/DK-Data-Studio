@@ -1,0 +1,57 @@
+name: Exact shared Data Center 1.15.41 Electron focused presentation proof
+on:
+  push:
+    branches: [feat/electron-dc41-presentation-proof]
+permissions:
+  contents: read
+jobs:
+  product:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: davidkane0526/DK-Data-Studio
+          ref: 6dbf0b7856c6c5ea9fcd68dd570d45a68f6c3a94
+          path: exact-tauri
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate actual Electron source and match canonical signed Tauri .41 package bytes
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependencies failed' }
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { throw 'Electron install failed' }
+          node scripts/prepare-dev-start.js
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary source preparation failed' }
+          node scripts/validate-plugins.js
+          if ($LASTEXITCODE -ne 0) { throw 'SDK plugin validation failed' }
+          node -e "const fs=require('node:fs'),p=require('node:path'),a=require('node:assert/strict'),c=require('node:crypto'),root=p.resolve('exact-tauri'),id='builtin.data-center',r=require(p.join(root,'desktop/main-modules/plugin-package-runtime.js')).createPluginPackageRuntime({app:{getAppPath:()=>root}}),reader=require(p.join(root,'desktop/plugin-package-reader.js')),reference=reader.writePluginPackage(r.readBuiltinPluginPackage(id)),actual=fs.readFileSync('src/generated/plugins/builtin.data-center.dkplugin');a.deepEqual(actual,reference);a.equal(reader.readPluginPackageBytes(actual).manifest.version,'1.15.41');console.log('PASS actual exact same-version Data Center ZIP '+actual.length+' '+c.createHash('sha256').update(actual).digest('hex'));"
+          if ($LASTEXITCODE -ne 0) { throw 'Canonical Data Center ZIP differs' }
+          if(git -C exact-tauri status --porcelain){throw 'Reference signed source was modified'}
+      - name: Data Center existing CSV, runtime, Unit and hot lifecycle regressions
+        shell: pwsh
+        run: |
+          node tests/test-data-center-runtime-v36113.js
+          if ($LASTEXITCODE -ne 0) { throw 'Existing Data Center runtime/CSV failed' }
+          node tests/test-data-center-table-csv.js
+          if ($LASTEXITCODE -ne 0) { throw 'Raw CSV importer failed' }
+          node tests/test-v37128-data-center-production-unit-cutover.js
+          if ($LASTEXITCODE -ne 0) { throw 'Unit contract failed' }
+          node --test tests/main-hot-update-builtins.test.js
+          if ($LASTEXITCODE -ne 0) { throw 'Built-in lifecycle failed' }
+          node tests/test-ai-window-direct-actions.js
+          if ($LASTEXITCODE -ne 0) { throw 'Existing focused window action bounds failed' }
+      - name: Actual native focused owner, presentation state and protected synthetic raw rows
+        shell: pwsh
+        run: |
+          $log=Join-Path $env:RUNNER_TEMP 'dc41-owner.log'
+          & (Join-Path $PWD 'node_modules/electron/dist/electron.exe') (Join-Path $PWD 'tests/fixtures/electron-dc41-presentation-proof.cjs') 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'Actual focused owner proof failed' }
+          if (@(Select-String -Path $log -SimpleMatch 'PASS ACTUAL ELECTRON DATA CENTER 1.15.41').Count -ne 1) { throw 'Missing exact actual owner result' }
