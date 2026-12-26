@@ -1,0 +1,65 @@
+name: Core plugin resource card ownership proof (unpublished)
+on:
+  push:
+    branches: [feat/plugin-resource-card-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[plugin-resource-card-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact held source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if((git rev-parse 'HEAD^').Trim() -cne '5a4bb1329f03bef4e16ed6017414f7f8b15b7d4c' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne '0dddb9be2d0f57458838c5ad814847f9ea85a517'){throw 'Wrong exact held Core source'}
+          git checkout --detach 5a4bb1329f03bef4e16ed6017414f7f8b15b7d4c
+          git diff --exit-code 956da0dfe13a59fb4636d499d7a7d3ebe287eefe HEAD -- desktop/main-modules/plugin-resource-runtime.js sdk/plugin-resource-recipes.json sdk/plugin-resource-kult.ps1 tests/test-dkds-no-product-code.js
+      - name: Existing manager/typed resource lifecycle checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          npm.cmd install --no-audit --no-fund --no-package-lock
+          npm.cmd run runtime:build
+          npm.cmd run styles:build
+          node tests/test-plugin-manager.js
+          node --test tests/plugin-resource-runtime.test.cjs
+      - name: Real Chromium manager cards with both native status paths
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'){throw 'Disposable hosted browser proof only.'}
+          Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
+          if(!(Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')){
+            Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD -ErrorAction SilentlyContinue
+            node node_modules/electron/install.js
+          }
+          $electron=(Resolve-Path -LiteralPath 'node_modules/electron/dist/electron.exe').Path
+          if(!(Test-Path -LiteralPath $electron -PathType Leaf)){throw 'Exact installed Electron binary unavailable'}
+          $out=[IO.Path]::GetTempFileName();$err=[IO.Path]::GetTempFileName()
+          try{
+            $p=Start-Process -FilePath $electron -ArgumentList @('tests/fixtures/electron-plugin-resource-card-proof.cjs') -PassThru -Wait -RedirectStandardOutput $out -RedirectStandardError $err
+            $lines=@(Get-Content -LiteralPath $out)
+            $lines|Write-Host
+            Get-Content -LiteralPath $err|Write-Host
+            $proof=@($lines|Where-Object {$_.StartsWith('PLUGIN RESOURCE CARD PROOF ',[StringComparison]::Ordinal)})
+            if($p.ExitCode -ne 0 -or $proof.Count -ne 2){throw 'Real renderer ownership proof failed.'}
+          }finally{Remove-Item -LiteralPath $out,$err -Force}
+      - name: Report unchanged product-architecture gate and narrow reduction
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          node -e "const fs=require('node:fs'),a=require('node:assert/strict'),p=require('node:child_process'),file='src/core/plugins/manager-ui.js',gate='tests/test-dkds-no-product-code.js',root='956da0dfe13a59fb4636d499d7a7d3ebe287eefe',bad=/keithley|kxci|4200|\btest studio\b|\bdkts\b|studio\.dk\.test/i,old=p.execFileSync('git',['show',root+':'+file],{encoding:'utf8'}),now=fs.readFileSync(file,'utf8'),base=p.execFileSync('git',['show',root+':'+gate],{encoding:'utf8'}),count=s=>s.split(/\r?\n/).filter(s=>bad.test(s)).length;a.equal(fs.readFileSync(gate,'utf8').replace(/\r\n/g,'\n'),base.replace(/\r\n/g,'\n'));a.equal(count(old),3);a.equal(count(now),0);const result=p.spawnSync(process.execPath,[gate],{encoding:'utf8'});a.equal(result.status,1);a(!result.stderr.includes(file+':'));a(result.stderr.includes('Instrument or DK Test Studio code belongs'));console.log('Manager architecture: three real product lines eliminated; UNCHANGED broader product gate remains failing (inherited).');"
