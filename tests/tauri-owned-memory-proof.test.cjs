@@ -35,3 +35,10 @@ test('physical UI reads only the current exact root button type and the exact me
  assert.match(ps,/\$panel.FindAll/);
  assert.match(ps,/MEMORY_EXCEPTION=kind:/);
 });
+
+test('independent disposable WebView profile witness admits only exact UDF root or ordinary documented EBWebView child',()=>{
+ assert.match(ps,/\$actual -ieq \$want/);assert.match(ps,/Join-Path \$want 'EBWebView'/);
+ assert.match(ps,/\$actual -ieq \$embedded/);
+ assert.match(ps,/\$item.Attributes -band \[IO.FileAttributes\]::ReparsePoint/);
+ assert.doesNotMatch(ps,/\$actual\.StartsWith\(\$want/);
+});

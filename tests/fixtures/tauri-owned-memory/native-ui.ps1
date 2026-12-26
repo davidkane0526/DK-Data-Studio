@@ -28,14 +28,26 @@ function ExactDisplayedProfile($id){
  $cursor=$id
  for($i=0;$i -lt 5;$i++){
   $proc=Get-CimInstance Win32_Process -Filter "ProcessId=$cursor" -ErrorAction SilentlyContinue
-  if(!$proc -or $proc.Name -ine 'msedgewebview2.exe'){return $false}
+  if(!$proc -or $proc.Name -ine 'msedgewebview2.exe'){Write-Host 'MEMORY_PROFILE=wrong-process-kind';return $false}
   $match=[regex]::Match([string]$proc.CommandLine,'(?i)(?:"--user-data-dir=([^"]+)"|--user-data-dir="([^"]+)"|--user-data-dir=([^\s"]+))')
   if($match.Success){
    $value=@($match.Groups|Select-Object -Skip 1|Where-Object Success|ForEach-Object Value)[0]
-   if([IO.Path]::GetFullPath($value) -ine $expected){return $false}
-   return $true
+   $actual=[IO.Path]::GetFullPath($value).TrimEnd([char[]]@('\','/'))
+   $want=$expected.TrimEnd([char[]]@('\','/'))
+   if($actual.StartsWith('\\?\',[StringComparison]::Ordinal)){$actual=$actual.Substring(4)}
+   if($want.StartsWith('\\?\',[StringComparison]::Ordinal)){$want=$want.Substring(4)}
+   # The documented WebView2 browser process uses EBWebView under the UDF.
+   # Admit only this exact one ordinary non-reparse child, never any prefix.
+   $embedded=Join-Path $want 'EBWebView'
+   if($actual -ieq $want){Write-Host 'MEMORY_PROFILE=exact-udf';return $true}
+   if($actual -ieq $embedded -and (Test-Path -LiteralPath $embedded -PathType Container)){
+    $item=Get-Item -LiteralPath $embedded
+    if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0){Write-Host 'MEMORY_PROFILE=exact-ebwebview';return $true}
+   }
+   Write-Host 'MEMORY_PROFILE=wrong-exact-root'
+   return $false
   }
-  if(!$proc.ParentProcessId -or $cursor -eq [int]$proc.ParentProcessId){return $false}
+  if(!$proc.ParentProcessId -or $cursor -eq [int]$proc.ParentProcessId){Write-Host 'MEMORY_PROFILE=no-parent';return $false}
   $cursor=[int]$proc.ParentProcessId
  }
  return $false
