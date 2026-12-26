@@ -1,0 +1,20 @@
+{
+  "electron": {
+    "version": "3.72.106-a1329",
+    "release": "v3.72.106",
+    "sourceCommit": "956da0dfe13a59fb4636d499d7a7d3ebe287eefe",
+    "url": "https://github.com/davidkane0526/DK-Data-Studio/releases/download/v3.72.106/DK-Data-Studio-Windows-Setup.exe",
+    "size": 110546880,
+    "sha256": "55770933b95b9fd04cbf4abc05363f73f9c83a47549906813780c145b6eed4a1",
+    "exe": "DK Data Studio.exe"
+  },
+  "tauri": {
+    "version": "0.1.51",
+    "release": "dkds-tauri-preview-v0.1.51",
+    "sourceCommit": "6dbf0b7856c6c5ea9fcd68dd570d45a68f6c3a94",
+    "url": "https://github.com/davidkane0526/DK-Data-Studio/releases/download/dkds-tauri-preview-v0.1.51/DK-Data-Studio-Tauri-Preview-Setup-0.1.51-x64.exe",
+    "size": 21364220,
+    "sha256": "7d343ee988a12d76da09abb4a0251ae11546407380cf5a33dba8efafd7aa0e07",
+    "exe": "dkds-tauri-desktop.exe"
+  }
+}

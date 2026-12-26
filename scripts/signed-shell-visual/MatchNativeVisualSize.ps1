@@ -1,0 +1,60 @@
+param([Parameter(Mandatory)][int]$OwnerPid,[Parameter(Mandatory)][int]$PhysicalWidth,[Parameter(Mandatory)][int]$PhysicalHeight,[switch]$Main)
+$ErrorActionPreference='Stop'
+if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or !$env:RUNNER_TEMP){throw 'Disposable hosted Windows only.'}
+if($PhysicalWidth -lt 900 -or $PhysicalWidth -gt 2400 -or $PhysicalHeight -lt 600 -or $PhysicalHeight -gt 1800){throw 'Unexpected parity viewport.'}
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class SignedVisualSize {
+ [StructLayout(LayoutKind.Sequential)] public struct RECT {public int L,T,R,B;}
+ private delegate bool EnumProc(IntPtr h,IntPtr p);
+ [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback,IntPtr x);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint command);
+ [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int command);
+ [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out RECT rect);
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT rect);
+ [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+ [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+ [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder title,int length);
+ private static bool Owned(IntPtr h,uint pid) {uint actual; return h!=IntPtr.Zero&&IsWindowVisible(h)&&GetWindowThreadProcessId(h,out actual)!=0&&actual==pid&&GetAncestor(h,2)==h;}
+ public static int[] Resize(uint pid,int width,int height,bool main){
+   var dpiContext=SetThreadDpiAwarenessContext(new IntPtr(-4));
+   try{
+    IntPtr h=GetForegroundWindow();
+    if(main||!Owned(h,pid)){
+      var rows=new List<IntPtr>();
+      EnumWindows((x,_)=>{
+       if(!Owned(x,pid)||GetWindow(x,4)!=IntPtr.Zero)return true;
+       var title=new StringBuilder(256);GetWindowText(x,title,title.Capacity);
+       RECT r; if(title.ToString().IndexOf("DK Data Studio",StringComparison.OrdinalIgnoreCase)>=0&&GetClientRect(x,out r)&&(r.R-r.L)>=800&&(r.B-r.T)>=500)rows.Add(x);
+       return true;
+      },IntPtr.Zero);
+      if(rows.Count!=1)throw new InvalidOperationException("Exact main native window missing or ambiguous");
+      h=rows[0];
+    }
+    if(!Owned(h,pid))throw new InvalidOperationException("Resize target is not exact hosted owner");
+    ShowWindow(h,9);SetForegroundWindow(h);
+    RECT c,o;
+    if(!GetClientRect(h,out c)||!GetWindowRect(h,out o))throw new InvalidOperationException("No native geometry");
+    int nw=(o.R-o.L)+(width-(c.R-c.L)),nh=(o.B-o.T)+(height-(c.B-c.T));
+    if(!SetWindowPos(h,IntPtr.Zero,0,0,nw,nh,0x0002|0x0004))throw new InvalidOperationException("Native resize denied");
+    System.Threading.Thread.Sleep(200);
+    if(!GetClientRect(h,out c)||!GetWindowRect(h,out o))throw new InvalidOperationException("No final native geometry");
+    return new[]{c.R-c.L,c.B-c.T,o.R-o.L,o.B-o.T,(int)GetDpiForWindow(h)};
+   }finally{if(dpiContext!=IntPtr.Zero)SetThreadDpiAwarenessContext(dpiContext);}
+ }
+}
+'@
+$p=Get-Process -Id $OwnerPid -ErrorAction Stop
+$expected=[IO.Path]::GetFullPath($env:RUNNER_TEMP)+[IO.Path]::DirectorySeparatorChar
+if(!$p.Path -or !([IO.Path]::GetFullPath($p.Path)).StartsWith($expected,[StringComparison]::OrdinalIgnoreCase)){throw 'Owner executable not disposable'}
+$r=[SignedVisualSize]::Resize([uint32]$OwnerPid,$PhysicalWidth,$PhysicalHeight,[bool]$Main)
+[ordered]@{client=@($r[0],$r[1]);outer=@($r[2],$r[3]);dpi=$r[4]} | ConvertTo-Json -Compress

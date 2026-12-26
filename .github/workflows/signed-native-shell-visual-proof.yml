@@ -1,0 +1,38 @@
+name: Actual signed Electron and Tauri native shell visual parity
+on:
+  push:
+    branches: [feat/native-signed-shell-visual-proof]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install immutable signed public packages into separate disposable profiles and capture matched client views
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          foreach($script in @('scripts/signed-shell-visual/MeasureSignedVisual.ps1','scripts/signed-shell-visual/MatchNativeVisualSize.ps1')){
+            $tokens=$null;$errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script),[ref]$tokens,[ref]$errors) | Out-Null
+            if($errors.Count){$errors|ForEach-Object{Write-Host $_.Message};throw 'Visual proof parser failed'}
+          }
+          node --check scripts/signed-shell-visual/ProbeSignedVisual.cjs
+          node --check scripts/signed-shell-visual/CompareSignedVisual.cjs
+          ./scripts/signed-shell-visual/MeasureSignedVisual.ps1 -Pins ./scripts/signed-shell-visual/pins.json -DisposableRunner
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-signed-native-shell-client-parity
+          path: ${{ runner.temp }}/signed-shell-visual-evidence
+          if-no-files-found: warn
