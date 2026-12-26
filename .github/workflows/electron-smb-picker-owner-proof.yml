@@ -1,0 +1,38 @@
+name: Independent scoped SMB owner client boundary proof (unpublished)
+on:
+  push:
+    branches: [feat/electron-smb-picker-owner-proof]
+permissions:
+  contents: read
+jobs:
+  owner:
+    if: github.repository == 'davidkane0526/DK-Data-Studio'
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+      fail-fast: false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact held owner modules and no shipping entry/credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'HEAD^')" = '92ae045fdda142222e7d1ba96f596ba27669ed98'
+          test "$(git rev-parse 'HEAD^^{tree}')" = 'bf1006c0c7901491773092c3dd2a9e7093046d44'
+          test "$(git rev-parse 'HEAD^^')" = '69ed34499abc5a0a5f16af0cef31ed8051b9fca7'
+          test "$(git diff --name-only 'HEAD^' HEAD)" = '.github/workflows/electron-smb-picker-owner-proof.yml'
+          git diff --exit-code 'HEAD^^' 'HEAD^' -- desktop/main.js desktop/preload.js services/smb-service.js desktop/main-modules/data-folder-grants.js desktop/main-modules/paired-native-launcher.js desktop/main-modules/paired-helper-lifecycle.js .github/workflows/build-windows.yml
+          test -z "${WINDOWS_SIGNING_PFX:-}${WINDOWS_SIGNING_PASSWORD:-}${CSC_LINK:-}${CSC_KEY_PASSWORD:-}${WIN_CSC_LINK:-}${WIN_CSC_KEY_PASSWORD:-}${CSC_KEY_LINK:-}"
+          node --check desktop/main-modules/smb-picker-native-launcher.js
+      - name: Actual spawned synthetic peer and strict fixed owner IPC/preload boundaries
+        run: node --test tests/smb-picker-owner-wire.test.cjs
+      - name: Existing paired and separate fixed package stages unchanged
+        run: node --test tests/paired-helper-package-seal.test.cjs tests/smb-picker-package-seal.test.cjs tests/paired-helper-lifecycle.test.cjs
