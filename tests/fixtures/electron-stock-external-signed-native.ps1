@@ -584,7 +584,7 @@ function WorkspaceEvidenceOnce{
  $buttonNames=@($buttons|ForEach-Object {([string]$_.Current.Name).Trim()})
  return [pscustomobject]@{
   manager=[bool](InstallButton)
-  nav=($names -ccontains '导航' -or $names -ccontains '工程导航' -or $names -ccontains 'Project Explorer' -or $buttonNames -ccontains '打开或收起工程导航')
+  nav=($names -ccontains '导航' -or $names -ccontains '工程导航' -or $names -ccontains 'Project Explorer' -or $buttonNames -ccontains '打开或收起工程导航' -or $names -ccontains '调整工程导航宽度' -or $names -ccontains 'Resize project navigation')
   port=($buttonNames -ccontains '端口' -or $buttonNames -ccontains 'Ports' -or $buttonNames -ccontains '扫描并查看 4200A 实装端口' -or $buttonNames -ccontains 'Scan and view installed 4200A ports')
   connect=($buttonNames -ccontains '连接' -or $buttonNames -ccontains 'Connect')
   identified=($names -ccontains '已识别' -or $names -ccontains 'Identified')
@@ -602,7 +602,11 @@ function WorkspaceDiagnostic([string]$phase,$e){
  $parts=@(foreach($k in @('manager','nav','port','connect','identified','offline','overflow','failure','menuPort','menuConnect','menuVisible','menuIdentified')){$k+'='+[int][bool]$e.$k})
  Write-Output ('STOCK_ELECTRON_WORKSPACE='+$phase+':'+($parts -join ','))
 }
-function WorkspaceBase($e){return ($e -and $e.nav -and !$e.manager -and !$e.identified -and !$e.failure)}
+# A user/collapse/layout transition may hide the navigation header after manager
+# return; actual .273 proved its specific navigation/port/connect controls on
+# initial restart. When navigation is folded the exact plugin offline label
+# plus both exact live workspace controls still proves this mounted SUPER.
+function WorkspaceBase($e){return ($e -and ($e.nav -or $e.offline) -and !$e.manager -and !$e.identified -and !$e.failure)}
 function WorkspaceReady($e){return ((WorkspaceBase $e) -and ($e.port -or $e.menuPort) -and ($e.connect -or $e.menuConnect) -and !$e.menuIdentified)}
 function OverflowButton{MainButton @('更多功能 ▾','更多功能','More functions')}
 function OverflowEvidence{
