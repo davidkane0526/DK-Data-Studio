@@ -19,25 +19,27 @@ const setup=(row)=> {
  const action=row.host==='tauri'&&!nativeMobile;
  const browserHost=nativeMobile?'mobile':'desktop';
  const toolbar=fixtures[row.host].toolbar;
- return '<!doctype html><html data-dkds-host="'+browserHost+'" class="'+(nativeMobile?'react-native-client native-client':'')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="'+core+'">'+(nativeMobile?'<link rel="stylesheet" href="'+mobile+'">':'')+'</head><body class="dkds-modern-ui"><div class="analysis-page-body plugin-manager-body">'+toolbar+'</div><script>(()=>{const show=(id,yes)=>{const x=document.getElementById(id);if(x)x.hidden=!yes;};show("pluginManagerAuthorJsBtn",'+String(action)+');show("pluginManagerExportJsBtn",'+String(row.profile==='desktop-extra-export')+');show("pluginManagerAuthorPythonBtn",'+String(!nativeMobile)+');show("pluginManagerOpenFolderBtn",'+String(!nativeMobile)+');'+(action?'document.getElementById("pluginManagerInstallBtn").textContent="安装 / 更新 ZIP";':'')+'})();</script></body></html>';
+ return '<!doctype html><html data-dkds-host="'+browserHost+'" class="'+(nativeMobile?'react-native-client native-client':'')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="'+core+'">'+(nativeMobile?'<link rel="stylesheet" href="'+mobile+'">':'')+'</head><body class="dkds-modern-ui"><section id="pluginManagerPage" class="analysis-page core-analysis-page dkds-material-role-surface"><div class="analysis-page-header plugin-manager-header"><div><h2>插件管理</h2></div></div><div class="analysis-page-body plugin-manager-body">'+toolbar+'</div></section><script>(()=>{const show=(id,yes)=>{const x=document.getElementById(id);if(x)x.hidden=!yes;};show("pluginManagerAuthorJsBtn",'+String(action)+');show("pluginManagerExportJsBtn",'+String(row.profile==='desktop-extra-export')+');show("pluginManagerAuthorPythonBtn",'+String(!nativeMobile)+');show("pluginManagerOpenFolderBtn",'+String(!nativeMobile)+');'+(action?'document.getElementById("pluginManagerInstallBtn").textContent="安装 / 更新 ZIP";':'')+'})();</script></body></html>';
 };
 function measure(doc,win,scenario){
  const card=doc.querySelector('.plugin-manager-toolbar-card'),filters=doc.querySelector('.plugin-manager-filter-group'),actions=doc.querySelector('.plugin-manager-action-group');
+ const scrollHost=card.closest('.analysis-page-body');scrollHost.scrollTop=0;scrollHost.scrollLeft=0;
  const r=x=>{const v=x.getBoundingClientRect();return {x:v.x,y:v.y,w:v.width,h:v.height};};
  const visible=x=>{const a=r(x),s=win.getComputedStyle(x);return a.w>1&&a.h>1&&s.display!=='none'&&s.visibility!=='hidden';};
  const all=[...card.querySelectorAll('.plugin-manager-search-wrap,.plugin-manager-filter-group>label,.plugin-manager-action-group>button')].filter(visible);
  const buttons=[...actions.querySelectorAll('button')].filter(visible);
  const focus=[...card.querySelectorAll('input,select,button')].filter(x=>visible(x)&&!x.disabled);
  const ordered=focus.map(x=>x.id);let keyboard=true;
- for(const x of focus){x.focus();if(doc.activeElement!==x||x.tabIndex<0)keyboard=false;}
- if(doc.activeElement?.blur)doc.activeElement.blur();
+ for(const x of focus){x.focus({preventScroll:true});if(doc.activeElement!==x||x.tabIndex<0)keyboard=false;}
+ if(doc.activeElement?.blur)doc.activeElement.blur();scrollHost.scrollTop=0;scrollHost.scrollLeft=0;
  const rects=all.map(x=>({id:x.id||x.querySelector('input,select')?.id||x.tagName,rect:r(x)}));
  const parent=r(card),filter=r(filters),group=r(actions),overlaps=[];
  for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){const a=rects[i].rect,b=rects[j].rect;if(Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)>1&&Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y)>1)overlaps.push([rects[i].id,rects[j].id]);}
  const outside=rects.filter(({rect:a})=>a.x<parent.x-1||a.x+a.w>parent.x+parent.w+1||a.y<parent.y-1||a.y+a.h>parent.y+parent.h+1).map(x=>x.id);
  const rowGroups=[];
  for(const button of buttons){const v=r(button),match=rowGroups.find(row=>Math.abs(row.y-v.y)<3);if(match)match.items.push({id:button.id,rect:v});else rowGroups.push({y:v.y,items:[{id:button.id,rect:v}]});}
- return {scenario,viewport:[win.innerWidth,win.innerHeight],card:parent,filter,actions:group,actionDisplay:win.getComputedStyle(actions).display,toolbarDisplay:win.getComputedStyle(card).display,scroll:[card.scrollWidth,card.clientWidth],keyboard,ordered,rects,outside,overlaps,rows:rowGroups,buttons:buttons.map(x=>x.id)};
+ const viewportOutside=rects.filter(({rect:a})=>a.x<0||a.x+a.w>win.innerWidth+1||a.y<0||a.y+a.h>win.innerHeight+1).map(x=>x.id);
+ return {scenario,viewport:[win.innerWidth,win.innerHeight],contentHeight:scrollHost.clientHeight,viewportOutside,card:parent,filter,actions:group,actionDisplay:win.getComputedStyle(actions).display,toolbarDisplay:win.getComputedStyle(card).display,scroll:[card.scrollWidth,card.clientWidth],keyboard,ordered,rects,outside,overlaps,rows:rowGroups,buttons:buttons.map(x=>x.id)};
 }
 const scenarioData=scenarios.map(s=>({scenario:s,html:setup(s)}));
 const parentHtml='<!doctype html><html><head><meta charset="UTF-8"><style>body{margin:0;background:#f2f4f7;font:14px system-ui}section{margin:6px 10px;padding:7px;background:white}iframe{display:block;border:1px solid #dce1e8;}pre{white-space:pre-wrap}</style></head><body><pre id="result"></pre><div id="cases"></div><script>const measure='+measure.toString()+';const cases='+JSON.stringify(scenarioData).replace(/<\//g,'<\\/')+';Promise.all(cases.map(({scenario,html})=>new Promise(resolve=>{const section=document.createElement("section");section.append(scenario.host+" · "+scenario.profile+" · "+scenario.width+"×"+scenario.height);const frame=document.createElement("iframe");frame.width=scenario.width;frame.height=scenario.height;frame.onload=()=>{try{resolve(measure(frame.contentDocument,frame.contentWindow,scenario))}catch(e){resolve({scenario,error:String(e)})}};frame.srcdoc=html;section.append(frame);document.getElementById("cases").append(section)}))).then(rows=>{document.getElementById("result").textContent=JSON.stringify(rows)});</script></body></html>';
@@ -53,6 +55,8 @@ for(const row of rows){
  assert.deepEqual(row.viewport,[s.width,s.height],key+' actual iframe viewport');
  assert.equal(row.overlaps.length,0,key+' overlap '+JSON.stringify(row.overlaps));
  assert.equal(row.outside.length,0,key+' outside '+JSON.stringify(row.outside));
+ assert(row.contentHeight>=row.card.h&&row.card.y>=0&&row.card.y+row.card.h<=s.height+1,key+' actual visible parent content '+JSON.stringify([row.contentHeight,row.card]));
+ assert.equal(row.viewportOutside.length,0,key+' viewport clipping '+JSON.stringify(row.viewportOutside));
  assert(row.scroll[0]<=row.scroll[1]+1,key+' horizontal overflow '+row.scroll.join('/'));
  assert(row.keyboard,key+' actual focusability');
  assert.equal(row.ordered[0],'pluginManagerSearch',key+' keyboard search first');
