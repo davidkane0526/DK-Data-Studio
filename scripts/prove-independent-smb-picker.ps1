@@ -1,0 +1,228 @@
+# Actual physical native picker/owner proof on a disposable hosted Windows runner.
+# Creates only its own temporary read-only loopback fixture, never real user sessions.
+[CmdletBinding()]
+param()
+$ErrorActionPreference='Stop'
+$PSNativeCommandUseErrorActionPreference=$true
+if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:DKDS_SMB_PROOF_RUNNER -cne 'github-hosted' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:DKDS_SMB_PICKER_PROOF -cne '1') {
+    throw 'Disposable hosted Windows only.'
+}
+if ((Get-Service -Name LanmanServer).Status -ne 'Running') {
+    Write-Output 'UNVERIFIED loopback SMB: existing Windows Server service is not running.'
+    exit 2
+}
+if (!(Get-SmbServerConfiguration).EnableSMB2Protocol) {
+    Write-Output 'UNVERIFIED loopback SMB: existing SMB2 server is unavailable.'
+    exit 2
+}
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+if (!$identity -or !$identity.User -or !$identity.Name) { throw 'Hosted token unavailable.' }
+$principal=[Security.Principal.WindowsPrincipal]::new($identity)
+if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Output 'UNVERIFIED loopback SMB: hosted identity cannot create a temporary read-only share.'
+    exit 2
+}
+$runner=[IO.Path]::GetFullPath($env:RUNNER_TEMP)
+if (!(Test-Path -LiteralPath $runner -PathType Container)) { throw 'Missing hosted runner root.' }
+$name='dkds-smb-proof-'+[Guid]::NewGuid().ToString('N')
+$root=Join-Path $runner $name
+$unc='\\127.0.0.1\'+$name
+$drive=$null
+foreach ($letter in ('ZYXWVUTSRQP' -split '' | Where-Object { $_ })) {
+    $candidate=$letter+':'
+    if (!(Get-PSDrive -Name $letter -ErrorAction SilentlyContinue) -and
+        !(Get-SmbMapping -LocalPath $candidate -ErrorAction SilentlyContinue) -and
+        ![IO.Directory]::Exists($candidate+'\')) {
+        $drive=$candidate
+        break
+    }
+}
+if (!$drive -or (Get-SmbShare -Name $name -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $root)) {
+    throw 'No fresh isolated mapping or share name.'
+}
+$exitCode=-1
+try {
+    New-Item -Path (Join-Path $root 'OrdinalSample') -ItemType Directory -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $root 'OrdinalSample\sample.csv'),"x,y`n1,2`n",[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $root 'outside.csv'),"outside`n",[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $root 'OrdinalSample\secret.exe'),"unsupported`n",[Text.UTF8Encoding]::new($false))
+    New-SmbShare -Name $name -Path $root -ReadAccess $identity.Name -CachingMode None -Temporary | Out-Null
+    $share=Get-SmbShare -Name $name
+    $rights=@(Get-SmbShareAccess -Name $name | Where-Object {$_.AccessControlType -eq 'Allow'})
+    if ($share.Path -cne $root -or $rights.Count -ne 1 -or $rights[0].AccountName -ne $identity.Name -or $rights[0].AccessRight -ne 'Read') {
+        throw 'Fixture read-only ACL mismatch.'
+    }
+    # Loopback only. Reuse the already logged-on Windows identity, no password.
+    New-SmbMapping -LocalPath $drive -RemotePath $unc -Persistent $false | Out-Null
+    $owned=Get-SmbMapping -LocalPath $drive
+    if ($owned.RemotePath -cne $unc -or $owned.Status -ne 'OK') { throw 'Loopback map did not reach the exact temporary share.' }
+    $env:DKDS_SMB_PROOF_UNC=$unc
+    $env:DKDS_SMB_PROOF_DRIVE=$drive
+
+    try {
+        # Independent actual Windows WNet regression on this exact disposable
+        # mapped drive. A Shell picker may already return UNC; the witnessed
+        # native provider translation remains separately measured.
+        $nativeEvidence=@(cargo +stable test --release --target x86_64-pc-windows-msvc --locked --manifest-path src-tauri/Cargo.toml --bin dkds-tauri-desktop --features custom-protocol,smb-native-picker-proof smb_files_ipc::tests::hosted_loopback_mapped_smb_proof -- --ignored --exact --nocapture)
+        if ($LASTEXITCODE -ne 0 -or $nativeEvidence -cnotcontains 'PASS SMB loopback: Windows reported SMB/LanMan, mapped uppercase/lowercase import and ordinal folder isolation.' -or $nativeEvidence -cnotcontains 'PASS SMB typed UNC loopback: explicit chosen path, verified SMB/LanMan read and no parent access.') { throw 'Actual WNet and scoped handle witness absent.' }
+        $nativeEvidence | Where-Object { $_ -match '^PASS SMB' } | Write-Output
+        $env:DKDS_SMB_PROOF_LOCAL=Join-Path $root 'OrdinalSample'
+        $exe=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src-tauri\target\x86_64-pc-windows-msvc\release\dkds-smb-picker-proof.exe'))
+        if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Exact compiled native proof executable absent.' }
+        $log=Join-Path $root 'owner.out'
+        $err=Join-Path $root 'owner.err'
+        $hashes=@{}
+        foreach($file in @('outside.csv','OrdinalSample\sample.csv','OrdinalSample\secret.exe')){
+            $hashes[$file]=(Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256).Hash
+        }
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
+        Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class DkdsSmbProofInput {
+ [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint cmd);
+ [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder text,int cap);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder text,int cap);
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] static extern void mouse_event(uint f,uint dx,uint dy,uint data,UIntPtr info);
+ [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb,IntPtr l);
+ delegate bool EnumProc(IntPtr h,IntPtr l);
+ [StructLayout(LayoutKind.Sequential)] struct RECT {public int left,top,right,bottom;}
+ static bool Exact(IntPtr h,uint pid) { uint p; return h!=IntPtr.Zero&&IsWindow(h)&&IsWindowVisible(h)&&GetWindowThreadProcessId(h,out p)!=0&&p==pid; }
+ static string Text(IntPtr h) {var s=new StringBuilder(260);GetWindowText(h,s,s.Capacity);return s.ToString();}
+ static string Class(IntPtr h) {var s=new StringBuilder(64);GetClassName(h,s,s.Capacity);return s.ToString();}
+ public static IntPtr[] Dialogs(uint pid,IntPtr owner){
+  var rows=new List<IntPtr>();EnumWindows((h,l)=>{if(Exact(h,pid)&&Text(h)=="DKDS scoped SMB folder picker"&&GetWindow(h,4)==owner&&Class(h)=="#32770")rows.Add(h);return true;},IntPtr.Zero);return rows.ToArray();
+ }
+ public static void Focus(IntPtr h,uint pid) {
+  if(!Exact(h,pid)||GetAncestor(h,2)!=h)throw new Exception("Wrong native proof window");
+  SetForegroundWindow(h);System.Threading.Thread.Sleep(200);
+  if(GetForegroundWindow()!=h)throw new Exception("Native proof window not foreground");
+ }
+ static void Click(int x,int y) {if(!SetCursorPos(x,y))throw new Exception("Cursor unavailable");mouse_event(2,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(70);mouse_event(4,0,0,0,UIntPtr.Zero);}
+ public static void ParentButton(IntPtr root,IntPtr button,uint pid) {
+  if(!Exact(root,pid)||Text(root)!="DKDS scoped SMB picker proof owner"||!Exact(button,pid)||GetAncestor(button,2)!=root||Class(button)!="Button"||Text(button)!="Open native SMB folder picker")throw new Exception("Wrong exact fixture button");
+  RECT r;if(!GetWindowRect(button,out r)||r.right<=r.left||r.bottom<=r.top)throw new Exception("Invalid native button bounds");
+  SetForegroundWindow(root);System.Threading.Thread.Sleep(100);Click((r.left+r.right)/2,(r.top+r.bottom)/2);
+  if(GetForegroundWindow()!=root&&GetForegroundWindow()!=IntPtr.Zero) { /* dialog may already be foreground */ }
+ }
+ public static void DialogButton(IntPtr root,uint pid,double x,double y,double w,double h) {
+  if(!Exact(root,pid)||GetForegroundWindow()!=root||w<=0||h<=0)throw new Exception("Wrong exact dialog click");
+  RECT r;if(!GetWindowRect(root,out r)||x<r.left||y<r.top||x+w>r.right||y+h>r.bottom)throw new Exception("Dialog button outside own bounds");
+  Click((int)(x+w/2),(int)(y+h/2));
+ }
+}
+'@
+        function ReadLog {
+            try { if(Test-Path -LiteralPath $log){ return [IO.File]::ReadAllText($log) } } catch {}
+            return ''
+        }
+        function WaitLine([string]$pattern,[int]$seconds=25){
+            $deadline=[DateTime]::UtcNow.AddSeconds($seconds)
+            do{
+                $match=[regex]::Match((ReadLog),$pattern,[Text.RegularExpressions.RegexOptions]::Multiline)
+                if($match.Success){return $match}
+                $proc.Refresh()
+                if($proc.HasExited){throw 'Exact native test owner exited before expected stage.'}
+                Start-Sleep -Milliseconds 100
+            }while([DateTime]::UtcNow -lt $deadline)
+            throw 'Timed out waiting for exact native proof stage.'
+        }
+        function WaitDialog([uint32]$child,[IntPtr]$owner){
+            $deadline=[DateTime]::UtcNow.AddSeconds(15)
+            do {
+                $roots=@([DkdsSmbProofInput]::Dialogs($child,$owner))
+                if($roots.Count -gt 1){throw 'Ambiguous exact picker dialog.'}
+                if($roots.Count -eq 1){return $roots[0]}
+                Start-Sleep -Milliseconds 120
+            } while([DateTime]::UtcNow -lt $deadline)
+            throw 'Actual parented native picker not found.'
+        }
+        function ClickDialogButton([IntPtr]$dialog,[uint32]$child,[string]$caption){
+            [DkdsSmbProofInput]::Focus($dialog,$child)
+            $ui=[Windows.Automation.AutomationElement]::FromHandle($dialog)
+            if($ui.Current.ProcessId -ne $child -or $ui.Current.NativeWindowHandle -ne $dialog.ToInt64()){throw 'Native dialog accessibility identity mismatch.'}
+            $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+            $items=@($ui.FindAll([Windows.Automation.TreeScope]::Descendants,$condition))
+            if($items.Count -gt 140){throw 'Unexpected picker control hierarchy.'}
+            $candidate=@($items | Where-Object { $_.Current.ProcessId -eq $child -and $_.Current.Name -ceq $caption -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen })
+            if($candidate.Count -ne 1){throw ('Exact native picker button unavailable: '+$caption+' count='+$candidate.Count)}
+            $r=$candidate[0].Current.BoundingRectangle
+            [DkdsSmbProofInput]::DialogButton($dialog,$child,$r.X,$r.Y,$r.Width,$r.Height)
+        }
+        $proc=Start-Process -FilePath $exe -ArgumentList '--dkds-smb-picker-proof-parent-v1' -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+        try {
+            $ownerLine=WaitLine '^PICK_OWNER pid=(\d+) hwnd=(\d+) button=(\d+)\r?$'
+            if([int]$ownerLine.Groups[1].Value -ne $proc.Id){throw 'Native owner PID mismatch.'}
+            $owner=[IntPtr]::new([long]$ownerLine.Groups[2].Value)
+            $button=[IntPtr]::new([long]$ownerLine.Groups[3].Value)
+            foreach($stage in @('mapped','unc','cancel','local')){
+                $stageLine=WaitLine ('^PICK_READY '+$stage+' owner=(\d+) child=(\d+) hwnd=(\d+)\r?$')
+                if([int]$stageLine.Groups[1].Value -ne $proc.Id -or [long]$stageLine.Groups[3].Value -ne $owner.ToInt64()){throw 'Native picker owner changed.'}
+                $child=[uint32]$stageLine.Groups[2].Value
+                [DkdsSmbProofInput]::ParentButton($owner,$button,[uint32]$proc.Id)
+                $dialog=WaitDialog $child $owner
+                if($stage -eq 'cancel'){
+                    ClickDialogButton $dialog $child 'Cancel'
+                } else {
+                    $path=switch($stage){ 'mapped'{$drive+'\OrdinalSample'} 'unc'{$unc+'\OrdinalSample'} 'local'{$env:DKDS_SMB_PROOF_LOCAL} }
+                    [DkdsSmbProofInput]::Focus($dialog,$child)
+                    # Native address bar: keyboard activation, exact same-child
+                    # focused edit, set the fixture, Enter, then physically
+                    # confirm the Windows picker. No direct file/path API.
+                    [Windows.Forms.SendKeys]::SendWait('^l')
+                    Start-Sleep -Milliseconds 300
+                    $field=[Windows.Automation.AutomationElement]::FocusedElement
+                    if(!$field -or $field.Current.ProcessId -ne $child -or $field.Current.ControlType -ne [Windows.Automation.ControlType]::Edit){throw 'Native address edit owner mismatch.'}
+                    $value=$field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                    if(!$value -or $value.Current.IsReadOnly){throw 'Native address edit unavailable.'}
+                    $value.SetValue($path)
+                    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                    Start-Sleep -Milliseconds 900
+                    if([DkdsSmbProofInput]::IsWindow($dialog)){
+                        ClickDialogButton $dialog $child 'Select scoped folder'
+                    }
+                }
+                $null=WaitLine ('^PICK_PASS '+$stage+': [^\r\n]+\r?$') 35
+                Write-Output ('PASS actual native Windows picker '+$stage+' (exact owner, native selection)')
+            }
+            $null=WaitLine '^PICK_PROOF_COMPLETE\r?$' 20
+            if(!$proc.WaitForExit(7000) -or $proc.ExitCode -ne 0){throw 'Native owner did not close normally.'}
+            $out=ReadLog
+            if($out -notmatch '(?m)^PICK_PASS lifecycle: one grant, revoke, old/foreign/replay/EOF denied, close=0\r?$'){throw 'Owner lifecycle proof absent.'}
+            foreach($file in $hashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256).Hash -cne $hashes[$file]){throw 'Fixture file changed.'}}
+            $out -split '\r?\n' | Where-Object { $_ -match '^PICK_PASS|^PICK_PROOF_COMPLETE' } | Write-Output
+        } finally {
+            $proc.Refresh()
+            if(!$proc.HasExited){$proc.Kill();$null=$proc.WaitForExit(5000)}
+            if(Test-Path -LiteralPath $err){Get-Content -LiteralPath $err | Where-Object { $_ -match '^PICK_PROOF_FAILED' } | Write-Output}
+            Start-Sleep -Milliseconds 600
+        }
+    } finally {
+        Remove-Item Env:DKDS_SMB_PROOF_UNC,Env:DKDS_SMB_PROOF_DRIVE,Env:DKDS_SMB_PROOF_LOCAL -ErrorAction SilentlyContinue
+    }
+    $exitCode=0
+} finally {
+    $closed=$true
+    try {
+        $owned=Get-SmbMapping -LocalPath $drive -ErrorAction SilentlyContinue
+        if ($owned -and $owned.RemotePath -ceq $unc) { Remove-SmbMapping -LocalPath $drive -Force -Confirm:$false }
+        elseif ($owned) { $closed=$false }
+        $share=Get-SmbShare -Name $name -ErrorAction SilentlyContinue
+        if ($share -and $share.Path -ceq $root) { Remove-SmbShare -Name $name -Force -Confirm:$false }
+        elseif ($share) { $closed=$false }
+        if ($closed -and (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $root -Recurse -Force }
+    } catch {$closed=$false}
+    if ($closed) { Write-Output 'Temporary SMB fixture cleanup completed.' }
+    else { Write-Output 'Temporary SMB fixture left to disposable runner; other mappings and shares were not touched.' }
+}
+exit $exitCode

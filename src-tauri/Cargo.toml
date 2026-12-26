@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+# Hosted disposable prototype only; never a packaged or signed release feature.
+[[bin]]
+name = "dkds-smb-picker-proof"
+path = "src/smb_picker_proof_main.rs"
+required-features = ["smb-native-picker-proof"]
+
 [build-dependencies]
 serde_json = "1"
 tauri-build = "2"
@@ -54,6 +60,13 @@ experimental-top = []
 native-project-sharing = []
 top-ci = ["experimental-top", "windows/Win32_UI_Input_KeyboardAndMouse"]
 dkts-shadow-ci = ["experimental-top"]
+
+# Fixed independent native picker owner/pipe fixture, not shipping.
+smb-native-picker-proof = [
+ "windows-sys/Win32_System_Console", "windows-sys/Win32_System_Diagnostics_ToolHelp",
+ "windows-sys/Win32_System_LibraryLoader", "windows-sys/Win32_UI_WindowsAndMessaging",
+ "windows-sys/Win32_Graphics_Gdi"
+]
 
 preview-updater = ["dep:tauri-plugin-updater", "dep:updater-http", "dep:minisign-verify"]
 # Opt-in signed official DKTS product hot-update transport; not a default.

@@ -1,0 +1,56 @@
+name: Independent native SMB picker hosted proof
+on:
+  push:
+    branches: [feat/tauri-native-smb-picker-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-native-smb-picker-proof'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+      DKDS_SMB_PICKER_PROOF: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare exact held Tauri assets
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Disposable hosted runner only' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer preparation failed' }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
+      - name: Existing Tauri IPC and scoped SMB regressions
+        shell: pwsh
+        run: |
+          node --test tests/tauri-smb-host.test.cjs tests/tauri-smb-direct-panel.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri SMB JS regressions failed' }
+          cargo +stable test --release --target x86_64-pc-windows-msvc --locked --manifest-path src-tauri/Cargo.toml --bin dkds-tauri-desktop --features custom-protocol,smb-native-picker-proof smb_files -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Existing Tauri SMB core/IPC regressions failed' }
+      - name: Independent fixed owner wire and shared core regressions
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --bin dkds-smb-picker-proof --features custom-protocol,smb-native-picker-proof -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Native prototype regressions failed' }
+      - name: Build exact independent release-profile prototype
+        shell: pwsh
+        run: |
+          cargo +stable build --release --locked --manifest-path src-tauri/Cargo.toml --bin dkds-smb-picker-proof --features custom-protocol,smb-native-picker-proof --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Native prototype build failed' }
+          Get-FileHash -Algorithm SHA256 src-tauri/target/x86_64-pc-windows-msvc/release/dkds-smb-picker-proof.exe
+      - name: Actual parented native picker and scoped loopback witness
+        env:
+          DKDS_SMB_PROOF_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          ./scripts/prove-independent-smb-picker.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Actual native picker witness not complete' }
