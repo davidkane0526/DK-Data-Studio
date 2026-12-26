@@ -20,6 +20,9 @@ type OwnerMap=BTreeMap<String,(u32,u32)>; // browser process, actual main frame
 type Group=BTreeMap<u32,BTreeSet<u32>>; // renderer PID -> primary frame roots
 type Groups=BTreeMap<u32,Group>; // browser PID -> its current renderer snapshot
 type Counters=serde_json::Value;
+#[cfg(feature="owned-memory-proof")]
+fn proof_mark(stage:&'static str){crate::startup_trace::mark(stage);}
+
 
 #[derive(Default)]
 pub(super) struct MemoryCadence(std::sync::Mutex<Option<Instant>>);
@@ -32,11 +35,13 @@ impl MemoryCadence{
 }
 
 fn owner(platform:&tauri::webview::PlatformWebview)->Option<(u32,u32)>{
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-owner-core");
     let core=unsafe{platform.controller().CoreWebView2().ok()?};
     let mut browser=0;
     unsafe{core.BrowserProcessId(&mut browser).ok()?};
     let mut frame=0;
     unsafe{core.cast::<ICoreWebView2_20>().ok()?.FrameId(&mut frame).ok()?};
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-owner-frame");
     (browser!=0&&frame!=0).then_some((browser,frame))
 }
 async fn owners(app:&AppHandle)->Option<OwnerMap>{
@@ -72,17 +77,21 @@ fn root_frame(mut frame:ICoreWebView2FrameInfo)->Option<u32>{
     None
 }
 fn read_group(rows:ICoreWebView2ProcessExtendedInfoCollection)->Option<Group>{
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-count");
     let mut size=0;unsafe{rows.Count(&mut size).ok()?;}
     if size==0||size>MAX_PROCESSES{return None;}
     let mut group=Group::new();let mut pids=BTreeSet::new();
     for i in 0..size{
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-row");
         let row=unsafe{rows.GetValueAtIndex(i).ok()?};
         let info=unsafe{row.ProcessInfo().ok()?};
         let mut kind=COREWEBVIEW2_PROCESS_KIND::default();let mut pid=0i32;
         unsafe{info.Kind(&mut kind).ok()?;info.ProcessId(&mut pid).ok()?;}
         let pid=u32::try_from(pid).ok()?;
         if pid==0||!pids.insert(pid){return None;}
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-info");
         if kind!=COREWEBVIEW2_PROCESS_KIND_RENDERER{continue;}
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-frame-start");
         let iter=unsafe{row.AssociatedFrameInfos().ok()?.GetIterator().ok()?};
         let mut current=BOOL(0);unsafe{iter.HasCurrent(&mut current).ok()?;}
         let mut roots=BTreeSet::new();let mut count=0;
@@ -91,8 +100,10 @@ fn read_group(rows:ICoreWebView2ProcessExtendedInfoCollection)->Option<Group>{
             roots.insert(root_frame(unsafe{iter.GetCurrent().ok()?})?);
             unsafe{iter.MoveNext(&mut current).ok()?;}
         }
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-frame-end");
         group.insert(pid,roots);
     }
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-done");
     Some(group)
 }
 async fn snapshots(app:&AppHandle,owners:&OwnerMap)->Option<Groups>{
@@ -104,6 +115,7 @@ async fn snapshots(app:&AppHandle,owners:&OwnerMap)->Option<Groups>{
         win.with_webview(move|platform|{
             if owner(&platform)!=Some(id){let _=tx.send(None);return;}
             let Ok(env)=platform.environment().cast::<ICoreWebView2Environment13>() else{let _=tx.send(None);return;};
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-snapshot-dispatch");
             let done=GetProcessExtendedInfosCompletedHandler::create(Box::new(move|status,rows|{
                 let answer=if status.is_ok(){rows.and_then(read_group)}else{None};
                 let _=tx.send(answer);Ok(())
@@ -195,22 +207,28 @@ fn subset_result(mut host:Counters,rows:Vec<(u32,Counters)>)->Option<Counters>{
 }
 async fn sample(window:&WebviewWindow)->Option<Vec<(u32,Counters)>>{
     let app=window.app_handle();
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-sample-owner-start");
     let old_owners=owners(app).await?;
     let first_not_after=now_filetime()?;
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-sample-first-start");
     let first=snapshots(app,&old_owners).await?;
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-sample-attributable");
     let ids=attributable(&old_owners,&first)?;
     if ids.is_empty(){return None;}
     // Hold exact OS process handles across the second independent WebView
     // membership snapshot, rejecting a newly created/reused PID or any
     // process/frame changes. Native query is never driven by JS-supplied IDs.
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-sample-handles");
     let (opened,rows)=tauri::async_runtime::spawn_blocking(move||{
         let handles=ids.into_iter().map(|pid|ExactProcess::open(pid,first_not_after)).collect::<Option<Vec<_>>>()?;
         // The counter sample is bracketed by the two independent frame snapshots.
         let rows=handles.iter().map(|process|Some((process.pid,process.counters()?))).collect::<Option<Vec<_>>>()?;
         Some((handles,rows))
     }).await.ok()??;
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-sample-second-owner");
     let new_owners=owners(app).await?;
     if new_owners!=old_owners{return None;}
+    #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-sample-second-snapshot");
     let second=snapshots(app,&new_owners).await?;
     if second!=first||owners(app).await?!=new_owners{return None;}
     crate::local_main(window).ok()?;

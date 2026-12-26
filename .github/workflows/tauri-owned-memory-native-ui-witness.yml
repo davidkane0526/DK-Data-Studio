@@ -29,6 +29,15 @@ jobs:
           node scripts/prepare-tauri-desktop.cjs
           rustup toolchain install stable --profile minimal
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer,owned-memory-proof
+      - name: Record exact disposable witness EXE hash
+        shell: pwsh
+        run: (Get-FileHash -Algorithm SHA256 'src-tauri/target/release/dkds-tauri-desktop.exe').Hash.ToLowerInvariant()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dkds-native-owned-memory-witness-exe
+          path: src-tauri/target/release/dkds-tauri-desktop.exe
+          if-no-files-found: error
+          retention-days: 1
       - name: Observe actual native command, own status DOM, independent and shared profile frame ownership
         shell: pwsh
         run: |

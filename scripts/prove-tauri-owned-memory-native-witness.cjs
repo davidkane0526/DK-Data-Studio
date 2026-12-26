@@ -12,8 +12,15 @@ function start(profile){
  app.exited=new Promise((resolve,reject)=>{app.once('error',reject);app.once('close',(code,signal)=>resolve({code,signal}));});
  app.profile=profile;all.push(app);return app;
 }
+function startupWitness(app){
+ const file=path.join(require('node:os').tmpdir(),'dkds-startup-'+app.pid+'.tsv');
+ const fixed=/^(?:rust-entry|before-tauri-run|tauri-builder-returned|host-setup|entry-navigation|custom-frame-shown|workspace-ready|owned-memory-(?:proof-(?:schedule|not-selected|selected|native-begin|native-done|dom-done|group-done|receipt)|owner-(?:core|frame)|collection-(?:count|row|info|frame-start|frame-end|done)|snapshot-dispatch|sample-(?:owner-start|first-start|attributable|handles|second-owner|second-snapshot)))$/;
+ let rows=[];try{rows=fs.readFileSync(file,'utf8').split(/\r?\n/).flatMap(l=>{const v=l.split('\t');return v.length===3&&fixed.test(v[0])&&/^\d+$/.test(v[1])&&/^\d+$/.test(v[2])?[v[0]]:[]});}catch{}
+ const code=app.exitCode===null?'running':'0x'+(app.exitCode>>>0).toString(16).padStart(8,'0');
+ console.log('WITNESS_STARTUP=exit:'+code+';stages:'+Array.from(new Set(rows)).join(',')+';tail:'+rows.slice(-14).join(','));
+}
 function receipts(app){
- assert(app.exitCode===null,'Actual memory witness app exited');
+ if(app.exitCode!==null){startupWitness(app);throw Error('Actual memory witness app exited '+(app.exitCode>>>0).toString(16));}
  return fs.readdirSync(base).map(n=>new RegExp('^receipt-'+app.pid+'-(\\d+)\\.json$').exec(n)).filter(Boolean)
    .map(m=>{try{const content=fs.readFileSync(path.join(base,m[0]),'utf8');if(!content.endsWith('\n'))return null;const r=JSON.parse(content);assert.equal(r.hostPid,app.pid);assert.equal(r.schema,1);assert.equal(r.seq,Number(m[1]));return r;}catch(e){if(e instanceof SyntaxError)return null;throw e;}}).filter(Boolean).sort((a,b)=>a.seq-b.seq);
 }
@@ -37,12 +44,12 @@ async function wait(app,accept,{after=-1,timeout=75000}={}){
   const rows=receipts(app).filter(r=>r.seq>after);
   for(const r of rows)if(accept(r))return r;
   if(Date.now()>=lastDiag){
-   const r=rows.at(-1);console.log('WITNESS_SCOPE='+(r?.unavailable?'unavailable':r?.native?.memoryScope||'waiting')+';view='+(r?.view?.scope||'missing')+';group='+Number(!!r?.group));
+   const r=rows.at(-1);console.log('WITNESS_SCOPE='+(r?.unavailable?'unavailable':r?.native?.memoryScope||'waiting')+';view='+(r?.view?.scope||'missing')+';group='+Number(!!r?.group)+';eligible='+(r?.group?.attributed?.length||0)+';mixed='+(r?.group?.mixedRenderers||0));
    lastDiag=Date.now()+8000;
   }
   await new Promise(r=>setTimeout(r,350));
  }
- throw Error('Exact actual native/WebView UI witness unavailable');
+ startupWitness(app);throw Error('Exact actual native/WebView UI witness unavailable');
 }
 function rendererIds(row){return row.native.components.slice(1).map(x=>x.pid);}
 function show(row){console.log('WITNESS_POSITIVE=host+owned-renderers;count='+row.native.processCount+';privateBytes='+row.native.memory.privateBytes+';actualStatus=owned;foreignFrames='+row.group.foreignFrames);}

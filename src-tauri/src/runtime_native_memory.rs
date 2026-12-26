@@ -130,7 +130,9 @@ mod proof_only{
         Some(row)
     }
     pub(super) fn start(window:WebviewWindow){
-        let Some(base)=selected(&window) else{return;};
+        crate::startup_trace::mark("owned-memory-proof-schedule");
+        let Some(base)=selected(&window) else{crate::startup_trace::mark("owned-memory-proof-not-selected");return;};
+        crate::startup_trace::mark("owned-memory-proof-selected");
         if STARTED.swap(true,Ordering::AcqRel){return;}
         tauri::async_runtime::spawn(async move{
             use std::io::Write;
@@ -138,14 +140,18 @@ mod proof_only{
             for seq in 0..24u32{
                 let pid=std::process::id();
                 let evidence=async{
+                    crate::startup_trace::mark("owned-memory-proof-native-begin");
                     let native=runtime_native_memory(window.clone()).await.ok()?;
+                    crate::startup_trace::mark("owned-memory-proof-native-done");
                     let view=status(&window).await?;
+                    crate::startup_trace::mark("owned-memory-proof-dom-done");
                     let group=tokio::time::timeout(Duration::from_millis(900),owned_webview::proof_frame_group(&window)).await.ok()??;
+                    crate::startup_trace::mark("owned-memory-proof-group-done");
                     Some(serde_json::json!({"schema":1,"hostPid":pid,"seq":seq,"native":native,"view":view,"group":group}))
                 }.await.unwrap_or_else(||serde_json::json!({"schema":1,"hostPid":pid,"seq":seq,"unavailable":true}));
                 let path=base.join(format!("receipt-{pid}-{seq}.json"));
                 if let Ok(mut file)=std::fs::OpenOptions::new().write(true).create_new(true).open(path){
-                    if let Ok(mut data)=serde_json::to_vec(&evidence){data.push(b'\n');let _=file.write_all(&data);}
+                    if let Ok(mut data)=serde_json::to_vec(&evidence){data.push(b'\n');let _=file.write_all(&data);crate::startup_trace::mark("owned-memory-proof-receipt");}
                 }
                 tokio::time::sleep(Duration::from_millis(1700)).await;
             }
