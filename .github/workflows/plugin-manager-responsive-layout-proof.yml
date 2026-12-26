@@ -1,0 +1,33 @@
+name: Actual responsive Plugin Manager toolbar host projections
+on:
+  push:
+    branches: [feat/plugin-manager-responsive-layout-proof]
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify style ownership and exact host toolbar layout
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          npm run styles:build
+          node --test tests/plugin-manager-responsive-toolbar.test.cjs
+          node --check scripts/plugin-toolbar-layout-proof/verify-layout.cjs
+          node scripts/plugin-toolbar-layout-proof/verify-layout.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-plugin-toolbar-responsive-layout
+          path: ${{ runner.temp }}/plugin-toolbar-layout-evidence
+          if-no-files-found: warn
