@@ -4,48 +4,32 @@ on:
     branches: [feat/tauri-native-smb-picker-proof]
 permissions:
   contents: read
+  actions: read
 jobs:
   proof:
     if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-native-smb-picker-proof'
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 12
     env:
-      DKDS_TAURI_TOP_PREVIEW: '1'
       DKDS_SMB_PICKER_PROOF: '1'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - name: Download exact retained hosted-only unsigned proof image
+        uses: actions/download-artifact@v4
         with:
-          node-version: '22'
-      - name: Prepare exact held Tauri assets
+          run-id: 51928749350
+          name: dkds-smb-picker-proof-exe-862eadb111c7ffb02978a40f1d30562590320cba
+          github-token: ${{ github.token }}
+          path: src-tauri/target/x86_64-pc-windows-msvc/release
+      - name: Verify exact same compiled native image
         shell: pwsh
         run: |
           if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Disposable hosted runner only' }
-          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
-          node scripts/prepare-tauri-desktop.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Renderer preparation failed' }
-          rustup toolchain install stable --profile minimal
-          if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
-      # Exact unchanged source passed 11 JS / 10 Rust original SMB and 6
-      # independent wire/SMB tests plus real loopback WNet in run 51927459566.
-      # This retry only rebuilds the unattached prototype (previous run had no
-      # downloadable EXE) and exercises the corrected native UI fixture.
-      - name: Build exact independent release-profile prototype
-        shell: pwsh
-        run: |
-          cargo +stable build --release --locked --manifest-path src-tauri/Cargo.toml --bin dkds-smb-picker-proof --features custom-protocol,smb-native-picker-proof --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'Native prototype build failed' }
-          Get-FileHash -Algorithm SHA256 src-tauri/target/x86_64-pc-windows-msvc/release/dkds-smb-picker-proof.exe
-      - name: Retain exact hosted-only unsigned prototype for fixture-only diagnostics
-        uses: actions/upload-artifact@v4
-        with:
-          name: dkds-smb-picker-proof-exe-${{ github.sha }}
-          path: src-tauri/target/x86_64-pc-windows-msvc/release/dkds-smb-picker-proof.exe
-          if-no-files-found: error
-          retention-days: 2
+          $path='src-tauri/target/x86_64-pc-windows-msvc/release/dkds-smb-picker-proof.exe'
+          if (!(Test-Path -LiteralPath $path -PathType Leaf) -or ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne 'C144052A16F65ACD7213E9AECD0F5180C55FDF7E97EF25B7DE87036E14BEE2FA') { throw 'Retained exact proof image mismatch' }
+          Write-Host 'Retained exact proof image SHA256 verified, no source rebuild'
       - name: Actual parented native picker and scoped loopback witness
         env:
           DKDS_SMB_PROOF_RUNNER: ${{ runner.environment }}

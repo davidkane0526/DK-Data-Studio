@@ -65,7 +65,7 @@ try {
         # UI fixture. Actual data reads below still use the real SMB protocol.
         $env:DKDS_SMB_PROOF_LOCAL=Join-Path $root 'OrdinalSample'
         $exe=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src-tauri\target\x86_64-pc-windows-msvc\release\dkds-smb-picker-proof.exe'))
-        if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Exact compiled native proof executable absent.' }
+        if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or ((Get-Item -LiteralPath $exe).Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne 'C144052A16F65ACD7213E9AECD0F5180C55FDF7E97EF25B7DE87036E14BEE2FA') { throw 'Exact retained native proof image mismatch.' }
         $log=Join-Path $root 'owner.out'
         $err=Join-Path $root 'owner.err'
         $hashes=@{}
@@ -176,6 +176,77 @@ public static class DkdsSmbProofInput {
             $r=$candidate[0].Current.BoundingRectangle
             [DkdsSmbProofInput]::DialogButton($dialog,$child,$r.X,$r.Y,$r.Width,$r.Height)
         }
+
+        function PickerField([IntPtr]$dialog,[uint32]$child){
+            [DkdsSmbProofInput]::RequireForeground($dialog,$child)
+            $ui=[Windows.Automation.AutomationElement]::FromHandle($dialog)
+            if(!$ui -or $ui.Current.ProcessId -ne $child -or $ui.Current.NativeWindowHandle -ne $dialog.ToInt64()){throw 'Native picker field scope mismatch.'}
+            $condition=[Windows.Automation.OrCondition]::new(
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit),
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ComboBox))
+            $items=@($ui.FindAll([Windows.Automation.TreeScope]::Descendants,$condition))
+            if($items.Count -gt 40){throw 'Unexpected native picker field hierarchy.'}
+            $rows=@()
+            foreach($el in $items){
+                $cur=$el.Current
+                if($cur.ProcessId -ne $child -or $cur.IsOffscreen -or !$cur.IsEnabled){continue}
+                $nameKind=if($cur.Name -match '^(?i:Folder|File name)\s*:?$'){'folder-name'}elseif($cur.Name -match '^(?i:Address)(:|\s|$)'){'address'}elseif($cur.Name -match '^(?i:Search)(:|\s|$)'){'search'}else{'other'}
+                $value=$null
+                try{$value=$el.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)}catch{}
+                $hasValue=$null -ne $value -and !$value.Current.IsReadOnly
+                $isEdit=$cur.ControlType -eq [Windows.Automation.ControlType]::Edit
+                $id=[string]$cur.AutomationId
+                Write-Host ('Owned picker field id='+$id+' kind='+$nameKind+' edit='+$isEdit+' writable='+$hasValue)
+                if(!$hasValue){continue}
+                $rank=if($nameKind -eq 'folder-name' -and $isEdit){1}elseif($nameKind -eq 'folder-name'){2}elseif($isEdit -and $id -in @('1001','1148') -and $nameKind -notin @('address','search')){3}else{9}
+                $rows+=@([pscustomobject]@{Element=$el;Value=$value;Rank=$rank;Kind=$nameKind;Id=$id;Edit=$isEdit})
+            }
+            $best=@($rows | Where-Object {$_.Rank -lt 9} | Sort-Object Rank)
+            if($best.Count -gt 0){
+                $same=@($best | Where-Object {$_.Rank -eq $best[0].Rank})
+                if($same.Count -ne 1){throw 'Ambiguous exact native folder field.'}
+                return $same[0]
+            }
+            # Address fallback uses the real dialog, then reexamines the owned
+            # accessibility tree, never a foreign global focused element.
+            [System.Windows.Forms.SendKeys]::SendWait('%d')
+            Start-Sleep -Milliseconds 500
+            [DkdsSmbProofInput]::RequireForeground($dialog,$child)
+            $edits=@($ui.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit)))
+            $addresses=@()
+            foreach($el in $edits){
+                $cur=$el.Current
+                if($cur.ProcessId -ne $child -or $cur.IsOffscreen -or !$cur.IsEnabled){continue}
+                $id=[string]$cur.AutomationId
+                $nameKind=if($cur.Name -match '^(?i:Address)(:|\s|$)'){'address'}else{'other'}
+                $isAddress=$nameKind -eq 'address' -or $id -eq '41477'
+                Write-Host ('Owned address field id='+$id+' kind='+$nameKind+' address='+$isAddress)
+                if(!$isAddress){continue}
+                try{$value=$el.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)}catch{continue}
+                if($value -and !$value.Current.IsReadOnly){$addresses+=@([pscustomobject]@{Element=$el;Value=$value;Rank=8;Kind='address';Id=$id;Edit=$true})}
+            }
+            if($addresses.Count -ne 1){throw ('Exact owned picker folder/address field unavailable count='+$addresses.Count)}
+            return $addresses[0]
+        }
+        function EnterPickedPath([IntPtr]$dialog,[uint32]$child,[string]$path){
+            $field=PickerField $dialog $child
+            $r=$field.Element.Current.BoundingRectangle
+            [DkdsSmbProofInput]::DialogButton($dialog,$child,$r.X,$r.Y,$r.Width,$r.Height)
+            [DkdsSmbProofInput]::RequireForeground($dialog,$child)
+            # Physical click targeted the exact named field; ValuePattern
+            # enters only fixture text into this actual OS UI, no path IPC.
+            $field.Value.SetValue($path)
+            if([string]$field.Value.Current.Value -cne $path){throw 'Actual native picker edit did not accept exact fixture path.'}
+            Write-Host ('ACTUAL native picker input id='+$field.Id+' kind='+$field.Kind+' exact=true')
+            if($field.Kind -eq 'address'){
+                [DkdsSmbProofInput]::RequireForeground($dialog,$child)
+                [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                Start-Sleep -Milliseconds 900
+            }
+            if([DkdsSmbProofInput]::IsWindow($dialog)){
+                ClickDialogButton $dialog $child 'Select scoped folder'
+            }
+        }
         $proc=Start-Process -FilePath $exe -ArgumentList '--dkds-smb-picker-proof-parent-v1' -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
         try {
             $stageLabel='owner-root';$ownerLine=WaitLine '^PICK_OWNER pid=(\d+) hwnd=(\d+) button=(\d+)\r?$'
@@ -195,23 +266,7 @@ public static class DkdsSmbProofInput {
                 } else {
                     $path=switch($stage){ 'mapped'{$drive+'\OrdinalSample'} 'unc'{$unc+'\OrdinalSample'} 'local'{$env:DKDS_SMB_PROOF_LOCAL} }
                     [DkdsSmbProofInput]::Focus($dialog,$child)
-                    # Native address bar: keyboard activation, exact same-child
-                    # focused edit, set the fixture, Enter, then physically
-                    # confirm the Windows picker. No direct file/path API.
-                    [DkdsSmbProofInput]::RequireForeground($dialog,$child)
-                    [System.Windows.Forms.SendKeys]::SendWait('^l')
-                    Start-Sleep -Milliseconds 300
-                    $field=[Windows.Automation.AutomationElement]::FocusedElement
-                    if(!$field -or $field.Current.ProcessId -ne $child -or $field.Current.ControlType -ne [Windows.Automation.ControlType]::Edit){throw 'Native address edit owner mismatch.'}
-                    $value=$field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-                    if(!$value -or $value.Current.IsReadOnly){throw 'Native address edit unavailable.'}
-                    $value.SetValue($path)
-                    [DkdsSmbProofInput]::RequireForeground($dialog,$child)
-                    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-                    Start-Sleep -Milliseconds 900
-                    if([DkdsSmbProofInput]::IsWindow($dialog)){
-                        ClickDialogButton $dialog $child 'Select scoped folder'
-                    }
+                    EnterPickedPath $dialog $child $path
                 }
                 $stageLabel=$stage+'-result';$null=WaitLine ('^PICK_PASS '+$stage+': [^\r\n]+\r?$') 35
                 Write-Output ('PASS actual native Windows picker '+$stage+' (exact owner, native selection)')
