@@ -47,14 +47,26 @@ async function assertRendererSmoke(source,{preloadFlag,getter,active}){
 
 async function main(){
   const css=read('src/styles/structure/schema-and-plugin-ui.css');
+  // Desktop authoring actions differ by available host capability and may
+  // include JavaScript and export. Keep all visible actions with their group,
+  // rather than reserving a stale fixed number of grid tracks.
   assert(
-    css.includes('grid-template-columns:minmax(0,1fr) auto auto auto auto auto;'),
-    'Desktop Plugin Manager toolbar must expose six single-row slots: search, status, type and three actions.'
+    !css.includes('grid-template-columns:minmax(0,1fr) auto auto auto auto auto;') &&
+    /\.plugin-manager-toolbar-card\s*\{[^}]*display:flex;[^}]*flex-wrap:wrap;/.test(css) &&
+    /\.plugin-manager-filter-group\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) auto auto;/.test(css) &&
+    /\.plugin-manager-action-group\s*\{[^}]*display:flex;[^}]*flex-wrap:wrap;/.test(css),
+    'Desktop Plugin Manager must group flexible filters and all currently visible actions instead of relying on a six-slot grid.'
   );
   assert(
-    /\.plugin-manager-toolbar-card>button\{[\s\S]*?white-space:nowrap;/.test(css),
-    'Desktop Plugin Manager toolbar actions must not wrap their labels.'
+    /\.plugin-manager-action-group>button\{[^}]*white-space:nowrap;/.test(css) &&
+    /\.plugin-manager-action-group>button:nth-child\(odd of button:not\(\[hidden\]\):not\(\.hidden\)\):nth-last-child\(1 of button:not\(\[hidden\]\):not\(\.hidden\)\)\{grid-column:1\/-1\}/.test(css),
+    'Desktop actions must stay compact when space allows and avoid an accidental orphan in the intentional narrow action group.'
   );
+  const toolbar=read('src/index.html');
+  assert(toolbar.includes('class="plugin-manager-filter-group"')&&toolbar.includes('class="plugin-manager-action-group"')&&
+    ['pluginManagerSearch','pluginManagerFilter','pluginManagerTypeFilter','pluginManagerInstallBtn','pluginManagerOpenFolderBtn'].every(id=>toolbar.includes('id="'+id+'"')),
+    'Retain canonical Plugin Manager controls while adapting the layout.');
+
 
   const desktopMain=read('desktop/main.js');
   assert(

@@ -131,8 +131,6 @@ body.dkds-modern-ui .dkds-plugin-canvas-bottom-resizer:hover::before {
 }
 .plugin-manager-stat.has-error strong {color:var(--danger)
 }
-.plugin-manager-toolbar-card>label {
-}
 .plugin-manager-note {
   border-left:3px solid var(--dkui-control-border);
   border-radius:5px;
