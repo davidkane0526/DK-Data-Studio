@@ -175,20 +175,7 @@ if($Action -cin @('StockCancelUpdate','StockApproveUpdate')){
       if([DateTime]::UtcNow -ge $nextDiagnostic){
         $visible=StockSignedUiState
         StockSignedDiagnostic 'wait-consent' $visible
-        if($dialogs.Count -eq 0 -and $visible.status -cmatch '^(check|install)-error-scope-[a-z-]+
-        $nextDiagnostic=[DateTime]::UtcNow.AddSeconds(10)
-      }
-      Start-Sleep -Milliseconds 200
-    }while([DateTime]::UtcNow -lt $deadline)
-    StockSignedDiagnostic 'consent-timeout'
-    Write-Output ('STOCK_SIGNED_NATIVE_SHAPE='+[FollowerNativeInput]::OwnedConfirmShape([uint32]$OwnerPid,$title,$root))
-    throw 'Exact framework confirmation not identifiable.'
-  }catch{
-    Write-Output ('STOCK_SIGNED_CONSENT_FAILURE='+$phase+';'+$shape)
-    exit 1
-  }
-}
-){
+        if($dialogs.Count -eq 0 -and ($visible.status.StartsWith('check-error-scope-') -or $visible.status.StartsWith('install-error-scope-'))){
           $phase=$visible.status;throw 'The actual stock owner reported a terminal scope rejection.'
         }
         $nextDiagnostic=[DateTime]::UtcNow.AddSeconds(10)

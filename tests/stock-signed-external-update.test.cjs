@@ -119,3 +119,14 @@ test('actual PowerShell signed update status classifier emits only fixed buckets
  const result=require('node:child_process').spawnSync('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',ps],{encoding:'utf8',timeout:10000});
  assert.equal(result.status,0);assert.equal(result.stdout.trim(),'closed-signed-status-pass');
 });
+
+test('the entire native consent script has one terminal block and parses before building the desktop app',()=>{
+ assert.equal((consent.match(/STOCK_SIGNED_CONSENT_FAILURE=/g)||[]).length,1);
+ assert.match(consent,/\$visible\.status\.StartsWith\('check-error-scope-'\)/);
+ if(process.platform!=='win32')return;
+ const child=require('node:child_process');
+ const outcome=child.spawnSync('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',
+  "$text=[Console]::In.ReadToEnd();$errors=$null;$tokens=$null;[void][System.Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors);if($errors.Count){Write-Output ('parse-errors='+$errors.Count);exit 1};Write-Output 'full-consent-syntax-ok'"],
+  {encoding:'utf8',input:consent,timeout:10000});
+ assert.equal(outcome.status,0,outcome.stdout);assert.equal(outcome.stdout.trim(),'full-consent-syntax-ok');
+});
