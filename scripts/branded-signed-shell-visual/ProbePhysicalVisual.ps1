@@ -103,6 +103,20 @@ $names=[ordered]@{
  dktsConnect=@('连接仪器','连接设置','4200A 连接设置')
  dktsRun=@('测试','运行测试；运行中可请求安全停止')
  dktsPageView=@()
+ dktsInfo=@('信息','页面信息')
+ dktsTarget=@('目标','测量目标')
+ dktsSweep=@('扫描','内层扫描','外层扫描','扫描端口')
+ dktsBias=@('固定偏置','电压','偏置电压 (V)')
+ dktsRange=@('量程模式','电流量程 (A)','测量量程')
+ dktsTime=@('时间','时间扫描','持续时间','时间间隔','采样周期')
+ dktsSource=@('源极')
+ dktsDrain=@('漏极')
+ dktsGate=@('栅极')
+ dktsBody=@('体端')
+ dktsHistory=@('历史数据')
+ dktsNoData=@('暂无可显示的数据','暂无可显示数据','当前流程暂无测试数据')
+ dktsPlot1=@('图窗 1','图窗1')
+ dktsPlot2=@('图窗 2','图窗2')
 }
 function Read-Items([IntPtr]$h){
  if(![SignedPhysical]::Owned($h,$pidValue) -or [SignedPhysical]::Foreground() -ne $h){throw 'UIA exact foreground owner changed'}
@@ -173,6 +187,35 @@ function Capture([IntPtr]$h,[string]$stage,[int[]]$target){
  @{host=$Kind;stages=$records}|ConvertTo-Json -Depth 9 | Set-Content -LiteralPath (Join-Path $Out "$Kind-uia.json") -Encoding utf8
  Write-Host "CAPTURE physical $Kind/$stage client=$($geom[2])x$($geom[3]) dpi=$($geom[4]), present labels=$(@($controls.Keys|Where-Object {$controls[$_].Count}) -join ',')"
 }
+function Toggle-ExactPage([IntPtr]$h,[string]$from,[string]$to,[string]$stage,[int[]]$target){
+ $allowed=[ordered]@{
+  '设置 · DC 测试'='数据图 · DC 测试'
+  '数据图 · DC 测试'='设置 · DC 测试'
+  '设置 · 时间扫描'='数据图 · 时间扫描'
+  '数据图 · 时间扫描'='设置 · 时间扫描'
+ }
+ if(!$allowed.Contains($from) -or $allowed[$from] -cne $to){throw 'Only exact two observed synthetic page presentation transitions are permitted'}
+ $rows=Read-Items $h
+ $match=@((Label-Rows $rows 'dktsPageView')|Where-Object {$_.enabled -and $_.type -eq 'ControlType.Button' -and $_.name -ceq $from})
+ if($match.Count -ne 1){throw "Exact observed presentation action not unique or visible: $from"}
+ $v=$match[0];$x=[int]($v.rect.X+$v.rect.Width/2);$y=[int]($v.rect.Y+$v.rect.Height/2)
+ $freshRows=Read-Items $h
+ $fresh=@((Label-Rows $freshRows 'dktsPageView')|Where-Object {$_.enabled -and $_.type -eq 'ControlType.Button' -and $_.name -ceq $from})
+ if($fresh.Count -ne 1 -or $fresh[0].rect.X -ne $v.rect.X -or $fresh[0].rect.Y -ne $v.rect.Y -or $fresh[0].rect.Width -ne $v.rect.Width -or $fresh[0].rect.Height -ne $v.rect.Height){throw 'Exact presentation action moved'}
+ $execution=@(Label-Rows $freshRows 'dktsRun')
+ foreach($button in $execution){if($x -ge $button.rect.X -and $x -le $button.rect.X+$button.rect.Width -and $y -ge $button.rect.Y -and $y -le $button.rect.Y+$button.rect.Height){throw 'Presentation click may overlap a run/stop entry'}}
+ [SignedPhysical]::Click($h,$pidValue,$x,$y)
+ $deadline=[DateTime]::UtcNow.AddSeconds(15)
+ do{
+  $rows=Read-Items $h
+  $next=@((Label-Rows $rows 'dktsPageView')|Where-Object {$_.enabled -and $_.type -eq 'ControlType.Button' -and $_.name -ceq $to})
+  if($next.Count -eq 1){break}
+  Start-Sleep -Milliseconds 150
+ }while([DateTime]::UtcNow -lt $deadline)
+ if($next.Count -ne 1){throw "Actual opposite presentation control absent: $to"}
+ Write-Host "PASS actual $Kind exact presentation-only UIA action: $from -> $to"
+ Capture $h $stage $target
+}
 try{
  $end=[DateTime]::UtcNow.AddSeconds(45)
  do{$root=[SignedPhysical]::Main($pidValue);if($root -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 250}while([DateTime]::UtcNow -lt $end)
@@ -199,50 +242,11 @@ try{
  if($dktsPresent.Count -lt 2){throw 'Actual DKTS test workspace anchors unavailable (no launch of device connection or run permitted)'}
  Write-Host "Actual fresh DKTS workspace labels observed: $($dktsPresent -join ',')"
  Capture $root 'shell' $target
- # A uniquely accessible page view action is explicitly presentation-only in
- # panel-navigation.js (Settings / Data plots); run/stop are never eligible.
- $views=@((Label-Rows (Read-Items $root) 'dktsPageView')|Where-Object {$_.enabled -and $_.type -eq 'ControlType.Button'})
- if($views.Count -eq 1){
-  $v=$views[0];$fresh=@((Label-Rows (Read-Items $root) 'dktsPageView')|Where-Object {$_.enabled -and $_.type -eq 'ControlType.Button'})
-  if($fresh.Count -ne 1 -or $fresh[0].name -cne $v.name -or $fresh[0].rect.X -ne $v.rect.X -or $fresh[0].rect.Y -ne $v.rect.Y -or $fresh[0].rect.Width -ne $v.rect.Width -or $fresh[0].rect.Height -ne $v.rect.Height){throw 'Presentation action changed'}
-  if($v.name.StartsWith('设置 · ')){$expected='数据图 · '+$v.name.Substring(5)}elseif($v.name.StartsWith('数据图 · ')){$expected='设置 · '+$v.name.Substring(6)}else{throw 'Only exact presentation actions permitted'}
-  [SignedPhysical]::Click($root,$pidValue,[int]($v.rect.X+$v.rect.Width/2),[int]($v.rect.Y+$v.rect.Height/2))
-  $deadline=[DateTime]::UtcNow.AddSeconds(12)
-  do{
-   $next=@((Label-Rows (Read-Items $root) 'dktsPageView')|Where-Object {$_.name -ceq $expected})
-   if($next.Count -eq 1){break}
-   Start-Sleep -Milliseconds 160
-  }while([DateTime]::UtcNow -lt $deadline)
-  if($next.Count -ne 1){throw 'Exact opposite view label did not appear'}
-  Write-Host "PASS actual $Kind presentation toggle only: $($v.name) -> $expected"
-  Capture $root 'presentation' $target
- }else{
-  Write-Host "SKIP presentation action: $Kind accessible page view control count $($views.Count) (no guessed click)"
- }
- Click-Label $root 'manage'
- $null=Wait-Label $root 'pluginManager' -Action
- Capture $root 'manage' $target
- Click-Label $root 'pluginManager'
- # Management menu should be closed and visible installed plugin heading present.
- $null=Wait-Label $root 'pluginInstall' -Action
- $null=Wait-Label $root 'pluginSearch'
- Capture $root 'plugins' $target
- $null=Wait-Label $root 'dataCenter' -Action
- Click-Label $root 'dataCenter'
- $deadline=[DateTime]::UtcNow.AddSeconds(20)
- $child=[IntPtr]::Zero
- do{
-  $front=[SignedPhysical]::Foreground()
-  if($front -ne $root -and [SignedPhysical]::Owned($front,$pidValue) -and [SignedPhysical]::Title($front).Contains('数据中心')){$child=$front;break}
-  if($front -eq $root){
-   $rows=Read-Items $root
-   if((Label-Rows $rows 'dataCenterTitle').Count -gt 0){$child=$root;break}
-  }
-  Start-Sleep -Milliseconds 160
- }while([DateTime]::UtcNow -lt $deadline)
- if($child -eq [IntPtr]::Zero){throw 'Data Center actual opened view unavailable'}
- $null=[SignedPhysical]::Fit($child,$pidValue,$target[0],$target[1],$false)
- $null=Wait-Label $child 'dataCenterEmpty'
- Capture $child 'data-center' $target
- Write-Host "PASS exact signed physical host $Kind actual mouse/UIA stages $($records.stage -join ','); no product debug configuration, no instrument connection or test run."
+ # Both exact names were independently witnessed in the initial signed .142/.174
+ # physical shell proof 51915873062. They are from its fresh synthetic project.
+ Toggle-ExactPage $root '设置 · DC 测试' '数据图 · DC 测试' 'dc-settings' $target
+ Toggle-ExactPage $root '数据图 · DC 测试' '设置 · DC 测试' 'dc-plots' $target
+ Toggle-ExactPage $root '设置 · 时间扫描' '数据图 · 时间扫描' 'time-settings' $target
+ Toggle-ExactPage $root '数据图 · 时间扫描' '设置 · 时间扫描' 'time-plots' $target
+ Write-Host "PASS exact signed physical $Kind actual two-page presentation only; no product debug configuration, device connection, measurement or real data"
 }finally{[SignedPhysical]::RestoreDpi($old)}
