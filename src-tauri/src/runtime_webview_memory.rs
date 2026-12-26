@@ -60,6 +60,8 @@ async fn owners(app:&AppHandle)->Option<OwnerMap>{
 // missing parent, cycles and overlarge graphs are ineligible rather than guessed.
 fn root_frame(mut frame:ICoreWebView2FrameInfo)->Option<u32>{
     let mut seen=BTreeSet::new();
+    // Preserve each borrowed frame's COM owner while following parent info.
+    let mut chain=Vec::new();
     for _ in 0..12{
         let info=frame.cast::<ICoreWebView2FrameInfo2>().ok()?;
         let mut id=0;let mut kind=COREWEBVIEW2_FRAME_KIND::default();
@@ -67,7 +69,9 @@ fn root_frame(mut frame:ICoreWebView2FrameInfo)->Option<u32>{
         if id==0||!seen.insert(id){return None;}
         if kind==COREWEBVIEW2_FRAME_KIND_MAIN_FRAME{return Some(id);}
         if !matches!(kind,COREWEBVIEW2_FRAME_KIND_IFRAME|COREWEBVIEW2_FRAME_KIND_EMBED|COREWEBVIEW2_FRAME_KIND_OBJECT){return None;}
-        frame=unsafe{info.ParentFrameInfo().ok()?};
+        let parent=unsafe{info.ParentFrameInfo().ok()?};
+        chain.push((frame,info));
+        frame=parent;
     }
     None
 }
@@ -83,7 +87,12 @@ fn read_group(rows:ICoreWebView2ProcessExtendedInfoCollection)->Option<Group>{
         let pid=u32::try_from(pid).ok()?;
         if pid==0||!pids.insert(pid){return None;}
         if kind!=COREWEBVIEW2_PROCESS_KIND_RENDERER{continue;}
-        let iter=unsafe{row.AssociatedFrameInfos().ok()?.GetIterator().ok()?};
+        // WebView2's native iterator may depend on its collection storage.
+        // Keep the returned collection alive until after all iteration and
+        // explicitly release the iterator first, rather than chaining a
+        // temporary projected COM interface that is dropped immediately.
+        let frame_infos=unsafe{row.AssociatedFrameInfos().ok()?};
+        let iter=unsafe{frame_infos.GetIterator().ok()?};
         let mut current=BOOL(0);unsafe{iter.HasCurrent(&mut current).ok()?;}
         let mut roots=BTreeSet::new();let mut count=0;
         while current.as_bool(){
@@ -91,6 +100,8 @@ fn read_group(rows:ICoreWebView2ProcessExtendedInfoCollection)->Option<Group>{
             roots.insert(root_frame(unsafe{iter.GetCurrent().ok()?})?);
             unsafe{iter.MoveNext(&mut current).ok()?;}
         }
+        drop(iter);
+        drop(frame_infos);
         group.insert(pid,roots);
     }
     Some(group)

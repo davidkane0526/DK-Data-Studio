@@ -70,3 +70,11 @@ test('owned renderer subtotal accepts exact unique host/renderer rows, not share
  assert.equal(labels[0].label,'内存 已归属 180');assert.match(labels[0].title,/不含未能单独归属的共享浏览器、GPU/);
  assert.match(monitor,/ownedRenderers\?'已归属私有'/);
 });
+
+test('native WebView COM collection and ancestor lifetimes are explicit across iteration',()=>{
+ const owner=read('src-tauri/src/runtime_webview_memory.rs');
+ assert.match(owner,/let frame_infos=unsafe\{row.AssociatedFrameInfos\(\).ok\(\)\?\};\s*let iter=unsafe\{frame_infos.GetIterator\(\).ok\(\)\?\};/);
+ assert.match(owner,/drop\(iter\);\s*drop\(frame_infos\);\s*group.insert\(pid,roots\)/);
+ assert.match(owner,/let parent=unsafe\{info.ParentFrameInfo\(\).ok\(\)\?\};\s*chain.push\(\(frame,info\)\);\s*frame=parent/);
+ assert.doesNotMatch(owner,/AssociatedFrameInfos\(\).ok\(\)\?\.GetIterator\(/);
+});

@@ -1,48 +1,54 @@
-name: Scoped Tauri owned WebView renderer memory (exact retained EXE)
+name: Scoped Tauri owned WebView renderer memory
 on:
   push:
     branches: [feat/tauri-owned-renderer-memory-proof]
 permissions:
-  actions: read
   contents: read
 jobs:
   native:
     if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-owned-renderer-memory-proof'
     runs-on: windows-latest
-    timeout-minutes: 14
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      DKDS_TAURI_TOP_PREVIEW: '1'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 1
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Prove retained unsigned EXE corresponds to identical production source
+      - name: Compile scoped native memory attribution and test exact mixed-frame rejection
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Disposable hosted Windows only.' }
-          git fetch --no-tags --depth=1 origin 707082bc63409f7d2cce4487f834a057bced4ce7
-          if ($LASTEXITCODE -ne 0) { throw 'Exact proof source is unavailable.' }
-          $changes = @(git diff --name-only 707082bc63409f7d2cce4487f834a057bced4ce7 HEAD)
-          if ($LASTEXITCODE -ne 0) { throw 'Exact proof comparison failed.' }
-          $allowed=@('.github/workflows/tauri-owned-renderer-memory-proof.yml','scripts/prove-tauri-owned-memory.cjs','tests/fixtures/tauri-owned-memory/native-ui.ps1','tests/tauri-owned-memory-proof.test.cjs')
-          if (@($changes | Where-Object {$_ -cnotin $allowed}).Count) { throw 'Retained EXE cannot prove changed production source.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm run architecture:hygiene
+          node scripts/prepare-tauri-desktop.cjs
           node --test tests/tauri-runtime-memory.test.cjs tests/tauri-owned-memory-proof.test.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Exact focused semantics failed.' }
-      - uses: actions/download-artifact@v4
-        with:
-          name: dkds-owned-memory-exact-release-exe
-          repository: davidkane0526/DK-Data-Studio
-          run-id: 51908224517
-          github-token: ${{ github.token }}
-          path: src-tauri/target/release
-      - name: Verify original exact binary hash and exercise physical native UI
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml runtime_native_memory -- --nocapture
+      - name: Compile actual ordinary production features, no QA hooks or signers
         shell: pwsh
         run: |
-          $ErrorActionPreference='Stop'
-          $file='src-tauri/target/release/dkds-tauri-desktop.exe'
-          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() -cne '4e6b6b686032b28d3fb3c6523a3e4ab98e8a1fab39ec539adb79956ee3278cd2') { throw 'Retained actual production EXE hash mismatch.' }
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer
+      - name: Record exact unsigned disposable production binary identity
+        shell: pwsh
+        run: |
+          (Get-FileHash -Algorithm SHA256 'src-tauri/target/release/dkds-tauri-desktop.exe').Hash.ToLowerInvariant()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dkds-owned-memory-exact-release-exe
+          path: src-tauri/target/release/dkds-tauri-desktop.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Actual physical UI local subtotal, independent live profile, exact renderer ownership and normal exit
+        shell: pwsh
+        run: |
           node scripts/prove-tauri-owned-memory.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Owned WebView memory physical proof failed.' }
