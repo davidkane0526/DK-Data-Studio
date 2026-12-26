@@ -10,9 +10,11 @@ fn main() {
     // tauri-build. This standalone real-Wry binary has no product build script.
     let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
         .join("windows-app.manifest");
-    println!("cargo:rustc-link-arg-bin=tauri-native-observe=/MANIFEST:EMBED");
-    println!(
-        "cargo:rustc-link-arg-bin=tauri-native-observe=/MANIFESTINPUT:{}",
-        manifest.display()
-    );
+    for name in ["tauri-native-observe", "tauri-resource-card-native-proof"] {
+        println!("cargo:rustc-link-arg-bin={name}=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bin={name}=/MANIFESTINPUT:{}",
+            manifest.display()
+        );
+    }
 }
