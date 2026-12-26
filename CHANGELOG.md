@@ -1,3 +1,8 @@
+# 3.72.106
+
+- Stock DK Data Studio on Windows can now update a separately installed DKTS 4200A plugin from its existing official signed channel. One native review stages the exact version; cancelling leaves the previous plugin in place. A normal restart activates the staged package without rewriting existing acquisition data.
+- Bundle the exact signed Pulse Sampler 1.9.34 package. New multi-cycle waveforms repeat the requested number of cycles rather than doubling. Existing saved waveform segments are not regenerated.
+
 # 3.72.105
 
 - Preserve existing recognized acquisition archives against AI/MCP overwrite, deletion, replay and indirect authority changes even after the original external workbench is disabled or uninstalled. Unrelated operations, reads and new results remain available; explicit local user data operations remain unchanged.
