@@ -1,0 +1,49 @@
+name: DKDS Electron real stock signed external update UI (unpublished)
+on:
+  push:
+    branches: [feat/electron-stock-external-signed-ui-proof]
+permissions:
+  contents: read
+jobs:
+  physical-owner:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-stock-external-signed-ui-proof' && github.event_name == 'push' && contains(github.event.head_commit.message, '[electron-stock-external-ui-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact ordinary packaged Electron, genuine stock card and native update review
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Hosted only.' }
+          if ((& git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Wrong source or instrument present.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in proof.' }
+          }
+          node tools/updates/resolve-build-identity.cjs
+          if (-not (git branch --list main)) { git branch main origin/main }
+          npm install --no-audit --no-fund
+          npm run runtime:build
+          npm run styles:build
+          npm run brand:assets
+          npm run sdk:authoring
+          npm run plugin:index
+          npm run plugin:validate
+          node scripts/prepare-build.js --windows-unpacked
+          if (!(Test-Path -LiteralPath 'dist/win-unpacked/resources/app.asar' -PathType Leaf)) { throw 'Packaged ordinary app unavailable.' }
+          $tokens=$null;$errors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $pwd 'tests/fixtures/electron-stock-external-signed-native.ps1'),[ref]$tokens,[ref]$errors)
+          if($errors.Count -ne 0){throw 'Native fixture parse error.'}
+          node --check tests/fixtures/prove-electron-stock-external-signed.cjs
+          node tests/fixtures/prove-electron-stock-external-signed.cjs
