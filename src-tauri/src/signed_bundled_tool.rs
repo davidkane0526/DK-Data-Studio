@@ -13,6 +13,11 @@ use sha2::{Digest,Sha256};
 use std::{fs,io::{ErrorKind,Write},path::{Path,PathBuf}};
 
 const ID:&str="com.dkds.tools.pulse-sampler";
+// Exact previously published boundary: an application bundling this same
+// signed ZIP already contains the historical approved update's bytes.
+const PULSE_33_SHA:&str="5c6a4f77b14ec7c1c6ca64d8fba554e5672aa37dd5424368fb4461773a321075";
+const PULSE_34_SHA:&str="f9ff3f58cf96770e3d951d5ede9597a2c0d1dcb5906888927205d8a2393984bf";
+const PULSE_34_BYTES:usize=74369;
 const ACTIVITY:&str="pulse-sampler-tool";
 const API:&str="1.19.0";
 const SCHEMA:&str="dkds-bundled-tool-channel-v1";
@@ -80,6 +85,13 @@ pub(crate) fn embedded_cooperative_digest(spec:&Value)->Option<String> {
         matches_catalog_manifest(&spec["packageManifest"],&zip.manifest)&&matches_worker_sources(spec,&zip.files)).then(||sha(bytes))
 }
 impl Baseline{
+    fn embedded34(&self)->bool{self.version.to_string()=="1.9.34"&&self.digest==PULSE_34_SHA}
+    // Accept only this one historical signed descriptor, after ordinary
+    // signature and ZIP verification. Not a general compatibility floor.
+    fn absorbs(&self,row:&Index)->bool{
+        self.embedded34()&&row.baseline_version=="1.9.33"&&row.baseline_sha256==PULSE_33_SHA&&
+        row.version=="1.9.34"&&row.sha256==PULSE_34_SHA&&row.bytes==PULSE_34_BYTES
+    }
     fn embedded(core:&str)->Result<Self,String>{
         let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("Bundled Pulse contract missing")?;
         let m=zip.manifest;
@@ -138,9 +150,10 @@ fn verify_index(raw:&[u8],signature:&str,key:&str,baseline:&Baseline)->Result<In
     PublicKey::decode(&key).map_err(|_|"Invalid bundled-tool key")?.verify(raw,&Signature::decode(&sig).map_err(|_|"Invalid bundled-tool signature")?,false)
         .map_err(|_|"Bundled-tool signature rejected")?;
     let index:Index=serde_json::from_slice(raw).map_err(|_|"Invalid signed bundled-tool descriptor")?;
+    let newer=index.baseline_version==baseline.version.to_string()&&index.baseline_sha256==baseline.digest&&
+        version(&index.version).is_some_and(|v|v>baseline.version);
     if index.schema!=SCHEMA||index.id!=ID||index.activity!=ACTIVITY||index.api_version!=API||index.package_format!=2||
-        index.baseline_version!=baseline.version.to_string()||index.baseline_sha256!=baseline.digest||
-        version(&index.version).is_none_or(|v|v<=baseline.version)||version(&index.minimum_core_version).is_none_or(|v|v>baseline.core)||
+        (!newer&&!baseline.absorbs(&index))||version(&index.minimum_core_version).is_none_or(|v|v>baseline.core)||
         !hex(&index.commit,40)||!hex(&index.sha256,64)||!(1..=plugin_zip::MAX_INPUT_BYTES).contains(&index.bytes){
         return Err("Signed bundled-tool descriptor identity mismatch".into());
     }
@@ -198,6 +211,13 @@ impl Selector<'_>{
             None=>Ok((self.baseline.version.clone(),self.baseline.digest.clone())),
         }
     }
+    fn active_pending(&self,state:&State)->Result<Option<VerifiedBundledTool>,String>{
+        let Some(pending)=state.pending.as_ref()else{return Ok(None);};
+        let verified=verify(&pending.record,self.key,self.baseline)?;
+        // Preserve the historical approved record on disk when the app itself
+        // has installed those identical bytes. Expose no stale approval.
+        Ok((!self.baseline.absorbs(&verified.index)).then_some(verified))
+    }
     // Internal trusted-call seam. Future UI must bind this exact verified
     // record to the user's native approval before staging it. No such public
     // production caller or endpoint is introduced here.
@@ -207,7 +227,7 @@ impl Selector<'_>{
         ordinary_dir(&self.root)?;
         let _lock=plugin_revision::lock(&self.root)?;
         let mut state=self.load()?;
-        if state.pending.is_some(){return Err("Bundled-tool trial already staged".into());}
+        if self.active_pending(&state)?.is_some(){return Err("Bundled-tool trial already staged".into());}
         let (current,previous_digest)=self.current(&state)?;
         if version(&verified.index.version).is_none_or(|v|v<=current){return Err("Bundled-tool version not newer".into());}
         let mut random=[0u8;24];getrandom::fill(&mut random).map_err(|_|"Bundled-tool nonce unavailable")?;
@@ -236,8 +256,9 @@ impl Selector<'_>{
         let mut state=self.load()?;
         let pending=state.pending.as_ref().filter(|p|p.ticket==ticket).ok_or("Bundled-tool ticket stale")?;
         let candidate=verify(&pending.record,self.key,self.baseline)?;
-        let (_,before)=self.current(&state)?;
-        if candidate.index.sha256!=digest||before!=pending.previous_digest{return Err("Bundled-tool selector CAS rejected".into());}
+        let (current,before)=self.current(&state)?;
+        if candidate.index.sha256!=digest||before!=pending.previous_digest||
+            version(&candidate.index.version).is_none_or(|v|v<=current){return Err("Bundled-tool selector CAS rejected".into());}
         let pending=state.pending.take().ok_or("Bundled-tool ticket stale")?;
         if publish{state.previous=state.selected.take();state.selected=Some(pending.record);}
         self.save(&state)
@@ -318,8 +339,7 @@ impl Authority{
     fn product_candidate(&self,row:&Index)->Result<Value,String>{
         self.with_provider(|selector|{
             let state=selector.load()?;let (current,_)=selector.current(&state)?;
-            if let Some(p)=state.pending {
-                let approved=verify(&p.record,selector.key,selector.baseline)?;
+            if let Some(approved)=selector.active_pending(&state)? {
                 return Ok(serde_json::json!({"available":true,"approved":true,"version":approved.index.version,"sha256":approved.index.sha256}));
             }
             Ok(serde_json::json!({"available":version(&row.version).is_some_and(|v|v>current),"version":row.version,"sha256":row.sha256}))
@@ -328,21 +348,23 @@ impl Authority{
     fn pending_product(&self)->Result<Option<Value>,String>{
         self.with_provider(|selector|{
             let state=selector.load()?;
-            state.pending.map(|p|{
-                let v=verify(&p.record,selector.key,selector.baseline)?;
-                Ok(serde_json::json!({"available":true,"approved":true,"version":v.index.version,"sha256":v.index.sha256}))
-            }).transpose()
+            Ok(selector.active_pending(&state)?.map(|v|serde_json::json!({"available":true,"approved":true,"version":v.index.version,"sha256":v.index.sha256})))
         })
     }
     pub(crate) fn approved_candidate(&self,requested_version:&str,digest:&str)->Result<bool,String>{
         self.with_provider(|selector|{
             let state=selector.load()?;
-            if let Some(p)=state.pending {
-                let v=verify(&p.record,selector.key,selector.baseline)?;
+            if let Some(v)=selector.active_pending(&state)? {
                 if v.index.version==requested_version&&v.digest()==digest{return Ok(true);}
                 return Err("Another approved Pulse update is pending".into());
             }
             Ok(false)
+        })
+    }
+    fn product_current(&self)->Result<Value,String>{
+        self.with_provider(|selector|{
+            let (version,digest)=selector.current(&selector.load()?)?;
+            Ok(serde_json::json!({"available":false,"version":version.to_string(),"sha256":digest}))
         })
     }
     // Proof-only provisioning accepts a disposable signed fixture on a
@@ -438,12 +460,17 @@ impl Authority{
         let mut state=selector.load()?;
         let Some(record)=state.selected.as_ref()else{return Ok(serde_json::json!({"packages":[],"trialIds":[]}));};
         match verify(record,selector.key,selector.baseline){
+            Ok(value) if selector.baseline.absorbs(&value.index)=>{
+                // Exact same bytes are already bundled. Do not open a second
+                // factory, mutate a historical selector or advertise a trial.
+                Ok(serde_json::json!({"packages":[],"trialIds":[]}))
+            }
             Ok(value)=>{let loaded=Loaded::new(&value,true)?;let response=loaded.response();*pin=Some(loaded);Ok(response)},
             Err(_)=>{
                 let previous=state.previous.take();
                 let verified=previous.as_ref().and_then(|r|verify(r,selector.key,selector.baseline).ok());
                 state.selected=if verified.is_some(){previous}else{None};state.pending=None;
-                let loaded=verified.as_ref().map(|r|Loaded::new(r,true)).transpose()?;
+                let loaded=verified.as_ref().filter(|r|!selector.baseline.absorbs(&r.index)).map(|r|Loaded::new(r,true)).transpose()?;
                 selector.save(&state)?;*pin=loaded;
                 let mut response=pin.as_ref().map(Loaded::response).unwrap_or_else(||serde_json::json!({"packages":[],"trialIds":[]}));
                 response["fallback"]=serde_json::json!("Signed Pulse revision failed verification; recovered previous trusted revision.");
@@ -463,8 +490,8 @@ impl Authority{
         if keep{loaded.trial=false;return Ok(serde_json::json!({"ok":true}));}
         let previous=state.previous.take();
         let verified=previous.as_ref().and_then(|r|verify(r,selector.key,selector.baseline).ok());
-        let replacement=verified.as_ref().map(|r|Loaded::new(r,true)).transpose()?;
-        state.selected=if replacement.is_some(){previous}else{None};state.pending=None;selector.save(&state)?;
+        let replacement=verified.as_ref().filter(|r|!selector.baseline.absorbs(&r.index)).map(|r|Loaded::new(r,true)).transpose()?;
+        state.selected=if verified.is_some(){previous}else{None};state.pending=None;selector.save(&state)?;
         *pin=replacement;
         Ok(serde_json::json!({"ok":true,"package":pin.as_ref().map(|r|&r.package),"digest":pin.as_ref().map(|r|&r.digest)}))
     }
@@ -485,6 +512,7 @@ impl Authority{
         let state=selector.load()?;
         let Some(record)=state.selected.as_ref()else{return Ok(None);};
         let selected=verify(record,selector.key,selector.baseline)?;
+        if selector.baseline.absorbs(&selected.index){return Ok(None);}
         if !pin.as_ref().is_some_and(|r|!r.trial&&r.digest==selected.digest()){return Err("Signed Pulse main factory activation not confirmed".into());}
         crate::external_activity::ExternalActivity::make_verified_bundled_tool(&selected,token).map(Some).ok_or("Signed Pulse selected owner invalid".into())
     }
@@ -497,7 +525,7 @@ impl Authority{
         let pending=state.pending.as_ref().ok_or("No approved signed bundled revision")?;
         let staged=selector.pending_trial(&pending.ticket,digest)?;
         if staged.verified.manifest()["version"].as_str()!=Some(version){return Err("Signed bundled approved version changed".into());}
-        if state.selected.is_some()&&!pin.as_ref().is_some_and(|r|!r.trial&&r.digest==staged.old_digest()){
+        if staged.old_digest()!=selector.baseline.digest.as_str()&&!pin.as_ref().is_some_and(|r|!r.trial&&r.digest==staged.old_digest()){
             return Err("Signed bundled selected main factory not acknowledged".into());
         }
         Ok(staged)
@@ -542,6 +570,7 @@ impl Authority{
 const CHANNEL:&str="https://raw.githubusercontent.com/davidkane0526/DK-Data-Studio/feat/tauri-rust-desktop/updates/bundled-pulse/";
 async fn fetch_product(client:&reqwest::Client,name:&str,max:usize)->Result<Vec<u8>,String>{
     let mut response=client.get(format!("{CHANNEL}{name}")).send().await.map_err(|_|"Pulse update download failed")?;
+    if response.status()==reqwest::StatusCode::NOT_FOUND{return Err("Pulse signed resource not found".into());}
     if !response.status().is_success()||response.content_length().is_some_and(|v|v>max as u64){return Err("Pulse update response invalid".into());}
     let mut out=Vec::new();
     while let Some(chunk)=response.chunk().await.map_err(|_|"Pulse update download incomplete")?{
@@ -602,8 +631,25 @@ async fn product_update_inner(app:AppHandle,window:WebviewWindow,install:Option<
         // Only initialized in the isolated, hosted top-ci fixture provider.
         (decode(&record.index,MAX_INDEX)?,record.signature.clone())
     }else{
-        (fetch_product(&client,&format!("{}/latest.json",baseline.digest),MAX_INDEX).await?,
-         String::from_utf8(fetch_product(&client,&format!("{}/latest.json.sig",baseline.digest),MAX_SIGNATURE).await?).map_err(|_|"Invalid Pulse signature encoding")?.trim().to_owned())
+        let raw=match fetch_product(&client,&format!("{}/latest.json",baseline.digest),MAX_INDEX).await{
+            Ok(value)=>value,
+            Err(error) if install.is_none()&&baseline.embedded34()&&error=="Pulse signed resource not found"=>{
+                // No new baseline lane has been released yet. Prove the
+                // exact historical current version using its immutable
+                // signed descriptor only; never use this as an install
+                // path or hide a network/invalid-signature failure.
+                let prior=format!("{PULSE_33_SHA}/revisions/1.9.34/");
+                let raw=fetch_product(&client,&format!("{prior}latest.json"),MAX_INDEX).await?;
+                let signature=String::from_utf8(fetch_product(&client,&format!("{prior}latest.json.sig"),MAX_SIGNATURE).await?)
+                    .map_err(|_|"Invalid Pulse signature encoding")?;
+                let row=verify_index(&raw,signature.trim(),&key,&baseline)?;
+                if !baseline.absorbs(&row){return Err("Historical bundled Pulse identity mismatch".into());}
+                product_document(&app,&window,generation)?;
+                return authority.product_current();
+            }
+            Err(error)=>return Err(error),
+        };
+        (raw,String::from_utf8(fetch_product(&client,&format!("{}/latest.json.sig",baseline.digest),MAX_SIGNATURE).await?).map_err(|_|"Invalid Pulse signature encoding")?.trim().to_owned())
     };
     let row=verify_index(&index,&signature,&key,&baseline)?;
     pulse_product_trace("index-verified");
@@ -625,6 +671,10 @@ async fn product_update_inner(app:AppHandle,window:WebviewWindow,install:Option<
     }
     Ok(serde_json::json!({"approved":true,"version":requested,"sha256":digest}))
 }
+
+#[cfg(test)]
+#[path="signed_bundled_tool_floor_tests.rs"]
+mod floor_tests;
 
 #[cfg(test)]
 mod tests{
