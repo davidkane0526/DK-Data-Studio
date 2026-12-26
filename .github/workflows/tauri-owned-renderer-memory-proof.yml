@@ -28,7 +28,7 @@ jobs:
           npm install --ignore-scripts --no-package-lock --no-audit --no-fund
           npm run architecture:hygiene
           node scripts/prepare-tauri-desktop.cjs
-          node --test tests/tauri-runtime-memory.test.cjs
+          node --test tests/tauri-runtime-memory.test.cjs tests/tauri-owned-memory-proof.test.cjs
           rustup toolchain install stable --profile minimal
           cargo +stable test --locked --manifest-path src-tauri/Cargo.toml runtime_native_memory -- --nocapture
       - name: Compile actual ordinary production features, no QA hooks or signers
@@ -37,3 +37,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer
+      - name: Actual physical UI local subtotal, independent live profile, exact renderer ownership and normal exit
+        shell: pwsh
+        run: |
+          node scripts/prove-tauri-owned-memory.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Owned WebView memory physical proof failed.' }
