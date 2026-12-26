@@ -85,7 +85,18 @@ test('native uses fixed raw branch, no redirects, and protected workflow does no
  const approvedKey=fs.readFileSync(path.join(root,'updates/bundled-pulse/signing-public-key.pub'),'utf8').trim();
  assert.equal(sha(approvedKey),'c6752aca7c1b9726c25a31f1d39328ba51d44a5d26c74f35286d63c7edcb5ba9');
  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'src-tauri/signed-pulse-trust.json'),'utf8')),{publicKey:approvedKey});
- assert.equal(sha(baseline),'5c6a4f77b14ec7c1c6ca64d8fba554e5672aa37dd5424368fb4461773a321075');
+ const history='5c6a4f77b14ec7c1c6ca64d8fba554e5672aa37dd5424368fb4461773a321075';
+ const current='f9ff3f58cf96770e3d951d5ede9597a2c0d1dcb5906888927205d8a2393984bf';
+ const archive=fs.readFileSync(path.join(root,'updates/bundled-pulse',history,'Pulse-Sampler-v1.9.34.dkplugin'));
+ const historical=JSON.parse(fs.readFileSync(path.join(root,'updates/bundled-pulse',history,'revisions','1.9.34','latest.json'),'utf8'));
+ assert.equal(historical.baselineVersion,'1.9.33');
+ assert.equal(historical.baselineSha256,history);
+ assert.equal(historical.version,'1.9.34');
+ assert.equal(historical.sha256,current);
+ assert.equal(archive.length,74369);
+ assert.equal(sha(archive),current);
+ assert.equal(sha(baseline),current);
+ assert.deepEqual(baseline,archive,'Current embedded package must equal the immutable historically signed ZIP, not merely its version');
 });
 test('hosted real feed witness uses actual native HTTPS and independently binds real waveform behavior',()=>{
  const read=p=>fs.readFileSync(path.join(root,p),'utf8');
