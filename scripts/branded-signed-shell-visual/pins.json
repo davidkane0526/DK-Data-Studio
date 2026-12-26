@@ -1,0 +1,20 @@
+{
+  "electron": {
+    "version": "0.3.142-a604",
+    "release": "dkts-v0.3.142-a604",
+    "sourceCommit": "2b71db15beb4ed18020638fdc656242167229a43",
+    "url": "https://github.com/davidkane0526/DK-Test-Studio/releases/download/dkts-v0.3.142-a604/DKTS-Windows-Setup-V0.3.142-a604.exe",
+    "size": 112166344,
+    "sha256": "7a4882e5cc0588fdf5d87fabae6b5a9639c593be710957353a41fc1b891b51e5",
+    "exe": "DK Test Studio.exe"
+  },
+  "tauri": {
+    "version": "0.3.174",
+    "release": "dkts-tauri-preview-v0.3.174",
+    "sourceCommit": "c8bb59b0ad685bce16a22adb98cd474e46960d81",
+    "url": "https://github.com/davidkane0526/DK-Test-Studio/releases/download/dkts-tauri-preview-v0.3.174/DK-Test-Studio-Tauri-Preview-Setup-0.3.174-x64.exe",
+    "size": 13155112,
+    "sha256": "cd0b2765c28ad97daaea6fa65c6075c3dfdc61f4901cdce8100e2ca3fd476d9c",
+    "exe": "dkds-tauri-desktop.exe"
+  }
+}
