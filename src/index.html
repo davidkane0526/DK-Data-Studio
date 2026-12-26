@@ -71,7 +71,7 @@
   <div id="app">
     <header class="topbar dkds-material-role-chrome">
       <div class="topbar-primary">
-        <div class="brand"><img class="brand-mark" src="../assets/dkds-mark.svg" alt="" aria-hidden="true"><span class="brand-full">DK Data Studio</span><button id="appVersionBtn" class="dkds-version-trigger" type="button" aria-label="软件更新" aria-controls="updatePanel"><span class="version">v3.72.107</span></button></div>
+        <div class="brand"><img class="brand-mark" src="../assets/dkds-mark.svg" alt="" aria-hidden="true"><span class="brand-full">DK Data Studio</span><button id="appVersionBtn" class="dkds-version-trigger" type="button" aria-label="软件更新" aria-controls="updatePanel"><span class="version">v3.72.108</span></button></div>
 
         <div class="global-commandbar" aria-label="全局命令">
           <div class="toolbar-group file-command-group dkds-segmented-command-group" role="group" aria-label="文件操作">
@@ -185,6 +185,7 @@
       <div class="analysis-page-body plugin-manager-body">
         <div id="pluginManagerSummary" class="plugin-manager-summary"></div>
         <div class="plugin-manager-toolbar-card">
+          <div class="plugin-manager-filter-group">
           <div class="plugin-manager-search-wrap dkds-material-role-control" data-dkds-component-identity="field" data-dkds-component-identity-owner="core-plugin-manager">
             <span aria-hidden="true">⌕</span>
             <input id="pluginManagerSearch" aria-label="搜索插件名称、ID、能力…" data-dkds-field-layout="integrated" type="search" placeholder="搜索插件名称、ID、能力…" autocomplete="off">
@@ -211,9 +212,12 @@
               <option value="developer">开发与示例</option>
             </select>
           </label>
+          </div>
+          <div class="plugin-manager-action-group">
           <button id="pluginManagerInstallBtn" class="primary">安装插件</button>
           <button id="pluginManagerAuthorPythonBtn" type="button">从 Python / Jupyter 创建</button>
           <button id="pluginManagerOpenFolderBtn">插件目录</button>
+          </div>
         </div>
         <div id="pluginManagerNote" class="plugin-manager-note hidden"></div>
         <div id="pluginManagerAuthoringPanel" class="plugin-manager-authoring hidden dkds-material-role-surface" aria-live="polite"></div>

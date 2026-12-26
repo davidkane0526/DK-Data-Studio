@@ -1,3 +1,7 @@
+# 3.72.108
+
+- Adapt Plugin Manager search, filters and actual available toolbar actions at ordinary and narrow window widths. Keep actions together instead of reserving empty fixed columns; preserve keyboard order, visible controls, and the existing native-mobile grid projection.
+
 # 3.72.107
 
 - Display background resource installation status as a compact chip on its actual owning plugin card in the shared plugin manager. Keep ordinary package warnings separate and ignore stale results when the visible catalogue changes. Native recipe identity and installation controls remain unchanged.

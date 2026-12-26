@@ -43,7 +43,7 @@ function makeProject(){
   return {
     format:'dk-data-studio-project',
     schemaVersion:3,
-    version:unchanged?tab.savedProject.version:'3.72.107',
+    version:unchanged?tab.savedProject.version:'3.72.108',
     dataModel:dataModel,
     plugins:sections.plugins,
     host:{...sections.host}
