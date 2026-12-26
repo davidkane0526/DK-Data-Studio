@@ -70,3 +70,18 @@ test('pasting a full ordinary UNC supplies only structured hint on explicit open
  fixture.$('#dksmbServer').value='\\\\NAS\\Data\\sub\\dir\\';await fixture.fire('#dksmbServer','input');assert.deepEqual(fixture.calls,[]);
  await fixture.fire('#dksmbShares');assert.deepEqual(fixture.calls,[['pick',choice],['list',choice,'']]);
 });
+
+test('typing a server-only IP/UNC does not call or persist; explicit open uses native server hint and only chosen share can import',async()=>{
+ const chosen={server:'127.0.0.1',share:'Results',folder:'chosen'},fixture=setup({choices:[null,chosen]});
+ fixture.panel.openSmb();
+ fixture.$('#dksmbServer').value='127.0.0.1';await fixture.fire('#dksmbServer','input');
+ assert.deepEqual(fixture.calls,[]);assert.deepEqual(fixture.updates,[]);
+ await fixture.fire('#dksmbShares','click',{isTrusted:false});assert.deepEqual(fixture.calls,[]);
+ await fixture.fire('#dksmbShares');
+ assert.deepEqual(fixture.calls,[['pick',{server:'127.0.0.1',share:'',folder:''}]]);
+ assert.deepEqual(fixture.updates,[]);assert.equal(fixture.$('#dksmbCommit').disabled,true);
+ fixture.$('#dksmbServer').value='\\\\127.0.0.1';await fixture.fire('#dksmbServer','input');await fixture.fire('#dksmbShares');
+ assert.deepEqual(fixture.calls,[['pick',{server:'127.0.0.1',share:'',folder:''}],['pick',{server:'127.0.0.1',share:'',folder:''}],['list',chosen,'']]);
+ assert.deepEqual(JSON.parse(fixture.saved.get(nativeKey)).last,chosen);
+ assert.ok(fixture.updates.every(([key,v])=>key===nativeKey&&!JSON.stringify(v).includes('password')&&!JSON.stringify(v).includes('username')));
+});

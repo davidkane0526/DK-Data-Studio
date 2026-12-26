@@ -89,6 +89,11 @@ fn typed_hint_path(hint:&SmbFolderHint)->Result<PathBuf>{
         !matches!(key.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"CONIN$"|"CONOUT$"|"CLOCK$"|"IPC$"|"PIPE"|"MAILSLOT")
             && !((key.starts_with("COM")||key.starts_with("LPT"))&&key.get(3..).is_some_and(|tail|matches!(tail,"1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³")))
     }
+    // A validated server name alone is an initial Shell location. The
+    // normal native result must still resolve to a concrete SMB share.
+    if hint.share.is_empty() && hint.folder.is_empty(){
+        return Ok(PathBuf::from(format!(r"\\{}",server)));
+    }
     if !ordinary_part(&hint.share)||hint.folder.len()>2048{
         return Err("SMB 共享或目录名称无效。".into());
     }
@@ -545,13 +550,18 @@ mod typed_hint_tests{
         assert_eq!(typed_hint_path(&hint("nas-01.local","Data","")).unwrap().to_string_lossy(),r"\\nas-01.local\Data");
         assert_eq!(typed_hint_path(&hint("127.0.0.1","实验 数据","2026/扫描")).unwrap().to_string_lossy(),r"\\127.0.0.1\实验 数据\2026\扫描");
         assert!(typed_hint_path(&hint("100-1-2-3.ipv6-literal.net","C$","folder")).is_ok());
+        let server=typed_hint_path(&hint("127.0.0.1","","")).unwrap();
+        assert_eq!(server.to_string_lossy(),r"\\127.0.0.1");
+        #[cfg(windows)]
+        assert!(unc(&server).is_err(),"Server browsing must never grant a share");
+        assert!(typed_hint_path(&hint("nas-01.local","","folder")).is_err());
     }
     #[test]
     fn typed_hint_rejects_raw_unc_url_credentials_ads_device_names_traversal(){
         for bad in ["",r"\\server",r"\\?\UNC", "http://nas", "user@nas", "nas:445", "nas/other", ".", "-nas", "nas.", "a..b","999.0.0.1","nas\0"]{
             assert!(typed_hint_path(&hint(bad,"Data","")).is_err(),"{bad:?}");
         }
-        for bad in ["", ".", "..", r"a\b", "a/b", "a:stream","a?","IPC$","pipe","mailslot","NUL","COM1","share."," share","share ","a\0"]{
+        for bad in [".", "..", r"a\b", "a/b", "a:stream","a?","IPC$","pipe","mailslot","NUL","COM1","share."," share","share ","a\0"]{
             assert!(typed_hint_path(&hint("nas",bad,"")).is_err(),"{bad:?}");
         }
         for bad in ["/root","root/","a//b","../x","a/../b","a/./b",r"a\b","a:stream","a/NUL","a/COM1","a/COM¹","NUL .txt","a\0"]{
