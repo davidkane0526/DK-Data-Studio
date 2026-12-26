@@ -12,7 +12,7 @@ assert.strictEqual(UNIT_TEMPLATE_SPEC_VERSION,'2.5.38');
 assert.strictEqual(Object.keys(UNIT_CATALOG).length,41,'Pulse Sampler production cutover must not add a Pulse-specific Unit.');
 assert(Number(manifest.version.split('.').at(-1))>=19,'Pulse Sampler production Unit cutover must remain on the accepted 1.9.19+ line.');
 assert((manifest.requiresCore||[]).includes('ui.unit-templates')&&(manifest.capabilities||[]).includes('ui.unit-templates'));
-assert.deepStrictEqual(manifest.scripts.slice(0,4),['live-domain.js','domain-adapter.js','unit-presentation.js','plugin.js']);
+assert.deepStrictEqual(manifest.scripts,['live-domain.js','domain-adapter.js','unit-presentation.js','cooperative-hot-lifecycle.js','plugin.js']);
 assert.deepStrictEqual(manifest.styles,[],'legacy Pulse Sampler plugin.css must be detached from production runtime after Unit cutover.');
 assert.strictEqual(manifest.platformPresentation?.desktop?.mode,'shared');
 assert.strictEqual(manifest.platformPresentation?.mobile?.mode,'adaptive','Mobile must consume the same Unit composition through Presenter semantics.');

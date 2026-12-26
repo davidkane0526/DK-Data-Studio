@@ -1,7 +1,10 @@
 (() => {
-  const manifest={"id":"com.dkds.tools.pulse-sampler","name":"脉冲与采样处理","version":"1.9.31","apiVersion":"1.19.0","entry":"plugin.js","scripts":["live-domain.js","domain-adapter.js","unit-presentation.js","plugin.js"],"styles":[],"enabled":true,"order":360,"description":"三路 Vd/Vs/Vg 脉冲序列生成、拼接、预览，以及按脉冲时间轴对工程测量数据进行分段稳态平均和读写电流提取。","pluginType":"tool","requiresCore":["runtime","events","status","services","modules","project","io","workspace","data.sources","data.artifacts","data.model","ui.dom","ui.workspace","ui.scientific-plot","ui.series","ui.table","ui.activities","ui.top-workspace","ui.pages","execution.tasks","ui.unit-templates"],"capabilities":["ui.page","ui.top-workspace","ui.plugin-workspace","ui.scientific-plot","ui.table","data.scoped-sources","ui.unit-templates"],"workspace":{"role":"top","activity":"pulse-sampler-tool","icon":"⌁","title":"脉冲与采样处理"},"window":{"activity":"pulse-sampler-tool","title":"脉冲与采样处理","width":1320,"height":860,"minWidth":960,"minHeight":640,"dependencies":["scientific-renderer"],"prewarm":false,"reuse":true,"persistence":"project","artifactHydration":"live"},"data":{"accepts":["data.table","science.transport.iv","science.transport.transfer"]},"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}},"tasks":[{"id":"extract-steady-state","entry":"steady-state-task.js"}]};
+  const manifest={"id":"com.dkds.tools.pulse-sampler","name":"脉冲与采样处理","version":"1.9.34","apiVersion":"1.19.0","entry":"plugin.js","scripts":["live-domain.js","domain-adapter.js","unit-presentation.js","cooperative-hot-lifecycle.js","plugin.js"],"styles":[],"enabled":true,"order":360,"description":"三路 Vd/Vs/Vg 脉冲序列生成、拼接、预览，以及按脉冲时间轴对工程测量数据进行分段稳态平均和读写电流提取。","pluginType":"tool","requiresCore":["runtime","events","status","services","modules","project","io","workspace","data.sources","data.artifacts","data.model","ui.dom","ui.workspace","ui.scientific-plot","ui.series","ui.table","ui.activities","ui.top-workspace","ui.pages","execution.tasks","ui.unit-templates"],"capabilities":["ui.page","ui.top-workspace","ui.plugin-workspace","ui.scientific-plot","ui.table","data.scoped-sources","ui.unit-templates"],"workspace":{"role":"top","activity":"pulse-sampler-tool","icon":"⌁","title":"脉冲与采样处理"},"window":{"activity":"pulse-sampler-tool","title":"脉冲与采样处理","width":1320,"height":860,"minWidth":960,"minHeight":640,"dependencies":["scientific-renderer"],"prewarm":false,"reuse":true,"persistence":"project","artifactHydration":"live"},"data":{"accepts":["data.table","science.transport.iv","science.transport.transfer"]},"platformPresentation":{"desktop":{"mode":"shared"},"mobile":{"mode":"adaptive"}},"tasks":[{"id":"extract-steady-state","entry":"steady-state-task.js"}]};
 
   const EPS=1e-10;
+  // The complete waveform must fit in a project-safe bounded in-memory
+  // boundary table. Reject impossible inputs before allocating repeats.
+  const MAX_BOUNDARY_POINTS=1000000;
   const CHANNELS=['Vd','Vs','Vg'];
   const DEFAULT_PARAMS={voltageMax:4,voltageStep:0.5,voltageRead:0,pulseTime:0.05,readTime:0.05,timeShift:0,cycle:0.5,ratio:1};
   const clone=v=>JSON.parse(JSON.stringify(v));
@@ -24,7 +27,25 @@
     if(p.ratio===0) throw new Error('拉伸系数不能为 0。');
   }
 
-  // Faithful JS port of pulse.py for the normal read-time > 0 path.
+  // Repeat the one original cycle, never the accumulated output. The
+  // four legacy directions have two join styles; preserve their exact first
+  // and second cycle boundaries while making cycle N linear in N.
+  function repeatWholeCycles(time,voltage,cycle,skip,drop,anchor){
+    const growth=time.length-skip-drop,total=time.length+(cycle-1)*growth;
+    if(growth<=0||!Number.isSafeInteger(total)||total>MAX_BOUNDARY_POINTS)throw new Error('脉冲边界点过多，请减少周期数或增大电压步长。');
+    if(cycle===1)return;
+    const repeatTime=time.slice(skip),repeatVoltage=voltage.slice(skip);
+    // Allocate intermediate data only once and append by index (no spread
+    // call stack limit and no copying an ever-growing waveform).
+    for(let c=1;c<cycle;c++){
+      const offset=time[time.length-anchor];
+      if(drop){time.length-=drop;voltage.length-=drop;}
+      for(let i=0;i<repeatTime.length;i++){time.push(repeatTime[i]+offset);voltage.push(repeatVoltage[i]);}
+    }
+  }
+
+  // Faithful JS port of pulse.py for the normal read-time > 0 path, except
+  // for corrected integer-cycle repetition (one cycle per requested count).
   // The zero-read-time branch is implemented by explicit pulse-only filtering,
   // avoiding the original Python branch's inconsistent time/value lengths.
   function pulseGenerator(raw){
@@ -96,7 +117,7 @@
         else{
           let tt=timeLeftUp.concat(timeRightDown.slice(1).map(x=>x+timeLeftUp[timeLeftUp.length-2]));
           let vv=vLeftUp.concat(vRightDown.slice(1));
-          for(let c=1;c<Math.trunc(cycle);c++){const base=tt[tt.length-2],copy=tt.slice(1).map(x=>x+base);tt=tt.concat(copy);vv=vv.concat(vv.slice(1));}
+          repeatWholeCycles(tt,vv,cycle,1,0,2);
           time=tt;voltage=vv;
         }
       }else if(typeSign===2){
@@ -105,7 +126,7 @@
         else{
           let tt=timeRightDown.concat(timeLeftUp.slice(1).map(x=>x+timeRightDown[timeRightDown.length-2]));
           let vv=vRightDown.concat(vLeftUp.slice(1));
-          for(let c=1;c<Math.trunc(cycle);c++){const base=tt[tt.length-2],copy=tt.slice(1).map(x=>x+base);tt=tt.concat(copy);vv=vv.concat(vv.slice(1));}
+          repeatWholeCycles(tt,vv,cycle,1,0,2);
           time=tt;voltage=vv;
         }
       }else if(typeSign===3){
@@ -116,7 +137,7 @@
           const v3=vUp.concat(vRightDown.slice(1));
           let tt=t3.concat(timeLeft.slice(1).map(x=>x+t3[t3.length-2]));
           let vv=v3.concat(vLeft.slice(1));
-          for(let c=1;c<Math.trunc(cycle);c++){const oldT=tt.slice(),oldV=vv.slice(),base=oldT[oldT.length-4];tt=oldT.slice(0,-1).concat(oldT.slice(2).map(x=>x+base));vv=oldV.slice(0,-1).concat(oldV.slice(2));}
+          repeatWholeCycles(tt,vv,cycle,2,1,4);
           time=tt;voltage=vv;
         }
       }else if(typeSign===4){
@@ -127,7 +148,7 @@
           const v4=vDown.concat(vLeftUp.slice(1));
           let tt=t4.concat(timeRight.slice(1).map(x=>x+t4[t4.length-2]));
           let vv=v4.concat(vRight.slice(1));
-          for(let c=1;c<Math.trunc(cycle);c++){const oldT=tt.slice(),oldV=vv.slice(),base=oldT[oldT.length-4];tt=oldT.slice(0,-1).concat(oldT.slice(2).map(x=>x+base));vv=oldV.slice(0,-1).concat(oldV.slice(2));}
+          repeatWholeCycles(tt,vv,cycle,2,1,4);
           time=tt;voltage=vv;
         }
       }
@@ -137,6 +158,7 @@
       else if(cycle===0.5) count=Math.trunc(0.5*count);
       else count=Math.trunc(count*cycle);
       if(count<1) throw new Error('方波数量必须至少为 1。');
+      if(!Number.isSafeInteger(count)||2*count+1>MAX_BOUNDARY_POINTS)throw new Error('脉冲边界点过多，请减少周期数或方波数。');
       let t=0;
       for(let i=0;i<count;i++){
         t+=read_time;time.push(t);voltage.push(Voltage_read);
@@ -222,19 +244,18 @@
     let liveDomain=null;
     let model=initialState();
     let workbench=null,waveSurface=null,resultSurface=null,waveTable=null,resultTable=null,segmentTable=null,presentation=null;
-    let mounted=false,hotLease=null,pendingOperations=0;
-    const hotBlocked=()=>!!hotLease||ctx.runtime?.hotUpdateStaged===true;
+    let mounted=false,pendingOperations=0;
+    const el={};
+    const persistable=()=>({activeChannel:model.activeChannel,channels:model.channels,analysis:{...model.analysis},result:null});
+    const lifecycle=ctx.modules.require('cooperative-hot-lifecycle').create({
+      pluginId:manifest.id,version:manifest.version,activityId:manifest.window.activity,
+      isDedicated:()=>ctx.runtime.isAuxiliaryWindow===true,isStaged:()=>ctx.runtime.hotUpdateStaged===true,
+      idle:()=>{const p=model.channels[model.activeChannel].params;const draft=mounted&&Object.keys(p).some(key=>el[key]&&String(el[key].value)!==String(p[key]));return pendingOperations===0&&!model.result&&!draft;},
+      snapshot:persistable,onRelease:()=>refreshSources()
+    });
+    const hotBlocked=lifecycle.blocked;
     const admit=()=>{if(hotBlocked())throw new Error('Pulse sampler is paused for a plugin update.');};
     async function operation(run){admit();pendingOperations++;try{return await run();}finally{pendingOperations--;}}
-    function prepareMainHotUpdate(owner){
-      const activeParams=model.channels[model.activeChannel].params;
-      const draft=mounted&&Object.keys(activeParams).some(key=>el[key]&&String(el[key].value)!==String(activeParams[key]));
-      if(hotBlocked()||pendingOperations||model.result||draft||owner?.pluginId!==manifest.id||owner?.version!==manifest.version)return {ready:false};
-      const token={};hotLease=token;return {ready:true,owner,release(){if(hotLease!==token)return false;hotLease=null;refreshSources();return true;}};
-    }
-    const el={};
-
-    const persistable=()=>({activeChannel:model.activeChannel,channels:model.channels,analysis:{...model.analysis},result:null});
     ctx.project.registerSlice('pulse-sampler-tool',{
       serialize:()=>persistable(),
       restore:data=>{if(data&&typeof data==='object'){
@@ -328,7 +349,7 @@
     }
 
     function refreshSources(){
-      if(hotLease)return;
+      if(hotBlocked())return;
       const sources=ctx.data.sources.list();
       const old=model.analysis.sourceId;
       if(sources.length){
@@ -456,14 +477,22 @@
       snapshot:liveSnapshot,
       actions:{
         setChannel,setParameters,generate,addSegment,clearChannel,removeSegment,setAnalysis,extract:runExtraction,
-        exportWave:()=>downloadText('pulse-waveform.csv',csvFromMerged()),copyResult,exportResult:()=>downloadText('pulse-sampling-result.csv',csvFromResult())
+        exportWave:()=>{admit();return downloadText('pulse-waveform.csv',csvFromMerged());},copyResult,exportResult:()=>{admit();return downloadText('pulse-sampling-result.csv',csvFromResult());}
       }
     });
     if(!ctx.runtime.isAuxiliaryWindow)ctx.modules.require('domain-adapter')?.provide?.(ctx,liveDomain);
 
     ctx.ui.activities.add({
       id:'pulse-sampler-tool',label:'脉冲与采样处理',contextLabel:'Pulse & Sampling',icon:'⌁',toolMenuIconName:'pulse-waveform',order:360,primary:true,openMode:'window',artifactHydration:'live',
-      description:'生成并组合 Vd/Vs/Vg 脉冲，按时间轴提取稳态读写电流。',onActivate:()=>{if(hotBlocked())return;ctx.workspace.openPage('pulseSamplerToolPage');refreshSources();}
+      description:'生成并组合 Vd/Vs/Vg 脉冲，按时间轴提取稳态读写电流。',onActivate:()=>{
+        // Candidate presentation must mount in its hidden/inert native window
+        // before Ready. This is not a data refresh or permission to execute.
+        if(hotBlocked()){
+          if(ctx.runtime.isAuxiliaryWindow===true&&ctx.runtime.hotUpdateStaged===true)ctx.workspace.openPage('pulseSamplerToolPage');
+          return;
+        }
+        ctx.workspace.openPage('pulseSamplerToolPage');refreshSources();
+      }
     });
 
     const page=ctx.ui.pages.add({id:'pulse-sampler-tool-page',pageId:'pulseSamplerToolPage',activity:'pulse-sampler-tool',label:'脉冲与采样处理',title:'脉冲与采样处理',toolbar:false,html:''});
@@ -478,6 +507,6 @@
 
     ctx.ui.topWorkspace.register({id:'pulse-sampler-tool',activity:'pulse-sampler-tool',label:'脉冲与采样处理',icon:'⌁',layout:{mode:'native',root:{selector:'#pulseSamplerToolPage .dkds-plugin-workspace'},primary:{id:'main',role:'analysis-primary',presentationRole:'utility-primary',priority:100,collapsible:false},prime:[{id:'parameters',label:'参数',semanticKind:'panel',presentationPurpose:'parameters',presentationRole:'data-control',priority:96,collapsible:true}],sub:[]}});
     const off=ctx.events.on('data:artifacts-changed',event=>{if(hotBlocked())return;refreshSources();liveDomain?.notify?.('data:artifacts-changed',event);});
-    return{prepareMainHotUpdate,deactivate(){off?.();mounted=false;presentation?.dispose?.();presentation=null;waveSurface=resultSurface=waveTable=resultTable=segmentTable=workbench=null;}};
+    return{prepareMainHotUpdate:lifecycle.prepareMainHotUpdate,prepareHotUpdate:lifecycle.prepareHotUpdate,hotUpdateReady:lifecycle.hotUpdateReady,commitHotUpdate:lifecycle.commitHotUpdate,publishHotUpdate:lifecycle.publishHotUpdate,rollbackHotUpdate:lifecycle.rollbackHotUpdate,deactivate(){lifecycle.dispose();off?.();mounted=false;presentation?.dispose?.();presentation=null;waveSurface=resultSurface=waveTable=resultTable=segmentTable=workbench=null;}};
   });
 })();
