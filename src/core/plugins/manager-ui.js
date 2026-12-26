@@ -10,7 +10,8 @@
     dirty:true,
     pendingTop:false,
     renderFrame:false,
-    settleGeneration:0
+    settleGeneration:0,
+    resourceGeneration:0
   };
 
   const $ = selector => document.querySelector(selector);
@@ -303,7 +304,50 @@
   }
 
 
+  // Resource installation belongs to the native host's fixed recipe catalogue.
+  // The shared manager projects only its bounded status onto the matching card.
+  const resourceLabels=Object.freeze({
+    installed:['资源已就绪','success'],
+    'waiting-idle':['资源等待空闲','warning'],
+    'not-local':['需在设备上安装','warning'],
+    downloading:['资源下载中','info'],
+    installing:['资源安装中','info'],
+    failed:['资源安装失败','danger'],
+    unavailable:['资源不可用','warning']
+  });
+
+  function renderResourceStatus(owners,generation){
+    const electron=window.electronAPI,tauri=window.DKDSTauriPluginStageHost;
+    const read=typeof electron?.pluginResourceStatus==='function'
+      ?()=>electron.pluginResourceStatus()
+      :typeof tauri?.resourceStatus==='function'?()=>tauri.resourceStatus():null;
+    if(!read||!owners.size)return;
+    Promise.resolve().then(()=>generation===state.resourceGeneration&&managerVisible()?read():null).then(rows=>{
+      if(generation!==state.resourceGeneration||!managerVisible()||!Array.isArray(rows))return;
+      const shown=new Map();
+      for(const row of rows){
+        if(typeof row?.pluginId!=='string'||typeof row.state!=='string'||!Object.hasOwn(resourceLabels,row.state))continue;
+        const card=owners.get(row.pluginId);
+        if(!card?.isConnected)continue;
+        const title=card.querySelector('.plugin-card-title-line');
+        if(!title)continue;
+        if(!shown.has(row.pluginId))shown.set(row.pluginId,new Set());
+        const states=shown.get(row.pluginId);
+        if(states.has(row.state))continue;
+        states.add(row.state);
+        const [label,tone]=resourceLabels[row.state],badge=document.createElement('span');
+        badge.className='plugin-status-badge plugin-resource-status';
+        badge.dataset.dkdsComponentIdentity='chip';
+        badge.dataset.status=tone;
+        badge.textContent=label;
+        title.appendChild(badge);
+      }
+    }).catch(()=>{});
+  }
+
+
   function renderList(options={}) {
+    const resourceGeneration=++state.resourceGeneration;
     if(options.scroll==='top')state.pendingTop=true;
     if(!managerVisible()){state.dirty=true;return;}
     const list=$('#pluginManagerList');
@@ -328,16 +372,7 @@
     if(note)showNote(externalErrors.length
       ? `<strong>本地插件加载警告：</strong>${externalErrors.map(row=>`${escapeHtml(row.file)}：${escapeHtml(row.error)}`).join('<br>')}`
       : '');
-    const readResourceStatus=window.electronAPI?.pluginResourceStatus||window.DKDSTauriPluginStageHost?.resourceStatus;
-    if(note&&typeof readResourceStatus==='function'){
-      const base=note.innerHTML;
-      Promise.resolve().then(()=>readResourceStatus()).then(rows=>{
-        if(!managerVisible()||note.innerHTML!==base||!Array.isArray(rows))return;
-        const labels={'installed':'已安装','waiting-idle':'等待关闭 KXCI / Clarius','not-local':'需在仪器 Windows 上安装','downloading':'下载中','installing':'后台安装中','failed':'安装失败','unavailable':'资源不可用'};
-        const visible=rows.filter(r=>r?.pluginId==='com.dkts.keithley-4200'&&labels[r.state]);
-        if(visible.length)showNote((base?base+'<br>':'')+'<strong>4200A KULT 资源：</strong>'+visible.map(r=>escapeHtml(labels[r.state])).join('；'));
-      }).catch(()=>{});
-    }
+    const resourceOwners=new Map();
     const plugins=filteredPlugins();
     renderSummary(all,plugins);
 
@@ -568,7 +603,9 @@
       };
       const groupId=pluginTypeMeta(plugin).id;
       (groupHosts.get(groupId)||list).appendChild(card);
+      resourceOwners.set(plugin.id,card);
     }
+    renderResourceStatus(resourceOwners,resourceGeneration);
     restoreManagerScroll(scrollSnapshot,{top:resetScroll,anchorPluginId});
     if(resetScroll)settleManagerAtTop();
     scheduleViewportRepair();
