@@ -32,4 +32,11 @@ function load({app,appRoot,productAppId,readPackage,readBuiltinPlugin}){
  if(pkg?.manifest?.id!==PLUGIN_ID||pkg.manifest.version!==seal.baselineVersion||builtin?.manifest?.version!==seal.baselineVersion||!generation(pkg)||generation(pkg)!==generation(builtin))throw Error('Packaged official baseline does not match the actual bundled DKTS runtime.');
  return Object.freeze({encodedPublicKey:seal.encodedPublicKey,expectedKeySha256:seal.expectedKeySha256,coreVersion:seal.coreVersion,baselineVersion:seal.baselineVersion,baselineArchive:archive,baselineArchiveSha256:seal.baselineArchiveSha256,historicalBaselines:Object.freeze(historicalBaselines.map(row=>Object.freeze({...row})))});
 }
-module.exports=Object.freeze({load});
+// This path has no keys, fixture flags or dynamic trust supplied by the plugin.
+function stockCoreVersion({app,appRoot,productAppId,platform=process.platform}){
+ if(platform!=='win32'||app?.isPackaged!==true||productAppId!=='com.dk.datastudio'||typeof appRoot!=='string'||path.resolve(appRoot)!==path.resolve(app.getAppPath())||path.basename(appRoot).toLowerCase()!=='app.asar')return null;
+ const product=JSON.parse(readBounded(appRoot,'package.json',1024*1024).toString('utf8'));
+ if(product.name!=='dk-data-studio'||(product.build?.appId&&product.build.appId!==productAppId)||product.sdkExportIdentity||typeof product.version!=='string'||!/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/.test(product.version))return null;
+ return product.version;
+}
+module.exports=Object.freeze({load,stockCoreVersion,APP_ID,KEY_SHA256});

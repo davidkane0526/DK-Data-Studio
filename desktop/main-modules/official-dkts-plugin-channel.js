@@ -67,4 +67,26 @@ function create({directory,encodedPublicKey,expectedKeySha256,coreVersion,baseli
  // do not install or switch a version.
  return Object.freeze({writer:true,check,stage,selected,selectForRestart:staged=>selector.selectOfficial({id:ID,expectDigest:staged.oldDigest,candidate:staged.revision}),recover:()=>selector.recover(ID),recoveryArchives:()=>selector.recoveryArchives(ID),begin:args=>selector.begin({...args,id:ID}),arm:(args,verify)=>selector.arm(ID,args,verify),finalize:(args,verify)=>selector.finalize(ID,args,verify),abort:(args,verify)=>selector.abort(ID,args,verify),acknowledgeRecovery:(args,verify)=>selector.acknowledgeRecovery(ID,args,verify)});
 }
-module.exports=Object.freeze({create,readBounded});
+
+const PUB='dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQzMUI1REE2MjJFOTE4NzIKUldSeUdPa2lwbDBiUTNVVWFVRm1nNWlsOUIzZ3JCS05pT21KYXVPRmZRQUR3R0E3Y2RQc0xxQzgK';
+const {isDeepStrictEqual:equal}=require('node:util');
+function acceptsExternalManifest(m){
+ return m?.id===ID&&m.apiVersion==='1.19.0'&&m.pluginType==='workbench'&&m.systemCritical!==true&&
+  typeof m.version==='string'&&/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/.test(m.version)&&
+  m.workspace?.activity===ACTIVITY&&m.workspace.role==='top'&&m.workspace.defaultSuper===true&&
+  m.window?.activity===ACTIVITY&&m.window.persistence==='project'&&equal(m.window.dependencies,['scientific-renderer'])&&
+  equal(m.pluginDependencies,[{id:'builtin.connectivity-center'}])&&
+  equal(m.tasks,[{entry:'plot-lod-task.js',id:'project-plot-rows',imports:['model.js','plot-lod.js']}]);
+}
+// Product-owned channel: no renderer-supplied policy, URL, publisher or plugin id.
+function externalChannel(expectedKeySha256,fetcher=globalThis.fetch){
+ if(typeof fetcher!=='function'||sha(PUB)!==expectedKeySha256)throw Error('Packaged publisher key mismatch.');
+ return Object.freeze({id:ID,activity:ACTIVITY,indexMax:INDEX_MAX,signatureMax:SIG_MAX,archiveMax:ARCHIVE_MAX,compare,exactManifest:acceptsExternalManifest,
+  verifier:(coreVersion,baselineVersion,readPackage)=>makeVerifier({encodedPublicKey:PUB,expectedKeySha256,coreVersion,baselineVersion,readPackage,compatibleTop:pkg=>acceptsExternalManifest(pkg?.manifest)}),
+  catalog:async verifier=>{
+   const [index,sig]=await Promise.all([readBounded(fetcher,URL+'latest-recovery.json',INDEX_MAX),readBounded(fetcher,URL+'latest-recovery.json.sig',SIG_MAX*2)]);const signature=sig.toString('utf8').trim();
+   return {row:verifier.index(index,signature),witness:{index:index.toString('base64'),signature}};
+  },
+  archive:row=>readBounded(fetcher,row.url,Math.min(row.bytes,ARCHIVE_MAX))});
+}
+module.exports=Object.freeze({create,externalChannel,acceptsExternalManifest});

@@ -30,3 +30,17 @@ test('historical baseline identities authenticated only from bounded packaged se
  f.seal.historicalBaselines=[old,{version:'0.8.265',sha256:'b'.repeat(64)}];f.put();assert.throws(()=>f.loader.load(f.opts),/historical baseline identity/);
  f.seal.historicalBaselines=[old,{...old,sha256:'b'.repeat(64)}];f.put();assert.throws(()=>f.loader.load(f.opts),/historical baseline identity/);
 });
+
+test('stock external publisher is available only in the exact immutable Windows stock application',()=>{
+ const f=fixture(),opts={...f.opts,productAppId:'com.dk.datastudio',platform:'win32'};
+ assert.equal(f.loader.stockCoreVersion(opts),null,'branded package must never provide stock publisher authority');
+ Object.assign(f.product,{name:'dk-data-studio',version:'3.72.105',build:{appId:'com.dk.datastudio'}});delete f.product.sdkExportIdentity;f.put();
+ assert.equal(f.loader.stockCoreVersion(opts),'3.72.105');
+ assert.equal(f.loader.stockCoreVersion({...opts,productAppId:'studio.dk.test'}),null);
+ assert.equal(f.loader.stockCoreVersion({...opts,appRoot:path.resolve('different','app.asar')}),null);
+ assert.equal(f.loader.stockCoreVersion({...opts,app:{...opts.app,isPackaged:false}}),null);
+ assert.equal(f.loader.stockCoreVersion({...opts,platform:'linux'}),null);
+ f.product.build.appId='different';f.put();assert.equal(f.loader.stockCoreVersion(opts),null);
+ delete f.product.build;f.put();assert.equal(f.loader.stockCoreVersion(opts),'3.72.105','electron-builder may strip build metadata');
+ f.product.sdkExportIdentity={appName:'Other'};f.put();assert.equal(f.loader.stockCoreVersion(opts),null);
+});

@@ -4,9 +4,9 @@
 // authority. Connected scope requires one exact origin plus target/provider receipts.
 const path=require('node:path'),crypto=require('node:crypto'),fs=require('node:fs');
 const {pathToFileURL,fileURLToPath}=require('node:url');
-const {load:loadSeal}=require('./official-dkts-product-seal');
+const {load:loadSeal,stockCoreVersion,APP_ID,KEY_SHA256}=require('./official-dkts-product-seal');
 const {acquire}=require('./official-selector-process-lock');
-const {create:makeChannel}=require('./official-dkts-plugin-channel');
+const {create:makeChannel,externalChannel,acceptsExternalManifest}=require('./official-dkts-plugin-channel');
 const {create:chooseSelection,ID}=require('./official-dkts-startup-selection');
 const {create:makePublication,createStartup,verifyCheckpoint}=require('./official-dkts-main-publication');
 const {create:makeOwner,sameOwner}=require('./auxiliary-hot-owner-transport');
@@ -21,6 +21,9 @@ const counts=['tcpSessions','tcpOperations','smbOperations','mcpServers','mcpCli
 const idle=row=>row&&Number.isSafeInteger(row.resourceEpoch)&&counts.every(k=>row.counts?.[k]===0);
 const targetTransient=new Set(['RECOVERY_LOADING','RECOVERY_WRITE_PENDING','RECOVERY_JOURNAL_PENDING','INSTRUMENT_UI_BUSY','RUNTIME_BUSY']);
 const selectorPointer=directory=>path.join(directory,'selection-'+crypto.createHash('sha256').update(ID).digest('hex')+'.json');
+const selectorDirectory=app=>path.join(app.getPath('userData'),'official-dkts-verified-selector-v1');
+const isBranded=(app,id)=>app?.isPackaged===true&&id===APP_ID;
+const existingForApp=(app,id)=>isBranded(app,id)&&hasExistingSelector(selectorDirectory(app));
 function hasSelectorPointer(directory){try{const dir=fs.lstatSync(directory);if(!dir.isDirectory()||dir.isSymbolicLink())return false;const file=fs.lstatSync(selectorPointer(directory));return file.isFile()&&!file.isSymbolicLink();}catch{return false;}}
 function hasExistingSelector(directory){
  try{const st=fs.lstatSync(directory);if(!st.isDirectory()||st.isSymbolicLink())return true;
@@ -32,7 +35,7 @@ function blockedRecovery(app,reason){
  return Object.freeze({production:true,deferNativeStartup:true,recoveryBlocked:true,availability:()=>false,mode:()=> 'denied',protectWindow:()=>{},loadWindow:()=>Promise.reject(Error(message+' '+String(reason||'').slice(0,160))),exitBlocked:()=>app.exit(1),certifyHotSocket:()=>false,credentialFor:()=>null,ownerReply:()=>false,bootstrap:()=>null,previewReady:()=>false,ready:()=>false,decisionReply:()=>false,canWrite:()=>false});
 }
 async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,resourceSnapshot,hasOtherWindows,defaultSession,loadOrdinary,tcpRuntime,requestRestart,confirm}){
- const directory=path.join(app.getPath('userData'),'official-dkts-verified-selector-v1'),existing=app?.isPackaged===true&&productAppId==='studio.dk.test'&&hasExistingSelector(directory);
+ const directory=selectorDirectory(app),existing=isBranded(app,productAppId)&&hasExistingSelector(directory);
  if(existing&&!hasSelectorPointer(directory))return blockedRecovery(app,'原恢复记录的签名选择指针缺失。');
  let seal;try{seal=loadSeal({app,appRoot,productAppId,readPackage,readBuiltinPlugin:packageRuntime.readBuiltinPluginPackage});}catch(error){return existing?blockedRecovery(app,'原签名基线校验失败。'):{unavailable:true,reason:String(error.message||error)};}
  if(!seal)return existing?blockedRecovery(app,'原签名基线不可用。'):null;
@@ -181,4 +184,8 @@ async function create({app,appRoot,productAppId,BrowserWindow,primary,packageRun
   ownerReply:(e,p)=>transport?.reply?.(e,p)===true,bootstrap:e=>active?.nativeBootstrap(e)||null,previewReady:(e,p)=>active?.previewReady(e,p)||false,ready:(e,p)=>active?.ready(e,p)||false,decisionReply:(e,p)=>active?.decisionReply(e,p)||false,
   legacyMode:selection.mode(),recoveryPending:secondaryRecoveryPending});
 }
-module.exports=Object.freeze({create,hasExistingSelector,blockedRecovery});
+function createExternalSelection(options){
+ const channel=externalChannel(KEY_SHA256,options.fetcher);
+ return require('./signed-external-selection').create(options,channel);
+}
+module.exports=Object.freeze({create,hasExistingSelector,blockedRecovery,isBranded,existingForApp,stockCoreVersion,createExternalSelection,acceptsExternalManifest});
