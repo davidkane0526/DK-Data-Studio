@@ -1,0 +1,45 @@
+name: DKDS 3.72.107 ordinary packaged scope regression (unpublished)
+on:
+  push:
+    branches: [feat/electron-107-combined-proof]
+permissions:
+  contents: read
+jobs:
+  packaged:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[electron-107-combined-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact previously green release material except strengthened stale smoke fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if((git rev-parse 'HEAD^').Trim() -cne 'c822ece7dce62f30b12d00262e7ff22288c0ddf6' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne '88768d00c83fea5460cf910ad7e55d3a42e61315'){throw 'Wrong exact hold'}
+          git cat-file -e 'b7938002924a2f00c499c43d5c719a447e474d47^{commit}'
+          $delta=@(git diff --name-only b7938002924a2f00c499c43d5c719a447e474d47 c822ece7dce62f30b12d00262e7ff22288c0ddf6)
+          if($delta.Count -ne 1 -or $delta[0] -cne 'tests/fixtures/electron-ordinary-packaged-smoke.cjs'){throw 'Application source differs from previously proven exact .107 material.'}
+          $proofDelta=@(git diff --name-only HEAD^ HEAD)
+          if($proofDelta.Count -ne 1 -or $proofDelta[0] -cne '.github/workflows/electron-107-combined-proof.yml'){throw 'Only the isolated proof workflow may differ from held source.'}
+          foreach($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')){if([Environment]::GetEnvironmentVariable($name)){throw 'Signing credentials forbidden.'}}
+          if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')){throw 'Disposable hosted proof only.'}
+          node tools/updates/resolve-build-identity.cjs
+          if(-not(git branch --list main)){git branch main origin/main}
+          npm.cmd install --no-audit --no-fund
+          if(!(Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')){Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD -ErrorAction SilentlyContinue;node node_modules/electron/install.js}
+          if((Get-Content package.json -Raw|ConvertFrom-Json).version -cne '3.72.107'){throw 'Wrong release version'}
+      - name: Actual standard unsigned Setup, Portable and packaged stock authorization boundary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          npm.cmd run dist
+          if(!(Test-Path -LiteralPath 'dist/win-unpacked/resources/app.asar' -PathType Leaf)){throw 'Actual packaged application missing.'}
+          node tests/fixtures/electron-ordinary-packaged-smoke.cjs
