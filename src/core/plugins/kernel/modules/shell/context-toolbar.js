@@ -69,9 +69,8 @@ function reflowContextToolbar(){
   const popupOpen=!!state.contextOverflowPopup?.element;
 
   // Re-evaluate from the complete current-contract set on every real shell
-  // resize. Context commands are sacrificed first; only then may whole primary
-  // activity buttons move into the same `更多功能` menu. A primary activity is
-  // never left half-visible in a horizontally clipped viewport.
+  // resize. Whole commands and primary activities move into the same More
+  // menu, with no half-visible primary activity labels.
   for(const child of [...overflow.querySelectorAll(':scope > .plugin-toolbar-btn')])toolbar.appendChild(child);
   if(primary)for(const child of [...overflow.querySelectorAll(':scope > .activity-tab[data-dkds-context-overflow-activity="1"]')]){delete child.dataset.dkdsContextOverflowActivity;primary.appendChild(child);}
 
@@ -87,38 +86,84 @@ function reflowContextToolbar(){
   const folded=visible.filter(b=>b.dataset.interfaceMore==='1');
   for(const button of folded)overflow.appendChild(button);
   const candidates=visible.filter(b=>b.dataset.interfaceMore!=='1');
+  const priority=button=>Number(button.dataset.pluginPriority)||0,order=button=>Number(button.dataset.pluginOrder)||100;
+  const ranked=candidates.slice().sort((a,b)=>priority(b)-priority(a)||order(a)-order(b));
+  const primaryButtons=()=>primary?[...primary.querySelectorAll(':scope > .activity-tab')]:[];
+  const activeId=String(state.activeActivityId||''),superId=String(state.superPluginId||'');
+  const activeSuper=!!superId&&!!activeId&&!state.host?.isAuxiliaryWindow&&primaryButtons().some(button=>
+    button.classList.contains('active')&&button.classList.contains('super-workspace-tab')&&
+    button.dataset.activityId===activeId&&button.dataset.pluginId===superId);
+  // The current SUPER's two highest-priority positive commands may reserve
+  // space ahead of inactive unpinned tabs. Explicit More always wins, and
+  // user-pinned commands retain their priority even outside this reserve.
+  const reserve=activeSuper?ranked.filter(button=>priority(button)>0&&button.dataset.pluginId===superId&&
+    button.dataset.pluginActivity===activeId).slice(0,2):[];
+  const protectedCommands=new Set(reserve.length?[...reserve,...candidates.filter(b=>b.dataset.interfacePinned==='1')]:[]);
+
+  let layout=null,overflowWidth=null,primaryFit=null,roomFit=null;
+  // Reuse lane results while the DOM membership is unchanged. Every real
+  // reparent or trigger visibility change invalidates both measurements.
+  const changed=()=>{primaryFit=null;roomFit=null;};
+  function showOverflow(measure=false){
+    if(overflowBtn.classList.contains('hidden')){overflowBtn.classList.remove('hidden');changed();}
+    if(layout&&overflowWidth===null&&(measure||reserve.length))overflowWidth=outerWidth(overflowBtn);
+  }
+  if(folded.length)showOverflow();
   if(candidates.length){
     const rowStyle=getComputedStyle(row),toolbarStyle=getComputedStyle(toolbar);
-    const available=Math.max(0,row.clientWidth-px(rowStyle.paddingLeft)-px(rowStyle.paddingRight));
+    const padding=px(rowStyle.paddingLeft)+px(rowStyle.paddingRight),rowGap=px(rowStyle.columnGap||rowStyle.gap);
     const gap=px(toolbarStyle.columnGap||toolbarStyle.gap);
     const widths=new Map(candidates.map(button=>[button,outerWidth(button)]));
-    const total=candidates.reduce((sum,button)=>sum+(widths.get(button)||0),0)+Math.max(0,candidates.length-1)*gap;
-    if(total>available||folded.length){
-      overflowBtn.classList.remove('hidden');
-      const rowGap=px(rowStyle.columnGap||rowStyle.gap),overflowWidth=outerWidth(overflowBtn),target=Math.max(0,available-overflowWidth-rowGap);
-      const ranked=candidates.slice().sort((a,b)=>(Number(b.dataset.pluginPriority)||0)-(Number(a.dataset.pluginPriority)||0)||(Number(a.dataset.pluginOrder)||100)-(Number(b.dataset.pluginOrder)||100));
-      const keep=new Set();let used=0;
-      for(const button of ranked){const width=widths.get(button)||0,next=used+(keep.size?gap:0)+width;if(next<=target){keep.add(button);used=next;}}
+    const widthOf=buttons=>buttons.reduce((sum,button)=>sum+(widths.get(button)||0),0)+Math.max(0,buttons.length-1)*gap;
+    const available=()=>Math.max(0,row.clientWidth-padding);
+    const target=()=>Math.max(0,available()-(overflowBtn.classList.contains('hidden')?0:(overflowWidth||0)+rowGap));
+    layout={widthOf,target};
+    const initialAvailable=available();
+    if(widthOf(candidates)>initialAvailable||folded.length){
+      showOverflow(true);
+      const limit=reserve.length?target():Math.max(0,initialAvailable-overflowWidth-rowGap),keep=new Set(protectedCommands);
+      let used=widthOf([...keep]);
+      for(const button of ranked){
+        if(keep.has(button))continue;
+        const width=widths.get(button)||0,next=used+(keep.size?gap:0)+width;
+        if(next<=limit){keep.add(button);used=next;}
+      }
       for(const button of candidates)if(!keep.has(button))overflow.appendChild(button);
     }
   }
 
-  const primaryClipped=()=>!!primary&&primary.scrollWidth>primary.clientWidth+1;
-  if(primaryClipped()){
-    overflowBtn.classList.remove('hidden');
-    // Preserve complete plugin names before context commands. Lowest-priority
-    // contextual actions move first, even when their own sub-lane still fits.
-    const commands=[...toolbar.querySelectorAll(':scope > .plugin-toolbar-btn')].filter(b=>!b.classList.contains('plugin-activity-hidden')).sort((a,b)=>(Number(a.dataset.pluginPriority)||0)-(Number(b.dataset.pluginPriority)||0)||(Number(b.dataset.pluginOrder)||100)-(Number(a.dataset.pluginOrder)||100));
-    for(const button of commands){if(!primaryClipped())break;overflow.appendChild(button);}
-  }
-  if(primaryClipped()){
-    overflowBtn.classList.remove('hidden');
-    const buttons=[...primary.querySelectorAll(':scope > .activity-tab')],activeId=String(buttons.find(button=>button.classList.contains('active'))?.dataset?.activityId||'');
-    const candidates=buttons.slice().sort((a,b)=>{
-      const aa=String(a.dataset.activityId||'')===activeId?1:0,bb=String(b.dataset.activityId||'')===activeId?1:0;
-      return aa-bb||Number(a.dataset.interfacePinned==='1')-Number(b.dataset.interfacePinned==='1')||(Number(b.dataset.activityOrder)||100)-(Number(a.dataset.activityOrder)||100);
-    });
-    for(const button of candidates){if(!primaryClipped())break;button.dataset.dkdsContextOverflowActivity='1';overflow.appendChild(button);}
+  const primaryClipped=()=>primaryFit??=(!!primary&&primary.scrollWidth>primary.clientWidth+1);
+  const commandsInToolbar=()=>candidates.filter(button=>button.parentNode===toolbar);
+  // Only the active-owner reserve changes the fit policy. Use the existing
+  // measured command widths and actual row width, not guessed tab widths.
+  const contextClipped=()=>reserve.length>0&&layout&&layout.widthOf(commandsInToolbar())>layout.target();
+  const needsRoom=()=>roomFit??=(primaryClipped()||contextClipped());
+  const removeCommands=protectedOnly=>{
+    const commands=commandsInToolbar().filter(button=>protectedCommands.has(button)===protectedOnly)
+      .sort((a,b)=>priority(a)-priority(b)||order(b)-order(a));
+    for(const button of commands){if(!needsRoom())break;overflow.appendChild(button);changed();}
+  };
+  const movePrimary=button=>{button.dataset.dkdsContextOverflowActivity='1';overflow.appendChild(button);changed();};
+  if(needsRoom()){
+    showOverflow();
+    removeCommands(false);
+    if(reserve.length&&needsRoom()){
+      // These complete tab buttons remain available through the same More menu.
+      // Keep the active tab and user-pinned tabs ahead of this bounded reserve.
+      const inactive=primaryButtons().filter(button=>!button.classList.contains('active')&&button.dataset.interfacePinned!=='1')
+        .sort((a,b)=>(Number(b.dataset.activityOrder)||100)-(Number(a.dataset.activityOrder)||100));
+      for(const button of inactive){if(!needsRoom())break;movePrimary(button);}
+      if(needsRoom())removeCommands(true);
+    }
+    if(primaryClipped()){
+      showOverflow();
+      const buttons=primaryButtons(),selected=String(buttons.find(button=>button.classList.contains('active'))?.dataset?.activityId||'');
+      const rankedTabs=buttons.slice().sort((a,b)=>{
+        const aa=String(a.dataset.activityId||'')===selected?1:0,bb=String(b.dataset.activityId||'')===selected?1:0;
+        return aa-bb||Number(a.dataset.interfacePinned==='1')-Number(b.dataset.interfacePinned==='1')||(Number(b.dataset.activityOrder)||100)-(Number(a.dataset.activityOrder)||100);
+      });
+      for(const button of rankedTabs){if(!primaryClipped())break;movePrimary(button);}
+    }
   }
   if(primary?.scrollLeft)primary.scrollLeft=0;
 
