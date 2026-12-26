@@ -20,6 +20,9 @@
       const key=part.split('.')[0].trimEnd().toUpperCase();
       return !/^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|IPC\$|PIPE|MAILSLOT|(?:COM|LPT)[1-9¹²³])$/u.test(key);
     };
+    // An explicit server-only hint opens the OS network namespace. It never
+    // authorizes a read from that server or permits a folder without a share.
+    if(share===''&&folder==='')return {server,share,folder};
     if(!ordinary(share)||typeof folder!=='string'||encoder.encode(folder).length>2048||(folder&&(folder.split('/').length>64||folder.split('/').some(part=>!ordinary(part)))))throw Error('SMB 共享或目录名称无效。');
     return {server,share,folder};
   }

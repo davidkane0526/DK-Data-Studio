@@ -51,10 +51,12 @@
       if(row.server.startsWith('\\\\')){
         if(row.share)throw Error('请填写完整 UNC 路径，或分别填写服务器和共享名称。');
         const parts=row.server.slice(2).split('\\');if(parts.at(-1)==='')parts.pop();
-        if(parts.length<2||parts.some(part=>!part||part==='.'||part==='..'||part.includes('/'))||parts[0]==='?')throw Error('请输入普通 SMB UNC 路径。');
-        return {server:parts[0],share:parts[1],folder:parts.slice(2).join('/')};
+        if(!parts.length||parts.some(part=>!part||part==='.'||part==='..'||part.includes('/'))||parts[0]==='?')throw Error('请输入普通 SMB UNC 路径。');
+        return {server:parts[0],share:parts[1]||'',folder:parts.slice(2).join('/')};
       }
-      if(!row.server||!row.share)throw Error('请输入 SMB 服务器 / IP 和共享名称，也可点击浏览。');
+      if(!row.server)throw Error('请输入 SMB 服务器 / IP，也可点击浏览。');
+      // An explicit server without a share is a native browsing hint only.
+      if(!row.share)return {...row,folder:''};
       const previous=nativeAccess()||loadNativePrefs().last;
       return {...row,folder:previous&&sameShare(row,previous)?previous.folder:''};
     }
@@ -77,7 +79,7 @@
     function renderSmbFiles(){
       const host=$('#dksmbList');const granted=accessConnection(),c=granted||{},displayPath=[nativeSmbPicker?nativeFolder:'',smbPath].filter(Boolean).join('/');
       setText('#dksmbPath',c.server&&c.share?`\\\\${c.server}\\${c.share}${displayPath?`\\${displayPath.replaceAll('/','\\')}`:''}`:'尚未连接 SMB 共享');
-      if(nativeSmbPicker&&!granted){host.innerHTML='<div class="dksmb-empty">输入服务器和共享后点击打开，或通过 Windows 浏览。</div>';}
+      if(nativeSmbPicker&&!granted){host.innerHTML='<div class="dksmb-empty">输入服务器 / IP 浏览共享，也可直接指定共享。</div>';}
       else if(!smbEntries.length){host.innerHTML='<div class="dksmb-empty">当前目录没有可浏览的文件。</div>';}
       else host.innerHTML=smbEntries.map((row,i)=>`<div class="dksmb-row dkds-list-item ${selectedPaths.has(row.path)?'selected':''}" data-entry="${i}"><span>${row.directory?'▸':`<input type="checkbox" ${selectedPaths.has(row.path)?'checked':''}>`}</span><span class="dksmb-name">${row.directory?'📁':'·'} ${esc(row.name)}</span><span class="dksmb-meta">${row.directory?'文件夹':fmt(row.size)}</span><span class="dksmb-meta">${esc(row.modifiedAt?String(row.modifiedAt).replace('T',' ').slice(0,16):'')}</span></div>`).join('');
       const commit=$('#dksmbCommit');commit.disabled=smbBusy||nativePickerBusy||!granted||!selectedPaths.size;commit.textContent=smbMode==='auto'?`打开所选文件${selectedPaths.size?` (${selectedPaths.size})`:''}`:`导入所选文件${selectedPaths.size?` (${selectedPaths.size})`:''}`;
@@ -95,9 +97,10 @@
       for(const id of ['dksmbDomain','dksmbUser','dksmbPassword','dksmbGuest'])$('#'+id).classList.add('hidden');
       $('#dksmbGuest').closest('label')?.classList.add('hidden');
       $('#dksmbServer').placeholder='服务器 / IP 或 UNC 路径';
+      $('#dksmbShare').placeholder='共享（可选）';
       setText('#dksmbDiscover','浏览…');
       setText('#dksmbShares','打开共享');
-      setText('#dksmbFootNote','输入服务器和共享（或完整 UNC 路径）后打开，也可浏览已连接的网络驱动器；收藏及最近打开也会重新打开 Windows 选择器。使用系统 SMB 登录。');
+      setText('#dksmbFootNote','使用 Windows SMB 登录。');
       for(const id of ['dksmbServer','dksmbShare'])dom.on($('#'+id),'input',()=>{
         // Typing changes only a draft, never a native grant or network call.
         if(nativeLocation&&!sameShare(nativeLocation,draft())){nativeLocation=null;nativeFolder='';smbEntries=[];smbPath='';selectedPaths.clear();}
