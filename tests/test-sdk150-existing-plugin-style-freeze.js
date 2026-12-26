@@ -14,7 +14,8 @@ const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
   // User-requested removal of the obsolete DKTS peer-status settings entry only.
   "connectivity-center/agent-settings.js":"2b169f383a7aa68c7f2be18bf9164b2a8b93e498",
   "connectivity-center/hot-admission.js":"8c9edfc1d7a2995eaf6c60f959eeb63a42977ab0",
-  "connectivity-center/smb-panel.js":"3e52a3b7013a03435756d09bce9318e0016c0c2e",
+  // Reviewed ordinary UNC draft/open controls and restored idle state, exact source only.
+  "connectivity-center/smb-panel.js":"8c6aa8c553be9250d786637a30b3e3ec7c4dea47",
   "connectivity-center/agent-message.js":"bffc6993f17b7974dd362f234223756521a78bf6",
   "connectivity-center/interactive-tcp.js":"f26c19fb6da40b7e86771f69fef44aaabd7bdb6d",
   "connectivity-center/interactive-tcp-panel.js":"6c2c271eba48b2d392cfdcb939769f864936d849",

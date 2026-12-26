@@ -568,7 +568,7 @@
 
   function baseHost() {
     return {
-      appVersion:'3.72.108',
+      appVersion:'3.72.109',
       isAuxiliaryWindow:true,
       isWebClient:false,
       ...hotCandidate?.host,

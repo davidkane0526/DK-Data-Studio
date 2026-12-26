@@ -1,3 +1,7 @@
+# 3.72.109
+
+- Accept an ordinary pasted SMB UNC path on the existing explicit open action, resolving its server, share and relative directory. Keep typing, closing/reopening a draft and untrusted clicks inert; preserve the existing credentials, import provider and native broker. This does not add a mapped-drive grant or native network-folder picker.
+
 # 3.72.108
 
 - Adapt Plugin Manager search, filters and actual available toolbar actions at ordinary and narrow window widths. Keep actions together instead of reserving empty fixed columns; preserve keyboard order, visible controls, and the existing native-mobile grid projection.

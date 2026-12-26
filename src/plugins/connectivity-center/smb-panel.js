@@ -3,6 +3,30 @@
   function mount({ctx,dom,connectivity,esc,fmt,$,setText,setBusy,show,hide,hot={blocked:()=>false,run:fn=>fn()}}){
     const basename=value=>String(value||'').replaceAll('\\','/').split('/').filter(Boolean).pop()||'remote.dat';
     const parentPath=value=>String(value||'').replaceAll('\\','/').replace(/^\/+|\/+$/g,'').split('/').slice(0,-1).join('/');
+    // A pasted ordinary UNC is only a draft. Resolve it into the existing
+    // server/share/relative-folder route after a deliberate button click.
+    const typedPath=value=>/[\\/]/.test(String(value||''));
+    function parseUnc(value){
+      const raw=String(value||''),invalid=()=>{throw new Error('请输入有效的 SMB UNC 路径。');};
+      if(!raw.startsWith('\\\\')||/[\/\x00-\x1f\x7f-\x9f]/.test(raw)||raw.trim()!==raw)invalid();
+      const parts=raw.slice(2).split('\\');
+      if(parts[parts.length-1]==='')parts.pop();
+      const [server,share='',...folders]=parts;
+      const label=/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+      if(!server||server.length>253||!server.split('.').every(v=>label.test(v)))invalid();
+      if(/^[0-9.]+$/.test(server)&&server.includes('.')&&
+        (server.split('.').length!==4||!server.split('.').every(v=>/^(?:0|[1-9]\d{0,2})$/.test(v)&&Number(v)<=255)))invalid();
+      const bytes=value=>new TextEncoder().encode(value).length;
+      const ordinary=value=>{
+        const key=value.split('.')[0].trimEnd().toUpperCase();
+        return !!value&&value.trim()===value&&!/[<>:"|?*\\/\x00-\x1f\x7f-\x9f]/.test(value)&&
+          !value.endsWith('.')&&bytes(value)<=255&&
+          !/^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|IPC\$|PIPE|MAILSLOT|(?:COM|LPT)[1-9¹²³])$/.test(key);
+      };
+      const folder=folders.join('/');
+      if((parts.length>1&&!ordinary(share))||folders.length>64||bytes(folder)>2048||folders.some(v=>!ordinary(v)))invalid();
+      return {server,share,folder};
+    }
     const prefsKey='dkds.smb.browser.v1';
     const loadPrefs=()=>{try{return {server:'',share:'',domain:'',username:'',guest:false,favorites:[],...JSON.parse(localStorage.getItem(prefsKey)||'{}'),password:''};}catch{return {server:'',share:'',domain:'',username:'',password:'',guest:false,favorites:[]};}};
     const savePrefs=value=>{const current=loadPrefs(),next={...current,...value,password:''};localStorage.setItem(prefsKey,JSON.stringify(next));return next;};
@@ -15,7 +39,7 @@
           <section class="dksmb-browser dkds-material-role-surface">
             <div class="dksmb-toolbar dkds-material-role-chrome"><button id="dksmbUp" class="dksmb-btn dkds-action-button">↑ 上级</button><div id="dksmbPath" class="dksmb-path">尚未连接 SMB 共享</div><button id="dksmbFavorite" class="dksmb-btn dkds-action-button" data-dkds-tooltip="收藏当前共享">☆</button><button id="dksmbRefresh" class="dksmb-btn dkds-action-button">刷新</button></div>
             <div class="dksmb-list-head dkds-surface-muted"><span></span><span>名称</span><span>大小</span><span>修改时间</span></div><div id="dksmbList" class="dksmb-list dkds-list dkds-material-role-surface"><div class="dksmb-empty">输入服务器地址或点击左侧扫描网络设备。</div></div>
-            <div class="dksmb-connection dkds-material-role-sidebar"><input id="dksmbServer" placeholder="服务器 / IP"><input id="dksmbShare" placeholder="共享"><input id="dksmbDomain" placeholder="域（可选）"><input id="dksmbUser" placeholder="用户名"><input id="dksmbPassword" type="password" placeholder="密码"><label class="dksmb-guest dkds-check"><input id="dksmbGuest" type="checkbox">访客</label></div>
+            <div class="dksmb-connection dkds-material-role-sidebar"><input id="dksmbServer" placeholder="服务器 / UNC" aria-label="服务器名称、IP 或 UNC 路径"><input id="dksmbShare" placeholder="共享"><input id="dksmbDomain" placeholder="域（可选）"><input id="dksmbUser" placeholder="用户名"><input id="dksmbPassword" type="password" placeholder="密码"><label class="dksmb-guest dkds-check"><input id="dksmbGuest" type="checkbox">访客</label></div>
           </section>
         </div>
         <div class="dksmb-foot dkds-material-role-chrome"><button id="dksmbShares" class="dksmb-btn dkds-action-button" data-dkds-action-layout="standalone">列出共享</button><span id="dksmbFootNote" class="dksmb-foot-note"></span><button id="dksmbCancel" class="dksmb-btn dkds-action-button" data-dkds-action-layout="standalone">取消</button><button id="dksmbCommit" class="dksmb-primary primary dkds-action-button" data-dkds-action-layout="standalone" disabled>导入所选文件</button></div>
@@ -25,12 +49,36 @@
     const smbMove=ctx.ui.layout.move({id:'smb-browser-dialog',target:$('.dksmb-window'),handle:$('.dksmb-window .dksvc-head'),bounds:smbOverlay});
     // ---- SMB file manager -------------------------------------------------
     let smbMode='auto',smbPath='',smbEntries=[],selectedPaths=new Set(),servers=[],shares=[],smbBusy=false;
+    let legacyTypedEdited=false,legacyRequestGeneration=0;
     const pref=loadPrefs();
     $('#dksmbServer').value=pref.server||'';$('#dksmbShare').value=pref.share||'';$('#dksmbDomain').value=pref.domain||'';$('#dksmbUser').value=pref.username||'';$('#dksmbGuest').checked=!!pref.guest;
     const connection=()=>({server:$('#dksmbServer').value.trim(),share:$('#dksmbShare').value.trim(),domain:$('#dksmbGuest').checked?'':$('#dksmbDomain').value.trim(),username:$('#dksmbGuest').checked?'':$('#dksmbUser').value.trim(),password:$('#dksmbGuest').checked?'':$('#dksmbPassword').value});
     const favoriteKey=(server,share)=>`${server}/${share}`.toLowerCase();
     const favorites=()=>Array.isArray(loadPrefs().favorites)?loadPrefs().favorites:[];
-    const persistSmb=()=>!nativeSmbPicker&&savePrefs({...connection(),password:'',guest:$('#dksmbGuest').checked});
+    const pathDraft=()=>!nativeSmbPicker&&(legacyTypedEdited||typedPath($('#dksmbServer').value));
+    const persistSmb=()=>!nativeSmbPicker&&!pathDraft()&&savePrefs({...connection(),password:'',guest:$('#dksmbGuest').checked});
+    function renderUncDraftControls(){
+      if(nativeSmbPicker)return;
+      const raw=$('#dksmbServer').value,isPath=typedPath(raw);
+      $('#dksmbShare').disabled=isPath;
+      let label='列出共享';
+      if(isPath){try{if(parseUnc(raw).share)label='打开共享';}catch{label='打开共享';}}
+      if($('#dksmbShares').dataset.busy!=='true')setText('#dksmbShares',label);
+      $('#dksmbFavorite').disabled=pathDraft();
+    }
+    function clearDraftResults(){
+      legacyRequestGeneration++;smbPath='';smbEntries=[];selectedPaths.clear();shares=[];
+    }
+    function applyTypedPath(){
+      if(nativeSmbPicker)return false;
+      const raw=$('#dksmbServer').value;
+      if(typedPath(raw)){
+        const parsed=parseUnc(raw);clearDraftResults();
+        $('#dksmbServer').value=parsed.server;$('#dksmbShare').value=parsed.share;smbPath=parsed.folder;
+      }
+      legacyTypedEdited=false;renderUncDraftControls();renderSmbNav();renderSmbFiles();
+      return !!connection().share;
+    }
     function renderSmbNav(){
       const current=connection(),fav=nativeSmbPicker?[]:favorites();
       const faveHtml=fav.length?`<div class="dksmb-nav-title"><span>收藏</span></div>${fav.map((row,i)=>`<button class="dksmb-nav-row dkds-list-item" data-favorite="${i}"><span>★</span><span>${esc(row.share)}<small>${esc(row.server)}</small></span></button>`).join('')}`:'';
@@ -40,10 +88,11 @@
     }
     function renderSmbFiles(){
       const host=$('#dksmbList');const c=connection(),displayPath=[nativeSmbPicker?nativeFolder:'',smbPath].filter(Boolean).join('/');
-      setText('#dksmbPath',c.server&&c.share?`\\\\${c.server}\\${c.share}${displayPath?`\\${displayPath.replaceAll('/','\\')}`:''}`:'尚未连接 SMB 共享');
+      renderUncDraftControls();
+      setText('#dksmbPath',!pathDraft()&&c.server&&c.share?`\\\\${c.server}\\${c.share}${displayPath?`\\${displayPath.replaceAll('/','\\')}`:''}`:'尚未连接 SMB 共享');
       if(!smbEntries.length){host.innerHTML='<div class="dksmb-empty">当前目录没有可浏览的文件。</div>';}
       else host.innerHTML=smbEntries.map((row,i)=>`<div class="dksmb-row dkds-list-item ${selectedPaths.has(row.path)?'selected':''}" data-entry="${i}"><span>${row.directory?'▸':`<input type="checkbox" ${selectedPaths.has(row.path)?'checked':''}>`}</span><span class="dksmb-name">${row.directory?'📁':'·'} ${esc(row.name)}</span><span class="dksmb-meta">${row.directory?'文件夹':fmt(row.size)}</span><span class="dksmb-meta">${esc(row.modifiedAt?String(row.modifiedAt).replace('T',' ').slice(0,16):'')}</span></div>`).join('');
-      const commit=$('#dksmbCommit');commit.disabled=smbBusy||!selectedPaths.size;commit.textContent=smbMode==='auto'?`打开所选文件${selectedPaths.size?` (${selectedPaths.size})`:''}`:`导入所选文件${selectedPaths.size?` (${selectedPaths.size})`:''}`;
+      const commit=$('#dksmbCommit');commit.disabled=pathDraft()||smbBusy||!selectedPaths.size;commit.textContent=smbMode==='auto'?`打开所选文件${selectedPaths.size?` (${selectedPaths.size})`:''}`:`导入所选文件${selectedPaths.size?` (${selectedPaths.size})`:''}`;
       const fav=favorites().some(row=>favoriteKey(row.server,row.share)===favoriteKey(c.server,c.share));$('#dksmbFavorite').textContent=fav?'★':'☆';
       setText('#dksmbModeLabel',smbMode==='auto'?'自动识别':'导入数据');
     }
@@ -66,28 +115,44 @@
         nativeFolder=chosen.folder;smbPath='';selectedPaths.clear();shares=[chosen.share];
         servers=[{address:chosen.server,name:chosen.server}];renderSmbNav();await refreshSmb();return;
       }
-      const c=connection();if(!c.server)throw new Error('请输入 SMB 服务器地址。');persistSmb();shares=await connectivity.smb.listShares(c)||[];renderSmbNav();ctx.status.set(`SMB：发现 ${shares.length} 个共享。`);
+      if(pathDraft())return;
+      const c=connection(),generation=legacyRequestGeneration;if(!c.server)throw new Error('请输入 SMB 服务器地址。');persistSmb();const found=await connectivity.smb.listShares(c)||[];if(generation!==legacyRequestGeneration)return;shares=found;renderSmbNav();ctx.status.set(`SMB：发现 ${shares.length} 个共享。`);
     });}
     async function refreshSmb(){return hot.run(async()=>{
-      const c=connection();if(!c.server||!c.share)throw new Error('请先选择服务器和共享。');persistSmb();smbBusy=true;renderSmbFiles();try{smbEntries=await connectivity.smb.list(c,smbPath)||[];selectedPaths=new Set([...selectedPaths].filter(path=>smbEntries.some(row=>row.path===path)));}finally{smbBusy=false;renderSmbFiles();}
+      if(pathDraft())return;
+      const c=connection(),generation=legacyRequestGeneration;if(!c.server||!c.share)throw new Error('请先选择服务器和共享。');persistSmb();smbBusy=true;renderSmbFiles();try{const found=await connectivity.smb.list(c,smbPath)||[];if(generation!==legacyRequestGeneration)return;smbEntries=found;selectedPaths=new Set([...selectedPaths].filter(path=>smbEntries.some(row=>row.path===path)));}finally{smbBusy=false;renderSmbFiles();}
     });}
     async function discover(){return hot.run(async()=>{const found=await connectivity.smb.discover()||[];servers=(Array.isArray(found)?found:[]).map(row=>typeof row==='string'?{name:row,address:row}:{name:String(row.name||row.address||''),address:String(row.address||row.name||'')}).filter(row=>row.address);renderSmbNav();ctx.status.set(`SMB：扫描到 ${servers.length} 台设备。`);});}
-    function openSmb(mode='auto'){if(hot.blocked())return false;smbMode=mode==='auto'?'auto':'data';selectedPaths.clear();show(smbOverlay);dom.frame(()=>smbMove.clamp({persist:false}));renderSmbNav();renderSmbFiles();if(connection().server&&connection().share)void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));}
+    function openSmb(mode='auto'){if(hot.blocked())return false;smbMode=mode==='auto'?'auto':'data';selectedPaths.clear();show(smbOverlay);dom.frame(()=>smbMove.clamp({persist:false}));renderSmbNav();renderSmbFiles();if(!pathDraft()&&connection().server&&connection().share)void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));}
     function closeSmb(){hide(smbOverlay);}
-    dom.on($('#dksmbClose'),'click',closeSmb);dom.on($('#dksmbCancel'),'click',closeSmb);dom.on(smbOverlay,'click',event=>{if(event.target===smbOverlay)closeSmb();});
-    dom.on($('#dksmbDiscover'),'click',()=>{ctx.status.set('SMB：正在扫描局域网设备…');return setBusy('#dksmbDiscover',discover,'扫描中').catch(err=>ctx.status.set(`SMB 扫描失败：${err.message}`));});
-    dom.on($('#dksmbShares'),'click',()=>setBusy('#dksmbShares',refreshShares).catch(err=>ctx.status.set(`SMB 共享失败：${err.message}`)));
-    dom.on($('#dksmbRefresh'),'click',()=>setBusy('#dksmbRefresh',refreshSmb).catch(err=>ctx.status.set(`SMB 刷新失败：${err.message}`)));
-    dom.on($('#dksmbUp'),'click',()=>{if(!smbPath)return;smbPath=parentPath(smbPath);void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));});
-    dom.on($('#dksmbNav'),'click',event=>{
-      if(nativeSmbPicker)return;
-      const fav=event.target?.closest?.('[data-favorite]');if(fav){const row=favorites()[Number(fav.dataset.favorite)];if(!row)return;$('#dksmbServer').value=row.server;$('#dksmbShare').value=row.share;smbPath='';void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));return;}
-      const server=event.target?.closest?.('[data-server]');if(server){const row=servers[Number(server.dataset.server)];if(!row)return;$('#dksmbServer').value=row.address;$('#dksmbShare').value='';smbPath='';shares=[];renderSmbNav();void refreshShares().catch(err=>ctx.status.set(`SMB：${err.message}`));return;}
-      const share=event.target?.closest?.('[data-share]');if(share){const name=shares[Number(share.dataset.share)];if(!name)return;$('#dksmbShare').value=name;smbPath='';selectedPaths.clear();void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));}
+    dom.on($('#dksmbServer'),'input',()=>{
+      if(nativeSmbPicker||(!legacyTypedEdited&&!typedPath($('#dksmbServer').value)))return;
+      if(!legacyTypedEdited)$('#dksmbShare').value='';
+      legacyTypedEdited=true;clearDraftResults();renderSmbNav();renderSmbFiles();
     });
-    dom.on($('#dksmbList'),'click',event=>{const hit=event.target?.closest?.('[data-entry]');if(!hit)return;const row=smbEntries[Number(hit.dataset.entry)];if(!row)return;if(row.directory){if(event.detail>=2){smbPath=row.path;selectedPaths.clear();void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));}return;}if(selectedPaths.has(row.path))selectedPaths.delete(row.path);else selectedPaths.add(row.path);renderSmbFiles();});
-    dom.on($('#dksmbFavorite'),'click',()=>{const c=connection();if(!c.server||!c.share)return;let rows=favorites(),key=favoriteKey(c.server,c.share);if(rows.some(row=>favoriteKey(row.server,row.share)===key))rows=rows.filter(row=>favoriteKey(row.server,row.share)!==key);else rows.push({server:c.server,share:c.share});savePrefs({favorites:rows});renderSmbNav();renderSmbFiles();});
-    dom.on($('#dksmbCommit'),'click',()=>setBusy('#dksmbCommit',async()=>{
+    function explicitPathAction(event,refresh){
+      if(!pathDraft())return refresh?refreshSmb():refreshShares();
+      if(event.isTrusted!==true||smbBusy)return;
+      if(refresh&&typedPath($('#dksmbServer').value)&&!parseUnc($('#dksmbServer').value).share)
+        throw new Error('请先选择 SMB 共享。');
+      const hasShare=applyTypedPath();
+      if(refresh&&!hasShare)throw new Error('请先选择 SMB 共享。');
+      return hasShare?refreshSmb():refreshShares();
+    }
+    dom.on($('#dksmbClose'),'click',closeSmb);dom.on($('#dksmbCancel'),'click',closeSmb);dom.on(smbOverlay,'click',event=>{if(event.target===smbOverlay)closeSmb();});
+    dom.on($('#dksmbDiscover'),'click',event=>{if(pathDraft()&&event.isTrusted!==true)return;ctx.status.set('SMB：正在扫描局域网设备…');return setBusy('#dksmbDiscover',discover,'扫描中').catch(err=>ctx.status.set(`SMB 扫描失败：${err.message}`));});
+    dom.on($('#dksmbShares'),'click',event=>{if(pathDraft()&&event.isTrusted!==true)return;return setBusy('#dksmbShares',()=>explicitPathAction(event,false)).catch(err=>ctx.status.set(`SMB 共享失败：${err.message}`)).finally(renderUncDraftControls);});
+    dom.on($('#dksmbRefresh'),'click',event=>{if(pathDraft()&&event.isTrusted!==true)return;return setBusy('#dksmbRefresh',()=>explicitPathAction(event,true)).catch(err=>ctx.status.set(`SMB 刷新失败：${err.message}`)).finally(renderUncDraftControls);});
+    dom.on($('#dksmbUp'),'click',()=>{if(pathDraft()||!smbPath)return;smbPath=parentPath(smbPath);void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));});
+    dom.on($('#dksmbNav'),'click',event=>{
+      if(nativeSmbPicker||(pathDraft()&&event.isTrusted!==true))return;
+      const fav=event.target?.closest?.('[data-favorite]');if(fav){const row=favorites()[Number(fav.dataset.favorite)];if(!row)return;if(pathDraft()){clearDraftResults();legacyTypedEdited=false;}$('#dksmbServer').value=row.server;$('#dksmbShare').value=row.share;smbPath='';void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));return;}
+      const server=event.target?.closest?.('[data-server]');if(server){const row=servers[Number(server.dataset.server)];if(!row)return;if(pathDraft()){clearDraftResults();legacyTypedEdited=false;}$('#dksmbServer').value=row.address;$('#dksmbShare').value='';smbPath='';shares=[];renderUncDraftControls();renderSmbNav();void refreshShares().catch(err=>ctx.status.set(`SMB：${err.message}`));return;}
+      const share=event.target?.closest?.('[data-share]');if(share&&!pathDraft()){const name=shares[Number(share.dataset.share)];if(!name)return;$('#dksmbShare').value=name;smbPath='';selectedPaths.clear();void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));}
+    });
+    dom.on($('#dksmbList'),'click',event=>{if(pathDraft())return;const hit=event.target?.closest?.('[data-entry]');if(!hit)return;const row=smbEntries[Number(hit.dataset.entry)];if(!row)return;if(row.directory){if(event.detail>=2){smbPath=row.path;selectedPaths.clear();void refreshSmb().catch(err=>ctx.status.set(`SMB：${err.message}`));}return;}if(selectedPaths.has(row.path))selectedPaths.delete(row.path);else selectedPaths.add(row.path);renderSmbFiles();});
+    dom.on($('#dksmbFavorite'),'click',()=>{if(pathDraft())return;const c=connection();if(!c.server||!c.share)return;let rows=favorites(),key=favoriteKey(c.server,c.share);if(rows.some(row=>favoriteKey(row.server,row.share)===key))rows=rows.filter(row=>favoriteKey(row.server,row.share)!==key);else rows.push({server:c.server,share:c.share});savePrefs({favorites:rows});renderSmbNav();renderSmbFiles();});
+    dom.on($('#dksmbCommit'),'click',()=>{if(pathDraft())return;return setBusy('#dksmbCommit',async()=>{
       const c=connection(),paths=[...selectedPaths];if(!paths.length)return;const rows=await connectivity.smb.read(c,paths);if(!rows?.length)throw new Error('SMB 未返回文件内容。');
       if(smbMode==='auto'){
         const files=[];let projects=0;
@@ -102,9 +167,9 @@
       }
       const files=rows.map((row,index)=>({name:basename(row.name||paths[index]),path:`smb://${c.server}/${c.share}/${[nativeSmbPicker?nativeFolder:'',String(row.name||paths[index]).replace(/^\/+/, '')].filter(Boolean).join('/')}`,base64:row.base64,size:Math.floor(String(row.base64||'').length*3/4)}));
       ctx.data.importWorkbench.open({files,source:'smb'});closeSmb();ctx.status.set(`已将 ${files.length} 个 SMB 文件送入导入工作台。`);
-    }).catch(err=>ctx.status.set(`SMB 读取失败：${err.message}`)));
+    }).catch(err=>ctx.status.set(`SMB 读取失败：${err.message}`)).finally(renderSmbFiles);});
 
-    function hotUpdateIdle(){if(smbBusy||!smbOverlay.classList.contains('hidden')||$('#dksmbPassword')?.value)return false;if(nativeSmbPicker)return true;const saved=loadPrefs(),c=connection();return ['server','share','domain','username'].every(id=>String(c[id]||'')===String(saved.guest&&['domain','username'].includes(id)?'':saved[id]||''))&&!!$('#dksmbGuest').checked===!!saved.guest;}
+    function hotUpdateIdle(){if(smbBusy||!smbOverlay.classList.contains('hidden')||$('#dksmbPassword')?.value)return false;if(nativeSmbPicker)return true;if(typedPath($('#dksmbServer').value))return false;const saved=loadPrefs(),c=connection();return ['server','share','domain','username'].every(id=>String(c[id]||'')===String(saved.guest&&['domain','username'].includes(id)?'':saved[id]||''))&&!!$('#dksmbGuest').checked===!!saved.guest;}
     return Object.freeze({openSmb,hotUpdateIdle,dispose:()=>smbOverlay.remove()});
   }
   window.DKDSPluginModules.define('builtin.connectivity-center','smbPanel',Object.freeze({mount}),{replace:true});
