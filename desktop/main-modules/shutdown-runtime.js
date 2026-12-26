@@ -10,6 +10,7 @@ function createShutdownRuntime({
   stopLanUpdater=()=>{},
   stopLanWebServer=()=>{},
   stopPairedNative=()=>{},
+  stopSmbNative=()=>{},
   stopMcpServer=()=>{},
   shutdownSmbSessions=()=>{},
   pendingRequestMaps=[],
@@ -65,6 +66,7 @@ function createShutdownRuntime({
       safeCall('lan-updater',stopLanUpdater),
       safeCall('lan-web-server',stopLanWebServer),
       safeCall('paired-native-helper',stopPairedNative),
+      safeCall('smb-native-picker',stopSmbNative),
       safeCall('mcp-server',stopMcpServer),
       safeCall('smb-runtime',shutdownSmbSessions)
     ]);

@@ -79,6 +79,8 @@ jobs:
       contents: read
     outputs:
       helper_sha: ${{ steps.build.outputs.helper_sha }}
+      smb_picker_helper_sha: ${{ steps.build.outputs.smb_picker_helper_sha }}
+      smb_picker_seal_sha: ${{ steps.build.outputs.smb_picker_seal_sha }}
       parent_sha: ${{ steps.build.outputs.parent_sha }}
       asar_sha: ${{ steps.build.outputs.asar_sha }}
       app_archive_sha: ${{ steps.build.outputs.app_archive_sha }}
@@ -158,12 +160,15 @@ jobs:
           node tools/windows/prepare-paired-helper-package.js seal
           $seal=Get-Content -Raw 'dist/paired-helper-seal.json' | ConvertFrom-Json
           if($seal.schema -ne 2 -or $seal.productFamily -cne 'dkds' -or $seal.appId -cne 'com.dk.datastudio' -or $seal.productVersion -cne $env:DKDS_RELEASE_VERSION){throw 'Exact normal DKDS product/version mismatch.'}
+          node tools/windows/prepare-smb-picker-package.js seal
+          $pickerSeal=Get-Content -Raw 'dist/smb-picker-seal.json' | ConvertFrom-Json
+          if($pickerSeal.schema -ne 1 -or $pickerSeal.role -cne 'smb-picker-host-v1' -or $pickerSeal.productFamily -cne 'dkds' -or $pickerSeal.appId -cne 'com.dk.datastudio' -or $pickerSeal.productVersion -cne $env:DKDS_RELEASE_VERSION -or $pickerSeal.parentSha256 -cne $seal.parentSha256 -or $pickerSeal.asarSha256 -cne $seal.asarSha256){throw 'Exact independent SMB picker parent seal mismatch.'}
           $root=Join-Path $env:RUNNER_TEMP ('dkds-signed-owner-proof-'+[Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root | Out-Null
           $asarTools=Join-Path $root 'asar'
           npm.cmd install --prefix $asarTools --no-save --no-package-lock --no-audit --no-fund @electron/asar@3.4.1
           $env:DKDS_PROOF_ASAR_MODULE=Join-Path $asarTools 'node_modules\@electron\asar'
-          node -e "const fs=require('node:fs'),path=require('node:path'),a=require(process.env.DKDS_PROOF_ASAR_MODULE),archive='dist/win-unpacked/resources/app.asar';const names=new Set(a.listPackage(archive).map(n=>String(n).split(path.sep).join('/').replace(/^[/]+/,'')));for(const p of ['desktop/main-modules/paired-native-signature.ps1','desktop/main-modules/paired-native-signature.js','desktop/main-modules/windows-publisher-pin.js','desktop/main-modules/paired-native-launcher.js','desktop/main-modules/paired-native-product.js','src/core/host/product-profile.js','desktop/preload.js','build-info.json']){if(!names.has(p))throw Error('Exact production app.asar entry missing: '+p);if(!Buffer.from(a.extractFile(archive,path.join(...p.split('/')))).equals(fs.readFileSync(p)))throw Error('Exact production app.asar native signer/owner source mismatch: '+p);}console.log('PASS exact paired native PS/JS and preload included in sealed production app.asar');"
+          node -e "const fs=require('node:fs'),path=require('node:path'),a=require(process.env.DKDS_PROOF_ASAR_MODULE),archive='dist/win-unpacked/resources/app.asar';const names=new Set(a.listPackage(archive).map(n=>String(n).split(path.sep).join('/').replace(/^[/]+/,'')));for(const p of ['desktop/main-modules/paired-native-signature.ps1','desktop/main-modules/paired-native-signature.js','desktop/main-modules/windows-publisher-pin.js','desktop/main-modules/paired-native-launcher.js','desktop/main-modules/paired-native-product.js','src/core/host/product-profile.js','desktop/preload.js','build-info.json','desktop/main-modules/smb-picker-owner-wire.js','desktop/main-modules/smb-picker-owner-client.js','desktop/main-modules/smb-picker-native-launcher.js','desktop/main-modules/smb-picker-native-bindings.js','desktop/main-modules/native-helper-update-drain.js','desktop/main-modules/shutdown-runtime.js','desktop/preload-modules/smb-picker-intent.js','desktop/main.js','src/core/services/connectivity-runtime.js','src/plugins/connectivity-center/smb-panel.js']){if(!names.has(p))throw Error('Exact production app.asar entry missing: '+p);if(!Buffer.from(a.extractFile(archive,path.join(...p.split('/')))).equals(fs.readFileSync(p)))throw Error('Exact production app.asar native signer/owner source mismatch: '+p);}console.log('PASS exact paired native PS/JS and preload included in sealed production app.asar');"
           $env:DKDS_ELECTRON_PRODUCT_FAMILY=$seal.productFamily
           $env:DKDS_ELECTRON_PACKAGE_VERSION=$seal.productVersion
           $env:DKDS_ELECTRON_PARENT_SHA256=$seal.parentSha256
@@ -193,12 +198,38 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("helper_sha="+$hash)
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("parent_sha="+$seal.parentSha256)
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("asar_sha="+$seal.asarSha256)
+          # Second fixed member: independent exact source/lock/target and
+          # artifact hash; same immutable parent/ASAR, no fixture features.
+          $smbPin=Get-Content -Raw 'tools/windows/smb-picker-native-source-pin.json'|ConvertFrom-Json
+          $keys=(@($smbPin.PSObject.Properties.Name)|Sort-Object)-join ','
+          if($keys -cne 'binary,commit,coreCargoLockBlob,features,repository,schema,standaloneCargoLockBlob,tree' -or $smbPin.schema -ne 1 -or $smbPin.repository -cne 'davidkane0526/DK-Data-Studio' -or $smbPin.commit -cnotmatch '^[a-f0-9]{40}$' -or $smbPin.tree -cnotmatch '^[a-f0-9]{40}$' -or $smbPin.coreCargoLockBlob -cnotmatch '^[a-f0-9]{40}$' -or $smbPin.standaloneCargoLockBlob -cnotmatch '^[a-f0-9]{40}$' -or $smbPin.features -isnot [Array] -or $smbPin.features.Count -ne 0 -or $smbPin.binary -cne 'dkds-smb-picker-host'){throw 'Exact locked SMB picker source required.'}
+          $smbNative=Join-Path $root 'smb-native'
+          $env:CARGO_TARGET_DIR=Join-Path $root 'smb-target'
+          git fetch --no-tags origin $smbPin.commit
+          git worktree add --detach $smbNative $smbPin.commit
+          Push-Location $smbNative
+          try {
+            if((git rev-parse HEAD).Trim() -cne $smbPin.commit -or (git rev-parse 'HEAD^{tree}').Trim() -cne $smbPin.tree -or (git rev-parse HEAD:src-tauri/Cargo.lock).Trim() -cne $smbPin.coreCargoLockBlob -or (git rev-parse HEAD:smb-picker-core/Cargo.lock).Trim() -cne $smbPin.standaloneCargoLockBlob -or (git hash-object --no-filters smb-picker-core/Cargo.lock).Trim() -cne $smbPin.standaloneCargoLockBlob){throw 'Exact SMB picker source/lock identity mismatch.'}
+            $graph=Join-Path $root 'smb-metadata.json'
+            cargo +stable metadata --locked --manifest-path smb-picker-core/Cargo.toml --no-default-features --format-version 1 --filter-platform x86_64-pc-windows-msvc|Set-Content -Encoding utf8 $graph
+            python smb-picker-core/verify-core-lock.py src-tauri/Cargo.lock smb-picker-core/Cargo.lock $graph
+            cargo +stable build --locked --release --manifest-path smb-picker-core/Cargo.toml --no-default-features --bin dkds-smb-picker-host
+            git diff --exit-code -- src-tauri/Cargo.lock smb-picker-core/Cargo.lock
+          } finally {Pop-Location}
+          $pickerDir=Join-Path $PWD 'dist\smb-picker-build'
+          New-Item -ItemType Directory -Path $pickerDir|Out-Null
+          $picker=Join-Path $pickerDir 'dkds-smb-picker-host.exe'
+          Copy-Item -LiteralPath (Join-Path $root 'smb-target\release\dkds-smb-picker-host.exe') -Destination $picker
+          if((Get-AuthenticodeSignature -LiteralPath $picker).Status -ne 'NotSigned'){throw 'Expected exact unsigned SMB picker.'}
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('smb_picker_helper_sha='+(Get-FileHash -LiteralPath $picker -Algorithm SHA256).Hash.ToLowerInvariant())
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('smb_picker_seal_sha='+(Get-FileHash -LiteralPath 'dist/smb-picker-seal.json' -Algorithm SHA256).Hash.ToLowerInvariant())
+
           Copy-Item -LiteralPath 'build-info.json' -Destination 'dist/paired-helper-build-info.json'
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('metadata_sha='+(Get-FileHash -LiteralPath 'dist/paired-helper-build-info.json' -Algorithm SHA256).Hash.ToLowerInvariant())
           $seven='C:\Program Files\7-Zip\7z.exe'
           if(!(Test-Path -LiteralPath $seven -PathType Leaf)){throw 'Exact build archive tool unavailable.'}
           Push-Location dist
-          try { & $seven a -tzip -mx=0 -bso0 -bsp0 paired-app-stage.zip win-unpacked paired-helper-seal.json paired-helper-build-info.json }
+          try { & $seven a -tzip -mx=0 -bso0 -bsp0 paired-app-stage.zip win-unpacked paired-helper-seal.json smb-picker-seal.json paired-helper-build-info.json }
           finally { Pop-Location }
           $appArchiveHash=(Get-FileHash -LiteralPath 'dist/paired-app-stage.zip' -Algorithm SHA256).Hash.ToLowerInvariant()
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("app_archive_sha="+$appArchiveHash)
@@ -207,6 +238,14 @@ jobs:
         with:
           name: dkds-paired-unsigned-${{ github.sha }}
           path: dist/paired-helper-build/dkds-paired-project-host.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Upload only the exact independent unsigned SMB picker
+        uses: actions/upload-artifact@v7
+        with:
+          name: dkds-smb-picker-unsigned-${{ github.sha }}
+          path: dist/smb-picker-build/dkds-smb-picker-host.exe
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -227,6 +266,7 @@ jobs:
       contents: read
     outputs:
       signed_sha: ${{ steps.sign.outputs.signed_sha }}
+      smb_picker_signed_sha: ${{ steps.sign.outputs.smb_picker_signed_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -236,7 +276,11 @@ jobs:
         with:
           name: dkds-paired-unsigned-${{ github.sha }}
           path: dist/paired-helper-build
-      # Same existing certificate, restricted exact file only. No npm/Cargo,
+      - uses: actions/download-artifact@v4
+        with:
+          name: dkds-smb-picker-unsigned-${{ github.sha }}
+          path: dist/smb-picker-build
+      # Same existing certificate, restricted two fixed exact independent members only. No npm/Cargo,
       # package scripts, app launch or network publishing with credentials.
       - name: Sign exact inner production helper with existing pinned certificate
         id: sign
@@ -245,6 +289,7 @@ jobs:
           WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
           WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
           EXPECTED_UNSIGNED_SHA256: ${{ needs.paired-native-build.outputs.helper_sha }}
+          EXPECTED_SMB_PICKER_UNSIGNED_SHA256: ${{ needs.paired-native-build.outputs.smb_picker_helper_sha }}
         run: |
           $ErrorActionPreference='Stop'
           $PSNativeCommandUseErrorActionPreference=$true
@@ -253,6 +298,11 @@ jobs:
           if (!(Test-Path -LiteralPath $helper -PathType Leaf) -or (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_UNSIGNED_SHA256) { throw 'Unsigned native helper bytes changed.' }
           $info=Get-Item -LiteralPath $helper
           if ($info.Attributes -band [IO.FileAttributes]::ReparsePoint -or $info.Length -le 0 -or $info.Length -gt 536870912 -or (Get-AuthenticodeSignature -LiteralPath $helper).Status -ne 'NotSigned') { throw 'Exact unsigned bounded helper required.' }
+          if($env:EXPECTED_SMB_PICKER_UNSIGNED_SHA256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Exact separate unsigned SMB picker hash required.'}
+          $picker=Join-Path $PWD 'dist\smb-picker-build\dkds-smb-picker-host.exe'
+          if(!(Test-Path -LiteralPath $picker -PathType Leaf) -or (Get-FileHash -LiteralPath $picker -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_SMB_PICKER_UNSIGNED_SHA256){throw 'Unsigned SMB picker artifact mismatch.'}
+          $pickerInfo=Get-Item -LiteralPath $picker
+          if($pickerInfo.Attributes -band [IO.FileAttributes]::ReparsePoint -or $pickerInfo.Length -le 0 -or $pickerInfo.Length -gt 536870912 -or (Get-AuthenticodeSignature -LiteralPath $picker).Status -ne 'NotSigned'){throw 'Exact bounded unsigned SMB picker required.'}
           $signtool=Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1
           if(!$signtool){throw 'Existing signtool unavailable.'}
           $pfx=Join-Path $env:RUNNER_TEMP ('dkds-inner-signing-'+[Guid]::NewGuid().ToString('N')+'.pfx')
@@ -264,13 +314,25 @@ jobs:
             if(!$signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -cne $expected){throw 'Fixed existing signer mismatch.'}
             $signedHash=(Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
             Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("signed_sha="+$signedHash)
-            Write-Host 'Signed only the exact native helper; strict native provider verification follows without credentials.'
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_SIGNING_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $picker
+            $pickerSignature=Get-AuthenticodeSignature -LiteralPath $picker
+            if(!$pickerSignature.SignerCertificate -or $pickerSignature.SignerCertificate.Thumbprint -cne $expected){throw 'Separate SMB picker signer mismatch.'}
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('smb_picker_signed_sha='+(Get-FileHash -LiteralPath $picker -Algorithm SHA256).Hash.ToLowerInvariant())
+            Write-Host 'Signed only the two fixed exact native members; strict provider verification follows without credentials.'
           } finally { Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue }
       - name: Upload only signed inner helper (no signing credentials)
         uses: actions/upload-artifact@v7
         with:
           name: dkds-paired-signed-${{ github.sha }}
           path: dist/paired-helper-build/dkds-paired-project-host.exe
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Upload only the separately signed SMB picker
+        uses: actions/upload-artifact@v7
+        with:
+          name: dkds-smb-picker-signed-${{ github.sha }}
+          path: dist/smb-picker-build/dkds-smb-picker-host.exe
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -401,11 +463,19 @@ jobs:
         with:
           name: dkds-paired-signed-${{ github.sha }}
           path: dist/paired-helper-build
+      - name: Download exact signed independent SMB picker
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/download-artifact@v4
+        with:
+          name: dkds-smb-picker-signed-${{ github.sha }}
+          path: dist/smb-picker-build
       - name: Verify and repack exact sealed production distribution
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         shell: pwsh
         env:
           EXPECTED_SIGNED_SHA256: ${{ needs.sign-paired-native.outputs.signed_sha }}
+          EXPECTED_SMB_PICKER_SIGNED_SHA256: ${{ needs.sign-paired-native.outputs.smb_picker_signed_sha }}
+          EXPECTED_SMB_PICKER_SEAL_SHA256: ${{ needs.paired-native-build.outputs.smb_picker_seal_sha }}
           EXPECTED_PARENT_SHA256: ${{ needs.paired-native-build.outputs.parent_sha }}
           EXPECTED_ASAR_SHA256: ${{ needs.paired-native-build.outputs.asar_sha }}
           EXPECTED_APP_ARCHIVE_SHA256: ${{ needs.paired-native-build.outputs.app_archive_sha }}
@@ -417,19 +487,23 @@ jobs:
             if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in repack.' }
           }
           $archive=Join-Path $PWD 'artifact-input\paired-app-stage.zip'
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_APP_ARCHIVE_SHA256 -or (Test-Path -LiteralPath 'dist/win-unpacked') -or (Test-Path -LiteralPath 'dist/paired-helper-seal.json') -or (Test-Path -LiteralPath 'build-info.json')) { throw 'Exact inter-job unsigned app archive mismatch.' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_APP_ARCHIVE_SHA256 -or (Test-Path -LiteralPath 'dist/win-unpacked') -or (Test-Path -LiteralPath 'dist/paired-helper-seal.json') -or (Test-Path -LiteralPath 'dist/smb-picker-seal.json') -or (Test-Path -LiteralPath 'build-info.json')) { throw 'Exact inter-job unsigned app archive mismatch.' }
           $seven='C:\Program Files\7-Zip\7z.exe'
           & $seven x -y -bso0 -bsp0 '-odist' $archive
           $incoming=Join-Path $PWD 'dist\paired-helper-build\dkds-paired-project-host.exe'
           $seal=Get-Content -Raw 'dist/paired-helper-seal.json' | ConvertFrom-Json
           $metadata=Join-Path $PWD 'dist\paired-helper-build-info.json'
           if ((Get-FileHash -LiteralPath $incoming -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_SIGNED_SHA256 -or $seal.parentSha256 -cne $env:EXPECTED_PARENT_SHA256 -or $seal.asarSha256 -cne $env:EXPECTED_ASAR_SHA256 -or $seal.schema -ne 2 -or $seal.productFamily -cne 'dkds' -or $seal.appId -cne 'com.dk.datastudio' -or $seal.productVersion -cne $env:DKDS_RELEASE_VERSION -or (Get-FileHash -LiteralPath $metadata -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_METADATA_SHA256) { throw 'Exact inter-job signed/helper package seal mismatch.' }
+          $picker=Join-Path $PWD 'dist\smb-picker-build\dkds-smb-picker-host.exe'
+          if($env:EXPECTED_SMB_PICKER_SIGNED_SHA256 -cnotmatch '^[a-f0-9]{64}$' -or $env:EXPECTED_SMB_PICKER_SEAL_SHA256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $picker -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_SMB_PICKER_SIGNED_SHA256 -or (Get-FileHash -LiteralPath 'dist/smb-picker-seal.json' -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_SMB_PICKER_SEAL_SHA256){throw 'Exact signed SMB picker or independent seal mismatch.'}
           Copy-Item -LiteralPath $metadata -Destination 'build-info.json'
           node tools/windows/prepare-paired-helper-package.js stage
           $helper=Join-Path $PWD 'dist\win-unpacked\resources\dkds-native\dkds-paired-project-host.exe'
           $receipt=(& $helper --verify-package-seal | Out-String) | ConvertFrom-Json
           if($receipt.schema -ne 2 -or $receipt.productFamily -cne 'dkds' -or $receipt.appId -cne 'com.dk.datastudio' -or $receipt.parentSha256 -cne $seal.parentSha256 -or $receipt.asarSha256 -cne $seal.asarSha256 -or $receipt.productVersion -cne $seal.productVersion){throw 'Exact signed native embedded seal mismatch.'}
+          node tools/windows/prepare-smb-picker-package.js stage
           node tools/windows/prepare-paired-helper-package.js repack
+          node tools/windows/prepare-smb-picker-package.js verify
           node scripts/verify-dist.js
           node -e "const fs=require('node:fs'),p=require('./tools/windows/prepare-paired-helper-package');p.verifyStage('dist/win-unpacked',JSON.parse(fs.readFileSync('dist/paired-helper-stage.json')));"
           # Both official installer shapes must contain the exact same signed
@@ -448,13 +522,15 @@ jobs:
             & $seven x -y -bso0 -bsp0 ("-o"+$inner) $package[0].FullName
             $env:DKDS_FINAL_PAIRED_PAYLOAD=$inner
             node -e "const fs=require('node:fs'),p=require('./tools/windows/prepare-paired-helper-package');const record=JSON.parse(fs.readFileSync('dist/paired-helper-stage.json'));p.verifyStage(process.env.DKDS_FINAL_PAIRED_PAYLOAD,record);p.verifyEmbeddedSeal(process.env.DKDS_FINAL_PAIRED_PAYLOAD,record);"
-            Write-Host "Verified exact signed paired helper in $kind payload."
+            node -e "const f=require('node:fs'),s=require('./tools/windows/prepare-smb-picker-package'),read=n=>JSON.parse(f.readFileSync('dist/'+n));s.verifySignedStage(process.env.DKDS_FINAL_PAIRED_PAYLOAD,read('smb-picker-stage.json'),read('paired-helper-seal.json'),read('paired-helper-stage.json')).then(()=>console.log('PASS separate signed SMB picker in exact installer payload'),e=>{console.error(e.message);process.exitCode=1;});"
+            Write-Host "Verified exact signed paired and separate SMB picker helpers in $kind payload."
           }
           # Actual normal packaged owner software smoke; no instrument or
           # existing project/account. The test stays outside app.asar.
           $runtime=Join-Path $PWD 'dist\win-unpacked\DK Data Studio.exe'
           $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
           & $ps -NoProfile -NonInteractive -File tools/windows/test-paired-native-owner.ps1 -ExecutablePath $runtime
+          & $ps -NoProfile -NonInteractive -File tools/windows/test-smb-picker-owner.ps1 -ExecutablePath $runtime
 
       - name: Verify Windows application identity
         shell: pwsh

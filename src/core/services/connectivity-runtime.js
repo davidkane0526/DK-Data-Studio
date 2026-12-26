@@ -39,7 +39,10 @@
     exchange:params=>api('tcpExchange',params||{}),
     close:params=>api('tcpClose',params||{})
   });
-  const smb=Object.freeze({discover:()=>api('smbDiscover'),listShares:connection=>api('smbListShares',normalizeConnection(connection)),list:(connection,path='')=>api('smbList',{connection:normalizeConnection(connection),path:String(path||'')}),read:(connection,paths)=>api('smbRead',{connection:normalizeConnection(connection),paths:Array.isArray(paths)?paths:[]})});
+  const picker=(kind,...args)=>{const fn=window.electronAPI?.smbPicker?.[kind];if(typeof fn!=='function')throw Error('系统 SMB 目录选择暂不可用。');return fn(...args);};
+  const smb=Object.freeze({discover:()=>api('smbDiscover'),listShares:connection=>api('smbListShares',normalizeConnection(connection)),list:(connection,path='')=>api('smbList',{connection:normalizeConnection(connection),path:String(path||'')}),read:(connection,paths)=>api('smbRead',{connection:normalizeConnection(connection),paths:Array.isArray(paths)?paths:[]}),
+    pickerStatus:()=>typeof window.electronAPI?.smbPicker?.status==='function'?picker('status'):Promise.resolve(false),
+    pickerPick:()=>picker('pick'),pickerList:relative=>picker('list',relative),pickerRead:paths=>picker('read',paths),pickerRevoke:()=>picker('revoke'),pickerClose:()=>picker('close')});
   function loadMcpSettings(){try{return {enabled:false,token:'',...JSON.parse(localStorage.getItem(mcpSettingsKey)||'{}')};}catch{return {enabled:false,token:''};}}
   function saveMcpSettings(value={}){const current=loadMcpSettings(),token=String(value.token??current.token??'').replace(/[\r\n]/g,'');const next={...current,...value,token,enabled:!!value.enabled};localStorage.setItem(mcpSettingsKey,JSON.stringify(next));return next;}
   const mcp=Object.freeze({

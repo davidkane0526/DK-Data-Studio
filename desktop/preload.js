@@ -4,6 +4,8 @@ const mainHotBridge=process.isMainFrame&&location.protocol==='file:'&&/\/src\/in
 const hotOwnerBridge=process.isMainFrame&&location.protocol==='file:'&&/\/src\/plugin-window\/index\.html$/.test(location.pathname)?createHotOwnerBridge(ipcRenderer):{};
 const {createNativeSaveIntentController,installNativeSaveIntentCapture,isConcreteNativePath}=require('./preload-modules/native-save-intent');
 const {createNativeClipboardIntentController,installNativeClipboardIntentCapture}=require('./preload-modules/native-clipboard-intent');
+const {createSmbPickerBridge}=require('./preload-modules/smb-picker-intent');
+const smbPickerBridge=createSmbPickerBridge({ipcRenderer,document,eligible:process.isMainFrame&&location.protocol==='file:'&&/\/src\/index\.html$/.test(location.pathname)});
 
 const nativeSaveIntent=createNativeSaveIntentController({report:meta=>ipcRenderer.send('files:saveIntentBlocked',meta)});
 installNativeSaveIntentCapture(nativeSaveIntent);
@@ -58,6 +60,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   isElectronApp: true,
   ...hotOwnerBridge,
   ...mainHotBridge,
+  ...smbPickerBridge,
   interfaceLayout: Object.freeze({
     request:(action,value)=>ipcRenderer.invoke('interface:layout',action,value),
     listen:callback=>{

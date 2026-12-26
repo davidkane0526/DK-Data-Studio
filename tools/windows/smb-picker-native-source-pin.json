@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "repository": "davidkane0526/DK-Data-Studio",
+  "commit": "3cf1c999cf83b78ffa65306c4ebc4117ced67fad",
+  "tree": "3e992772a75eb3a8e2780d29913ac22f8bd3ef87",
+  "coreCargoLockBlob": "ec5862119451078bdb67af671455ca3e1117e1e3",
+  "standaloneCargoLockBlob": "4e151b89ed583b98feaa8d5485c01624b5d7153b",
+  "features": [],
+  "binary": "dkds-smb-picker-host"
+}

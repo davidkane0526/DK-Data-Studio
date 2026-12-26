@@ -47,8 +47,10 @@ try { process.title = APP_NAME; } catch {}
 let lanUpdater = null;
 let lanWebServer = null;
 let pairedNativeHost = null;
-const prepareNativeReplacement=()=>pairedNativeHost?.beginUpdateDrain()||Promise.resolve({drained:true,token:0});
-const nativeReplacementFailed=token=>pairedNativeHost?.failedUpdate(token);
+let smbPickerNativeHost = null;
+const nativeHelperReplacement=require('./main-modules/native-helper-update-drain').create({paired:()=>pairedNativeHost,smb:()=>smbPickerNativeHost});
+const prepareNativeReplacement=()=>nativeHelperReplacement.begin();
+const nativeReplacementFailed=token=>nativeHelperReplacement.failed(token);
 const pendingCapabilityInvocations = new Map();
 let capabilityRequestSeq = 0;
 let appQuitting = false;
@@ -138,6 +140,7 @@ const shutdownRuntime=createShutdownRuntime({app,
   prepareProjectSafety:()=>projectFileSafety?.prepareForQuit('app-before-quit'),
   stopLanUpdater:()=>lanUpdater?.stop(),stopLanWebServer:()=>lanWebServer?.stop(false),
   stopPairedNative:()=>pairedNativeHost?.stopForQuit(),
+  stopSmbNative:()=>smbPickerNativeHost?.stopForQuit(),
   stopMcpServer:()=>mcpServer?.stop?.(),shutdownSmbSessions:()=>SmbService.shutdownSmbSessions?.(),
   pendingRequestMaps:[pendingCapabilityInvocations,pendingMcpRequests]});
 
@@ -737,6 +740,8 @@ app.whenReady().then(async () => {
   const confirmWindow=require('./main-modules/confirm-window').createConfirmWindow({BrowserWindow,appRoot:app.getAppPath()});
   pairedNativeHost=require('./main-modules/paired-native-launcher').create({app,ownerCoordinator,confirm:confirmWindow});
   require('./main-modules/paired-native-bindings').install({ipcMain,ownerCoordinator,host:pairedNativeHost});
+  smbPickerNativeHost=require('./main-modules/smb-picker-native-launcher').create({app});
+  require('./main-modules/smb-picker-native-bindings').install({ipcMain,fromEvent:ownerCoordinator.fromEvent,host:smbPickerNativeHost});
   lanUpdater = new LanUpdateClient({ app, BrowserWindow, installPluginPackage:installLanPluginPackage,prepareNativeReplacement,nativeReplacementFailed });
   lanWebServer=require('./main-modules/lan-web-bindings').install({app,BrowserWindow,ipcMain,shell,primary,accept,ownerCoordinator,confirmWindow});
   startProductionServices=await hotBindings.start(hotEnvironment(),{requestRestart:shutdownRuntime.requestRestart,lanUpdater,lanWebServer,defaultSession:session.defaultSession,loadOrdinary:win=>win.loadFile(path.join(APP_ROOT,'src','index.html'),visualClosureRuntime.loadFileOptions())});
