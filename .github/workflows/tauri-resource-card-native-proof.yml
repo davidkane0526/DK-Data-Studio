@@ -1,0 +1,50 @@
+name: Exact Tauri shared resource-card native WebView2 renderer proof (unpublished)
+on:
+  push:
+    branches: [feat/tauri-resource-card-native-proof]
+permissions:
+  contents: read
+jobs:
+  product:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-resource-card-native-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact shared source, renderer manager lifecycle and host controls
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if((git rev-parse 'HEAD^').Trim() -cne '9b13fcc02bd2b21b42e9f83086980aa9da7d7a40' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne 'b3359a623400f9521e806786d074063414599557'){throw 'Wrong exact Tauri shared source'}
+          if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')){throw 'Disposable no instrument fixture only.'}
+          foreach($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')){if([Environment]::GetEnvironmentVariable($name)){throw 'Signing credentials forbidden.'}}
+          npm.cmd install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm.cmd run runtime:build
+          npm.cmd run styles:build
+          node tests/test-plugin-manager.js
+          node -e "const fs=require('node:fs'),a=require('node:assert/strict'),s=fs.readFileSync('src/core/plugins/manager-ui.js','utf8');for(const token of ['plugin-signed-pulse-update-btn','window.DKDSTauriPluginStageHost','external.install(event)','native.uninstall(event,plugin.id)','window.DKDSTauriJsAuthoringUI','hotUpdateMessage','renderResourceStatus(resourceOwners,resourceGeneration)'])a(s.includes(token),token);console.log('PASS Tauri native plugin owner controls retained.');"
+      - name: Actual Tauri WebView2 renderer, exact production card markup and manager UI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $env:DKDS_RESOURCE_CARD_PROOF_HTML=Join-Path $env:RUNNER_TEMP 'dkds-resource-card-native-proof.html'
+          node tests/fixtures/generate-resource-card-webview-proof.cjs $env:DKDS_RESOURCE_CARD_PROOF_HTML
+          $env:CARGO_TARGET_DIR=Join-Path $env:RUNNER_TEMP 'dkds-resource-card-native-target'
+          cargo +stable build --locked --manifest-path tests/fixtures/webview2-navigation-proof/Cargo.toml --features tauri-observe-only --bin tauri-resource-card-native-proof
+          $exe=Join-Path $env:CARGO_TARGET_DIR 'debug/tauri-resource-card-native-proof.exe'
+          if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Native Tauri fixture executable missing.'}
+          $out=[IO.Path]::GetTempFileName();$err=[IO.Path]::GetTempFileName()
+          try{
+            $p=Start-Process -FilePath $exe -PassThru -Wait -RedirectStandardOutput $out -RedirectStandardError $err
+            $lines=@(Get-Content -LiteralPath $out);$lines|Write-Host
+            Get-Content -LiteralPath $err|Write-Host
+            if($p.ExitCode -ne 0 -or @($lines|Where-Object {$_.StartsWith('PASS ACTUAL TAURI WEBVIEW2 RESOURCE CARDS ',[StringComparison]::Ordinal)}).Count -ne 1 -or @($lines|Where-Object {$_.StartsWith('PASS actual Tauri native window and WebView2 controller',[StringComparison]::Ordinal)}).Count -ne 1){throw 'Actual native renderer proof failed.'}
+          }finally{Remove-Item -LiteralPath $out,$err -Force}
