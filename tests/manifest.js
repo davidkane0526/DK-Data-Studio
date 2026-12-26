@@ -1,6 +1,10 @@
 module.exports = {
   "test": [
     { "file": "tests/electron-smb-typed-unc.test.cjs", "args": [] },
+    { "file": "tests/electron-smb-native-picker-ui.test.cjs", "args": [] },
+    { "file": "tests/smb-picker-package-seal.test.cjs", "args": [] },
+    { "file": "tests/smb-picker-owner-wire.test.cjs", "args": [] },
+    { "file": "tests/native-helper-update-drain.test.cjs", "args": [] },
     { "file": "tests/plugin-manager-responsive-toolbar.test.cjs", "args": [] },
     { "file": "tests/pulse-sampler-hot-update.test.js", "args": [] },
     { "file": "tests/active-super-context-reserve.test.cjs", "args": [] },
@@ -2390,6 +2394,10 @@ module.exports = {
   ],
   "check": [
     { "file": "tests/electron-smb-typed-unc.test.cjs", "args": [] },
+    { "file": "tests/electron-smb-native-picker-ui.test.cjs", "args": [] },
+    { "file": "tests/smb-picker-package-seal.test.cjs", "args": [] },
+    { "file": "tests/smb-picker-owner-wire.test.cjs", "args": [] },
+    { "file": "tests/native-helper-update-drain.test.cjs", "args": [] },
     { "file": "tests/plugin-manager-responsive-toolbar.test.cjs", "args": [] },
     { "file": "tests/pulse-sampler-hot-update.test.js", "args": [] },
     { "file": "tests/test-initial-main-window-options.js", "args": [] },
@@ -4648,6 +4656,7 @@ module.exports = {
   ],
   "mobile": [
     { "file": "tests/electron-smb-typed-unc.test.cjs", "args": [] },
+    { "file": "tests/electron-smb-native-picker-ui.test.cjs", "args": [] },
     { "file": "tests/plugin-manager-responsive-toolbar.test.cjs", "args": [] },
     { "file": "tests/test-mobile-status-direct-edit.js", "args": [] },
     {

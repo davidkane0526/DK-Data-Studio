@@ -1,3 +1,7 @@
+# 3.72.110
+
+- Windows desktop SMB browsing can use the native folder picker for mapped network drives or direct UNC folders. Scope read-only browsing and imports to exactly the selected network directory; cancel leaves prior selection untouched. Keep the existing manual SMB connection available and do not reconnect automatically through it after choosing the native route.
+
 # 3.72.109
 
 - Accept an ordinary pasted SMB UNC path on the existing explicit open action, resolving its server, share and relative directory. Keep typing, closing/reopening a draft and untrusted clicks inert; preserve the existing credentials, import provider and native broker. This does not add a mapped-drive grant or native network-folder picker.
