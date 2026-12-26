@@ -1,3 +1,8 @@
+# 3.72.107
+
+- Display background resource installation status as a compact chip on its actual owning plugin card in the shared plugin manager. Keep ordinary package warnings separate and ignore stale results when the visible catalogue changes. Native recipe identity and installation controls remain unchanged.
+- Bundle the exact reviewed Data Center 1.15.41 package: multi-selection follows the shared Unit presentation and semantic actions, while existing artifacts and access boundaries remain unchanged.
+
 # 3.72.106
 
 - Stock DK Data Studio on Windows can now update a separately installed DKTS 4200A plugin from its existing official signed channel. One native review stages the exact version; cancelling leaves the previous plugin in place. A normal restart activates the staged package without rewriting existing acquisition data.

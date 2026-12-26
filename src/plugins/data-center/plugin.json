@@ -1,7 +1,7 @@
 {
   "id": "builtin.data-center",
   "name": "Data Center",
-  "version": "1.15.40",
+  "version": "1.15.41",
   "apiVersion": "1.19.0",
   "requiresCore": [
     "runtime",
@@ -97,6 +97,7 @@
       "unit-presentation.js",
       "shared-views.js",
       "artifact-selection.js",
+      "artifact-catalog.js",
       "command-runtime.js",
       "domain-runtime.js",
       "chart-runtime.js",
@@ -118,6 +119,7 @@
     "unit-presentation.js",
     "shared-views.js",
     "artifact-selection.js",
+    "artifact-catalog.js",
     "command-runtime.js",
     "domain-runtime.js",
     "chart-runtime.js",
