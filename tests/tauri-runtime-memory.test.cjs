@@ -44,6 +44,37 @@ test('native memory route is zero-argument and limited to trusted bundled main',
  const native=read('src-tauri/src/runtime_native_memory.rs');
  assert.match(native,/fn runtime_native_memory\(window: WebviewWindow\)/);
  assert.match(native,/crate::local_main\(&window\)\?/);
- assert.match(native,/GetProcessMemoryInfo\(GetCurrentProcess\(\)/);
+ assert.match(native,/memory_counters\(unsafe\{GetCurrentProcess\(\)\}/);
  assert.doesNotMatch(native,/\bOpenProcess\s*\(|\bTerminateProcess\s*\(/);
+ const owned=read('src-tauri/src/runtime_webview_memory.rs');
+ assert.match(owned,/GetProcessExtendedInfos\(&done\)/);
+ assert.match(owned,/FrameId\(&mut frame\)/);
+ assert.match(owned,/OpenProcess\(PROCESS_QUERY_LIMITED_INFORMATION\|WAIT_ACCESS,0,pid\)/);
+ assert.match(owned,/second!=first\|\|owners\(app\)\.await\?!=new_owners/);
+ assert.match(owned,/created>not_after/);
+ assert.doesNotMatch(owned,/CreateToolhelp32Snapshot|EnumProcesses|TerminateProcess|ReadProcessMemory|PROCESS_ALL_ACCESS|PROCESS_VM_WRITE/);
+});
+
+test('owned renderer subtotal accepts exact unique host/renderer rows, not shared browser or fake aggregate',async()=>{
+ const sample=synthetic(),renderer={id:'tauri:renderer:200',type:'renderer',pid:200,label:'WebView2 渲染进程',privateBytes:70,workingSetBytes:45,peakWorkingSetBytes:80};
+ sample.memoryScope='owned-renderers';sample.processCount=2;sample.components.push(renderer);
+ sample.memory={privateBytes:180,workingSetBytes:140};
+ const window={electronAPI:{getRuntimeStatus:async()=>({memory:{jsHeapUsedBytes:33}})},__TAURI__:{core:{invoke:async()=>sample}}};
+ const get=vm.runInNewContext(getRuntimeStatus+'\ngetRuntimeStatus',{window,tauriPreview:true});
+ let value=await get();assert.equal(value.memory.privateBytes,180);assert.equal(value.memory.jsHeapUsedBytes,33);
+ for(const invalid of [()=>{sample.memory.privateBytes=181;return ()=>sample.memory.privateBytes=180},()=>{renderer.pid=100;return ()=>renderer.pid=200},()=>{renderer.type='gpu';return ()=>renderer.type='renderer'},()=>{sample.components.pop();return ()=>sample.components.push(renderer)}]){
+  const reset=invalid();value=await get();assert.equal(value.memoryScope,'js-only');assert.equal(value.memory.privateBytes,undefined);reset();
+ }
+ const labels=[],sandbox={runtimeStatus:null,available:()=>true,memoryItem:{update:v=>labels.push(v)},formatBytes:String,panel:{classList:{contains:()=>true}},ctx:{runtime:{isWebClient:true}}};
+ vm.runInNewContext(primary+'\n'+apply+'\napplyRuntime',sandbox)(sample);
+ assert.equal(labels[0].label,'内存 已归属 180');assert.match(labels[0].title,/不含未能单独归属的共享浏览器、GPU/);
+ assert.match(monitor,/ownedRenderers\?'已归属私有'/);
+});
+
+test('native WebView COM collection and ancestor lifetimes are explicit across iteration',()=>{
+ const owner=read('src-tauri/src/runtime_webview_memory.rs');
+ assert.match(owner,/let frame_infos=unsafe\{row.AssociatedFrameInfos\(\).ok\(\)\?\};\s*let iter=unsafe\{frame_infos.GetIterator\(\).ok\(\)\?\};/);
+ assert.match(owner,/drop\(iter\);\s*drop\(frame_infos\);\s*group.insert\(pid,roots\)/);
+ assert.match(owner,/let parent=unsafe\{info.ParentFrameInfo\(\).ok\(\)\?\};\s*chain.push\(\(frame,info\)\);\s*frame=parent/);
+ assert.doesNotMatch(owner,/AssociatedFrameInfos\(\).ok\(\)\?\.GetIterator\(/);
 });

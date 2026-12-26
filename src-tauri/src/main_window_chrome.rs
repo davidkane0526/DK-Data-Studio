@@ -54,6 +54,10 @@ impl StartupChrome {
         }
     }
 
+    pub(crate) fn workspace_ready(&self)->bool{
+        self.frame.lock().is_ok_and(|frame|frame.workspace_ms.is_some())
+    }
+
     pub fn mark_document_start(&self) {
         if let Ok(mut frame) = self.frame.lock() {
             if frame.document_ms.is_none() {

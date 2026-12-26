@@ -2,6 +2,7 @@ module.exports = {
   "test": [
     { "file": "tests/tauri-external-dkts-startup.test.cjs", "args": [] },
     { "file": "tests/tauri-startup-deadline.test.cjs", "args": [] },
+    { "file": "tests/tauri-runtime-memory.test.cjs", "args": [] },
     { "file": "tests/plugin-manager-responsive-toolbar.test.cjs", "args": [] },
     { "file": "tests/active-super-context-reserve.test.cjs", "args": [] },
     { "file": "tests/test-dormant-acquisition-guard.js", "args": [] },

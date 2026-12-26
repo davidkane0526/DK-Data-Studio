@@ -120,22 +120,22 @@
     const scheduleMemoryHide=(ms=6500)=>{clearMemoryTimer();cancelMemoryHide=ctx.ui.dom.timeout(()=>{cancelMemoryHide=null;hideMemoryPanel();},ms);};
     function primaryMemoryBytes(status,memory){
       const m=memory||{};
-      if((String(status?.runtime||'')==='desktop'||status?.memoryScope==='host-only')&&Number(m.privateBytes)>0)return Number(m.privateBytes)||0;
+      if((String(status?.runtime||'')==='desktop'||['host-only','owned-renderers'].includes(status?.memoryScope))&&Number(m.privateBytes)>0)return Number(m.privateBytes)||0;
       return Number(m.workingSetBytes||m.jsHeapUsedBytes)||0;
     }
     function renderMemoryPanel(){
-      const status=runtimeStatus||{},desktop=String(status.runtime||'')==='desktop',hostOnly=status.memoryScope==='host-only',jsOnly=status.memoryScope==='js-only';
+      const status=runtimeStatus||{},desktop=String(status.runtime||'')==='desktop',hostOnly=status.memoryScope==='host-only',ownedRenderers=status.memoryScope==='owned-renderers',jsOnly=status.memoryScope==='js-only';
       const total=primaryMemoryBytes(status,status.memory||{});
       const rows=(Array.isArray(status.components)?status.components:[])
         .map(row=>({...row,_primaryBytes:primaryMemoryBytes(status,row)}))
         .filter(row=>row._primaryBytes>0)
         .sort((a,b)=>b._primaryBytes-a._primaryBytes);
-      totalLabel.textContent=total>0?`${desktop?'私有总计':hostOnly?'主进程私有':jsOnly?'JS 堆':'总计'} ${formatBytes(total)}`:'—';
+      totalLabel.textContent=total>0?`${desktop?'私有总计':hostOnly?'主进程私有':ownedRenderers?'已归属私有':jsOnly?'JS 堆':'总计'} ${formatBytes(total)}`:'—';
       if(!rows.length){componentList.innerHTML='<div class="dkds-memory-empty">当前运行环境没有提供组件级内存明细。</div>';return;}
       componentList.innerHTML=rows.map(row=>{
         const used=row._primaryBytes;
         const ratio=total>0?Math.max(3,Math.min(100,used/total*100)):0;
-        const footprint=(desktop||hostOnly)&&Number(row.workingSetBytes)>0?` · 工作集 ${formatBytes(row.workingSetBytes)}`:'';
+        const footprint=(desktop||hostOnly||ownedRenderers)&&Number(row.workingSetBytes)>0?` · 工作集 ${formatBytes(row.workingSetBytes)}`:'';
         const meta=[String(row.type||''),Number(row.pid)>0?`PID ${row.pid}`:''].filter(Boolean).join(' · ')+footprint;
         const releasable=desktop&&!!row.pluginId&&row.visible===false&&typeof runtimeService.releaseActivityWindow==='function';
         const release=releasable?`<button type="button" class="dkds-memory-release danger-soft" data-dkds-component-variant="destructive" data-release-activity="${esc(row.activityId||'')}" data-release-project="${esc(row.projectTabId||'')}" data-release-pid="${Number(row.pid)||0}" title="关闭这个已隐藏插件进程并释放其缓存">释放</button>`:'';
@@ -145,7 +145,8 @@
           <div class="dkds-memory-meter"><span></span></div>
         </div>`;
       }).join('');
-      if(hostOnly&&Number(status.memory?.jsHeapUsedBytes)>0)componentList.innerHTML+=`<div class="dkds-memory-component-row"><div class="dkds-memory-component-main"><span class="dkds-memory-component-name">WebView JS 堆（单独统计）</span><strong class="dkds-memory-component-bytes">${formatBytes(status.memory.jsHeapUsedBytes)}</strong></div></div>`;
+      if(ownedRenderers)componentList.innerHTML+='<div class="dkds-memory-component-meta">仅主进程和已归属的 WebView2 渲染进程；未计入共享浏览器、GPU 等</div>';
+      if((hostOnly||ownedRenderers)&&Number(status.memory?.jsHeapUsedBytes)>0)componentList.innerHTML+=`<div class="dkds-memory-component-row"><div class="dkds-memory-component-main"><span class="dkds-memory-component-name">WebView JS 堆（单独统计）</span><strong class="dkds-memory-component-bytes">${formatBytes(status.memory.jsHeapUsedBytes)}</strong></div></div>`;
       ctx.ui.dom.all('[data-memory-ratio]',componentList).forEach(row=>ctx.ui.dom.style(ctx.ui.dom.query('.dkds-memory-meter > span',row),{width:`${Number(row.dataset.memoryRatio)||0}%`}));
     }
     const showMemoryPanel=()=>{renderMemoryPanel();panel.classList.remove('hidden');scheduleMemoryHide();};
@@ -178,7 +179,7 @@
       const m=status.memory||{};
       const used=primaryMemoryBytes(status,m);
       const desktop=String(status.runtime||'')==='desktop';
-      memoryItem.update({label:`内存 ${status.memoryScope==='host-only'?'主进程 ':status.memoryScope==='js-only'?'JS 堆 ':''}${formatBytes(used)}`,state:'',title:desktop?`应用私有内存 ${formatBytes(used)}`:status.memoryScope==='host-only'?`Rust 主进程私有内存 ${formatBytes(used)}，不含 WebView2 原生进程`:status.runtime==='tauri'?`WebView JS 堆约 ${formatBytes(used)}，不含原生进程`:`运行时内存约 ${formatBytes(used)}`});
+      memoryItem.update({label:`内存 ${status.memoryScope==='host-only'?'主进程 ':status.memoryScope==='owned-renderers'?'已归属 ':status.memoryScope==='js-only'?'JS 堆 ':''}${formatBytes(used)}`,state:'',title:desktop?`应用私有内存 ${formatBytes(used)}`:status.memoryScope==='host-only'?`Rust 主进程私有内存 ${formatBytes(used)}，不含 WebView2 原生进程`:status.memoryScope==='owned-renderers'?`主进程和已归属 WebView2 渲染进程私有内存 ${formatBytes(used)}，不含未能单独归属的共享浏览器、GPU 等`:status.runtime==='tauri'?`WebView JS 堆约 ${formatBytes(used)}，不含原生进程`:`运行时内存约 ${formatBytes(used)}`});
       if(!panel.classList.contains('hidden'))renderMemoryPanel();
       if(!ctx.runtime.isWebClient&&typeof runtimeService.getDevToolsState==='function')void operation(()=>Promise.resolve(runtimeService.getDevToolsState()).then(state=>{if(available())devToolsItem.update({hidden:state?.available===false,state:'',title:state?.open?'关闭当前窗口 DevTools':'打开当前窗口 DevTools'});}).catch(()=>{}),true);
     }

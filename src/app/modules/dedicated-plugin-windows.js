@@ -438,8 +438,15 @@ async function initializePluginArchitecture(mark,candidate=null){
     const {jsHeapUsedBytes=0,jsHeapLimitBytes=0}=status?.memory||{};
     try{
       const native=await window.__TAURI__?.core?.invoke?.('runtime_native_memory');
-      if(native?.memoryScope==='host-only'&&native.processCount===1&&native.components?.length===1&&
-        Number(native.memory?.privateBytes)>0&&Number(native.memory?.workingSetBytes)>0)
+      const components=native?.components,mem=native?.memory;
+      const count=native?.processCount,scope=native?.memoryScope;
+      const positive=value=>Number.isSafeInteger(value)&&value>0;
+      const host=components?.[0];
+      if(Array.isArray(components)&&positive(count)&&count===components.length&&count<=97&&
+        host?.id==='tauri:host'&&host.type==='host'&&components.every(row=>positive(row?.pid)&&positive(row.privateBytes)&&positive(row.workingSetBytes))&&
+        new Set(components.map(row=>row.pid)).size===count&&
+        ((scope==='host-only'&&count===1)||(scope==='owned-renderers'&&count>=2&&components.slice(1).every(row=>row.type==='renderer'&&row.id==='tauri:renderer:'+row.pid)))&&
+        ['privateBytes','workingSetBytes'].every(key=>positive(mem?.[key])&&components.reduce((sum,row)=>sum+row[key],0)===mem[key]))
         return {...native,preview:true,platform:status?.platform||'',memory:{...native.memory,jsHeapUsedBytes,jsHeapLimitBytes}};
     }catch{/* Native counters absent; retain explicitly labelled JS heap only. */}
     return {runtime:'tauri',preview:true,platform:status?.platform||'',memoryScope:'js-only',processCount:null,
