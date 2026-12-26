@@ -34,14 +34,15 @@ async function click(session,sel){
  const point=await until('visible actual '+sel,()=>session.evaluate(geometryExpr(sel)));
  for(const type of ['mousePressed','mouseReleased'])await session.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
 }
+let mainHwnd='';
 async function exactViewport(session,main=false){
  const file=path.join(__dirname,'MatchNativeVisualSize.ps1');let native=null;
  for(let i=0;i<5;i++){
   let row=await session.evaluate(snapshot());const [w,h]=row.viewport;
   if(!Number.isFinite(row.dpr)||row.dpr<.75||row.dpr>2)throw Error('Unexpected native DPI');
-  const result=spawnSync('pwsh',['-NoLogo','-NoProfile','-File',file,'-OwnerPid',String(pid),'-PhysicalWidth',String(Math.round(1200*row.dpr)),'-PhysicalHeight',String(Math.round(760*row.dpr)),...(main?['-Main']:[])],{encoding:'utf8',timeout:15000});
+  const result=spawnSync('pwsh',['-NoLogo','-NoProfile','-File',file,'-OwnerPid',String(pid),'-PhysicalWidth',String(Math.round(1200*row.dpr)),'-PhysicalHeight',String(Math.round(760*row.dpr)),...(main?['-Main',...(mainHwnd?['-MainHwnd',mainHwnd]:[])]:[])],{encoding:'utf8',timeout:15000});
   if(result.status!==0||result.error)throw Error('Native HWND size proof failed '+result.stderr);
-  native=JSON.parse(result.stdout.trim());await sleep(250);
+  native=JSON.parse(result.stdout.trim());if(main){if(mainHwnd&&native.owner!==mainHwnd)throw Error('Native main HWND was changed');mainHwnd=native.owner;}delete native.owner;await sleep(250);
   row=await session.evaluate(snapshot());
   if(row.viewport[0]===1200&&row.viewport[1]===760)return native;
   if(w===1200&&h===760)throw Error('Viewport changed after native size');
@@ -56,6 +57,8 @@ async function capture(session,stage,native,records){
  const pngSize=[img.readUInt32BE(16),img.readUInt32BE(20)];
  fs.writeFileSync(path.join(out,kind+'-'+stage+'.png'),img,{flag:'wx'});
  records.push({stage,window:pagePath(session.page.url),native,pngSize,...row});
+ fs.writeFileSync(path.join(out,kind+'-partial.json'),JSON.stringify({host:kind,stages:records},null,2));
+ console.log('CAPTURE actual '+kind+'/'+stage+' viewport='+row.viewport.join('x')+' dpi='+native.dpi+' lang='+row.lang);
 }
 async function findView(selector){
  return until('actual active '+selector,async()=>{

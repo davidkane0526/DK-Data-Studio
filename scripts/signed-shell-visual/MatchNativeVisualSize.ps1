@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][int]$OwnerPid,[Parameter(Mandatory)][int]$PhysicalWidth,[Parameter(Mandatory)][int]$PhysicalHeight,[switch]$Main)
+param([Parameter(Mandatory)][int]$OwnerPid,[Parameter(Mandatory)][int]$PhysicalWidth,[Parameter(Mandatory)][int]$PhysicalHeight,[switch]$Main,[long]$MainHwnd=0)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or !$env:RUNNER_TEMP){throw 'Disposable hosted Windows only.'}
 if($PhysicalWidth -lt 900 -or $PhysicalWidth -gt 2400 -or $PhysicalHeight -lt 600 -or $PhysicalHeight -gt 1800){throw 'Unexpected parity viewport.'}
@@ -25,11 +25,14 @@ public static class SignedVisualSize {
  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder title,int length);
  private static bool Owned(IntPtr h,uint pid) {uint actual; return h!=IntPtr.Zero&&IsWindowVisible(h)&&GetWindowThreadProcessId(h,out actual)!=0&&actual==pid&&GetAncestor(h,2)==h;}
- public static int[] Resize(uint pid,int width,int height,bool main){
+ public static long[] Resize(uint pid,int width,int height,bool main,long pinnedMain){
    var dpiContext=SetThreadDpiAwarenessContext(new IntPtr(-4));
    try{
     IntPtr h=GetForegroundWindow();
-    if(main||!Owned(h,pid)){
+    if(main&&pinnedMain!=0){
+      h=new IntPtr(pinnedMain);
+      if(!Owned(h,pid)||GetWindow(h,4)!=IntPtr.Zero)throw new InvalidOperationException("Previously attested exact main HWND no longer owned");
+    }else if(main||!Owned(h,pid)){
       var rows=new List<IntPtr>();
       EnumWindows((x,_)=>{
        if(!Owned(x,pid)||GetWindow(x,4)!=IntPtr.Zero)return true;
@@ -48,7 +51,7 @@ public static class SignedVisualSize {
     if(!SetWindowPos(h,IntPtr.Zero,0,0,nw,nh,0x0002|0x0004))throw new InvalidOperationException("Native resize denied");
     System.Threading.Thread.Sleep(200);
     if(!GetClientRect(h,out c)||!GetWindowRect(h,out o))throw new InvalidOperationException("No final native geometry");
-    return new[]{c.R-c.L,c.B-c.T,o.R-o.L,o.B-o.T,(int)GetDpiForWindow(h)};
+    return new long[]{c.R-c.L,c.B-c.T,o.R-o.L,o.B-o.T,(long)GetDpiForWindow(h),h.ToInt64()};
    }finally{if(dpiContext!=IntPtr.Zero)SetThreadDpiAwarenessContext(dpiContext);}
  }
 }
@@ -56,5 +59,5 @@ public static class SignedVisualSize {
 $p=Get-Process -Id $OwnerPid -ErrorAction Stop
 $expected=[IO.Path]::GetFullPath($env:RUNNER_TEMP)+[IO.Path]::DirectorySeparatorChar
 if(!$p.Path -or !([IO.Path]::GetFullPath($p.Path)).StartsWith($expected,[StringComparison]::OrdinalIgnoreCase)){throw 'Owner executable not disposable'}
-$r=[SignedVisualSize]::Resize([uint32]$OwnerPid,$PhysicalWidth,$PhysicalHeight,[bool]$Main)
-[ordered]@{client=@($r[0],$r[1]);outer=@($r[2],$r[3]);dpi=$r[4]} | ConvertTo-Json -Compress
+$r=[SignedVisualSize]::Resize([uint32]$OwnerPid,$PhysicalWidth,$PhysicalHeight,[bool]$Main,$MainHwnd)
+[ordered]@{client=@($r[0],$r[1]);outer=@($r[2],$r[3]);dpi=$r[4];owner=[string]$r[5]} | ConvertTo-Json -Compress
