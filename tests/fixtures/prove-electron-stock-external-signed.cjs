@@ -55,7 +55,7 @@ async function main(){
  console.log('STOCK_ELECTRON_BASELINE='+(oldBytes.equals(old.archive)?'exact-release-bytes':'exact-canonical-model'));
  await native('Card');await native('ChooseSuper');await native('Workspace');await native('Save');await native('SavePicker',['-PackagePath',project]);
  await wait('ordinary saved project',()=>fs.existsSync(project),30000);await native('Saved');projectBytes=file(project,16*1024*1024);
- const data=JSON.parse(projectBytes);assert.equal(data.format,'dk-data-studio-project');assert.equal(data.schemaVersion,3);assert(Array.isArray(data.dataModel?.artifacts)&&data.dataModel.artifacts.length===0);
+ const data=JSON.parse(projectBytes);assert.equal(data.format,'dk-data-studio-project');assert.equal(data.schemaVersion,3);assert(Array.isArray(data.dataModel?.artifacts)&&data.dataModel.artifacts.length===0);assert(typeof data.host?.projectId==='string'&&data.host.projectId.length>0,'Original project ID absent.');
  selected('empty');await native('Card');await native('CheckUpdate');await native('CancelUpdate');await native('NoReview');selected('empty');
  console.log('STOCK_ELECTRON_CANCEL=physical-cancel-no-archive-or-project-change');
  await native('Card');await native('CheckUpdate');await native('ApproveUpdate');await native('Acknowledge');await native('NoReview');
@@ -64,7 +64,16 @@ async function main(){
  version=NEXT.version;start();await native('Workspace');
  assert((await native('Card')).includes('STOCK_ELECTRON_CARD=super'));
  await wait('actual new renderer acknowledgment',()=>{selected('published');return true},30000);
- await native('NoReview');await native('Workspace');await native('Saved');await close();selected('published');
+ await native('NoReview');await native('Workspace');
+ // Ordinary stock startup creates a fresh Project 1, not restored tabs.
+ // Reopen the exact previously saved file through Core Import, then Save As
+ // a different new path to verify the actual restored identity and raw data.
+ await native('OpenSaved');await native('OpenSavedPicker',['-PackagePath',project,'-Digest',sha(projectBytes)]);await native('Reopened');
+ const copy=path.join(dir,'stock-after-restart.dkds.json');await native('SaveReopened');await native('SaveReopenedPicker',['-PackagePath',copy]);
+ await wait('separate reopened project copy',()=>fs.existsSync(copy),30000);await native('ReopenedCopy');
+ const restored=JSON.parse(file(copy,16*1024*1024));assert.equal(restored.host.projectId,data.host.projectId,'Reopened identity changed.');assert.deepEqual(restored.dataModel,data.dataModel);
+ selected('published');console.log('STOCK_ELECTRON_REOPEN=actual-import-same-project-id-unchanged-data-original-untouched');
+ await close();selected('published');
  console.log('PASS real packaged .272 manual picker, exact native .273 cancel/approve, old runtime until ordinary restart, new active SUPER and published receipt, original archive and saved empty synthetic project unchanged. No instrument.');
 }
 main().catch(error=>{console.error('Stock native proof failed:',error.message);process.exitCode=1;}).finally(async()=>{if(child&&exit===null){child.kill();await Promise.race([ended.catch(()=>{}),delay(5000)])}try{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200})}catch{process.exitCode=1}});

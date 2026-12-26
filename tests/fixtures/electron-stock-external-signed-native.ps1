@@ -1,6 +1,6 @@
 param(
  [Parameter(Mandatory)][int]$OwnerPid,
- [Parameter(Mandatory)][ValidateSet('OpenPicker','PickBaseline','ConfirmBaseline','Card','ChooseSuper','Workspace','CheckUpdate','CancelUpdate','ApproveUpdate','NoReview','Acknowledge','Save','SavePicker','Saved','Close')][string]$Action,
+ [Parameter(Mandatory)][ValidateSet('OpenPicker','PickBaseline','ConfirmBaseline','Card','ChooseSuper','Workspace','CheckUpdate','CancelUpdate','ApproveUpdate','NoReview','Acknowledge','Save','SavePicker','Saved','Close','OpenSaved','OpenSavedPicker','Reopened','SaveReopened','SaveReopenedPicker','ReopenedCopy')][string]$Action,
  [Parameter(Mandatory)][string]$Profile,
  [string]$PackagePath,[string]$Digest,[ValidateSet('0.8.272','0.8.273')][string]$ExpectedVersion='0.8.272'
 )
@@ -131,7 +131,23 @@ public static class GeneratedProofInput {
  }
  // Same exact common-dialog filename control witness used by the proven
  // stock native picker, with the Electron configured parent/title scope.
+ // Exact ordinary project-import picker is intentionally unparented by main
+ // files:openData. Require only this single same-PID foreground native common
+ // dialog after the previously proven ordinary Import/Choose click; no other
+ // process or arbitrary path is accepted.
+ public static IntPtr[] ProjectOpenRoots(IntPtr root,uint pid){
+  Require(Owned(root,pid)&&IsWindowVisible(root)&&GetWindow(root,4)==IntPtr.Zero&&Caption(root,true)=="Chrome_WidgetWin_1"&&Caption(root,false)=="DK Data Studio","Exact stock project owner changed.");
+  var rows=new List<IntPtr>();EnumWindows((h,_)=>{
+   if(!Owned(h,pid)||!IsWindowVisible(h)||Caption(h,true)!="#32770"||Caption(h,false)!="选择数据 / 项目文件")return true;
+   var own=GetWindow(h,4);
+   if((own==root||own==IntPtr.Zero)&&GetForegroundWindow()==h)rows.Add(h);
+   return true;
+  },IntPtr.Zero);return rows.ToArray();
+ }
  static bool ExactPickerIdentity(IntPtr root,IntPtr dialog,uint pid){
+  if(Caption(dialog,false)=="选择数据 / 项目文件"){
+   var rows=ProjectOpenRoots(root,pid);return rows.Length==1&&rows[0]==dialog&&Live(dialog,pid);
+  }
   return OwnerDisabled(root,pid)&&Live(dialog,pid)&&GetWindow(dialog,4)==root&&
    Caption(dialog,true)=="#32770"&&(Caption(dialog,false)=="选择 DK Data Studio 插件"||Caption(dialog,false)=="项目另存为"||Caption(dialog,false)=="Save As"||Caption(dialog,false)=="另存为");
  }
@@ -704,6 +720,51 @@ function ProjectTab([string]$wanted){
  $rows=@(Nodes $tabs 80|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::TabItem})
  return ($rows.Count -eq 1 -and ([string]$rows[0].Current.Name).Trim() -ceq $wanted)
 }
+
+function ActiveFixtureTab([string]$wanted,[bool]$allowFresh=$false){
+ $tabs=Unique @(Nodes (RootElement $root)|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Tab -and ($_.Current.AutomationId -ceq 'projectTabs' -or $_.Current.Name -ceq '项目')})
+ if(!$tabs){return $false}
+ $rows=@(Nodes $tabs 80|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::TabItem})
+ $names=@($rows|ForEach-Object {([string]$_.Current.Name).Trim()})
+ if(@($rows|Where-Object {([string]$_.Current.Name).Trim() -ceq $wanted}).Count -ne 1){return $false}
+ if($names.Count -gt 2 -or @($names|Where-Object {$_ -cne $wanted -and (!$allowFresh -or $_ -cne '项目 1')}).Count -gt 0){return $false}
+ $status=@(Nodes (RootElement $root)|ForEach-Object {([string]$_.Current.Name).Trim()})
+ return ($status -ccontains ('项目：'+$wanted))
+}
+function ProjectOpenRoot{
+ $rows=@([GeneratedProofInput]::ProjectOpenRoots($root,[uint32]$OwnerPid))
+ if($rows.Count -gt 1){throw 'Ambiguous exact same-owner Import picker.'}
+ if($rows.Count -eq 1){return $rows[0]}
+}
+function OpenSavedProject{
+ $null=Wait-Exact {ProjectTab '项目 1'} 15
+ Click $root {MainNamedControl 'openBtn' @('导入','Import')}
+ $null=Wait-Exact {MainNamedControl 'importChooseFilesBtn' @('导入数据/项目','Import data/project')} 20
+ Click $root {MainNamedControl 'importChooseFilesBtn' @('导入数据/项目','Import data/project')}
+ $null=Wait-Exact {ProjectOpenRoot} 30
+}
+function OpenSavedPicker{
+ $p=[IO.Path]::GetFullPath($PackagePath)
+ if($p -ine (Join-Path $fixtureRoot 'stock-before-restart.dkds.json') -or $Digest -cnotmatch '^[a-f0-9]{64}$'){throw 'Unexpected exact saved original.'}
+ $item=Get-Item -LiteralPath $p
+ if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Digest){throw 'Original project bytes changed before open.'}
+ $dlg=Wait-Exact {ProjectOpenRoot} 30
+ $edit=Wait-Exact {
+  if((ProjectOpenRoot) -ne $dlg){throw 'Exact project picker changed.'}
+  $e=[GeneratedProofInput]::OwnedFileNameEdit($root,$dlg,[uint32]$OwnerPid)
+  if($e -ne [IntPtr]::Zero){return $e}
+ } 20
+ [GeneratedProofInput]::TypeOwnedFileAndOpen($root,$dlg,$edit,[uint32]$OwnerPid,$p)
+}
+function SaveReopenedProject{
+ $null=Wait-Exact {ActiveFixtureTab 'stock-before-restart' $true} 40
+ Click $root {MainNamedControl 'saveProjectBtn' @('保存','Save')}
+ Click $root {
+  $rows=@(Nodes (RootElement $root))
+  $names=@($rows|ForEach-Object {([string]$_.Current.Name).Trim()})
+  if($names -ccontains '保存项目' -and $names -ccontains 'stock-before-restart' -and (Unique (Controls $rows @('保存当前'))) -and (Unique (Controls $rows @('取消')))){Unique (Controls $rows @('另存为'))}
+ }
+}
 function SaveProject{
  $null=Wait-Exact {ProjectTab '项目 1'} 30
  Click $root {MainNamedControl 'saveProjectBtn' @('保存','Save')}
@@ -776,6 +837,22 @@ switch -CaseSensitive ($Action){
   Write-Output 'STOCK_ELECTRON_SAVE_PICKER=exact-native-new-file'
  }
  'Saved'{$null=Wait-Exact {ProjectTab 'stock-before-restart'} 40}
+ 'OpenSaved'{OpenSavedProject}
+ 'OpenSavedPicker'{OpenSavedPicker}
+ 'Reopened'{$null=Wait-Exact {ActiveFixtureTab 'stock-before-restart' $true} 40}
+ 'SaveReopened'{SaveReopenedProject}
+ 'SaveReopenedPicker'{
+  $p=[IO.Path]::GetFullPath($PackagePath)
+  if($p -ine (Join-Path $fixtureRoot 'stock-after-restart.dkds.json') -or (Test-Path -LiteralPath $p)){throw 'Save copy must be exact new fixture.'}
+  $dlg=Wait-Exact {SavePickerRoot} 30
+  $edit=Wait-Exact {
+   if((SavePickerRoot) -ne $dlg){throw 'Exact Save As copy changed.'}
+   $native=[GeneratedProofInput]::StockSaveFilenameEdit($root,$dlg,[uint32]$OwnerPid)
+   if($native -ne [IntPtr]::Zero){return $native}
+  } 20
+  [GeneratedProofInput]::StockSaveExactNewProject($root,$dlg,$edit,[uint32]$OwnerPid,$p)
+ }
+ 'ReopenedCopy'{$null=Wait-Exact {ActiveFixtureTab 'stock-after-restart' $true} 40}
  'Close'{Click $root {MainButton @('关闭窗口')}}
 }
 NativeDiagnostic
