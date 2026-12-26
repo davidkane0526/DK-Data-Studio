@@ -46,9 +46,25 @@ public static class SignedPhysical {
  public static IntPtr Main(uint pid){var list=new List<IntPtr>();EnumWindows((h,_)=>{RECT r;if(Owned(h,pid)&&Title(h).IndexOf("DK Data Studio",StringComparison.OrdinalIgnoreCase)>=0&&GetClientRect(h,out r)&&r.R-r.L>=800&&r.B-r.T>=500)list.Add(h);return true;},IntPtr.Zero);return list.Count==1?list[0]:IntPtr.Zero;}
  static void Focus(IntPtr h,uint pid){Require(Owned(h,pid),"Exact owner is not visible");ShowWindow(h,9);for(int i=0;i<20;i++){Require(Owned(h,pid),"Owner changed");if(GetForegroundWindow()==h)return;if(i%4==0){BringWindowToTop(h);SetForegroundWindow(h);}Thread.Sleep(100);}Require(GetForegroundWindow()==h,"Exact owner never foreground");}
  static RECT Work(IntPtr h){var m=new MI();m.cbSize=(uint)Marshal.SizeOf<MI>();Require(GetMonitorInfo(MonitorFromWindow(h,2),ref m),"Monitor work area unavailable");return m.work;}
- public static int[] Target(IntPtr h,uint pid){Require(Owned(h,pid),"Exact owner required");var r=Work(h);int w=Math.Min(1200,r.R-r.L-32),t=Math.Min(760,r.B-r.T-32);Require(w>=920&&t>=650,"Screen unable to contain comparable app clients");return new[]{w,t};}
+ public static int[] Target(IntPtr h,uint pid){Require(Owned(h,pid),"Exact owner required");var r=Work(h);int w=Math.Min(1200,r.R-r.L-16),t=Math.Min(760,r.B-r.T-16);Require(w>=920&&t>=650,"Screen unable to contain comparable app clients");return new[]{w,t};}
  public static int[] Geometry(IntPtr h,uint pid){Require(Owned(h,pid)&&GetForegroundWindow()==h,"Exact foreground owner required");RECT c=new RECT(),o=new RECT();POINT p=new POINT();Require(GetClientRect(h,out c)&&GetWindowRect(h,out o)&&ClientToScreen(h,ref p),"Actual client measurement unavailable");var work=Work(h);Require(p.X>=work.L&&p.Y>=work.T&&p.X+c.R<=work.R&&p.Y+c.B<=work.B,"Client lies outside actual screen work area");return new[]{p.X,p.Y,c.R,c.B,(int)GetDpiForWindow(h),o.R-o.L,o.B-o.T};}
- public static int[] Fit(IntPtr h,uint pid,int width,int height){Focus(h,pid);RECT c=new RECT(),o=new RECT();Require(GetClientRect(h,out c)&&GetWindowRect(h,out o),"No native geometry");var work=Work(h);int w=o.R-o.L+width-c.R,t=o.B-o.T+height-c.B;Require(w<=work.R-work.L&&t<=work.B-work.T,"Native window does not fit work area");Require(SetWindowPos(h,IntPtr.Zero,work.L+(work.R-work.L-w)/2,work.T+(work.B-work.T-t)/2,w,t,0x0004),"Actual window resize refused");Thread.Sleep(300);var g=Geometry(h,pid);Require(g[2]==width&&g[3]==height,"Actual requested client size not attained.");return g;}
+ public static int[] Fit(IntPtr h,uint pid,int width,int height,bool clampWitness=false){
+   Focus(h,pid);
+   RECT c=new RECT(),o=new RECT();var work=Work(h);
+   Require(GetClientRect(h,out c)&&GetWindowRect(h,out o),"No native geometry");
+   int w=o.R-o.L+width-c.R,t=o.B-o.T+height-c.B;
+   Require(w<=work.R-work.L&&t<=work.B-work.T,"Requested native window cannot fit visible work area");
+   Require(SetWindowPos(h,IntPtr.Zero,work.L+(work.R-work.L-w)/2,work.T+(work.B-work.T-t)/2,w,t,0x0004),"Actual window resize refused");
+   Thread.Sleep(300);
+   Require(GetClientRect(h,out c)&&GetWindowRect(h,out o),"No measured post-resize geometry");
+   int aw=o.R-o.L,ah=o.B-o.T;
+   Require(aw<=work.R-work.L&&ah<=work.B-work.T,"Actual minimum native window cannot fit visible work area");
+   Require(SetWindowPos(h,IntPtr.Zero,work.L+(work.R-work.L-aw)/2,work.T+(work.B-work.T-ah)/2,0,0,0x0001|0x0004),"Actual native recenter refused");
+   Thread.Sleep(150);
+   var g=Geometry(h,pid);
+   Require((clampWitness&&g[2]>=920&&g[3]>=650)||(g[2]==width&&g[3]==height),"Actual requested client size "+width+"x"+height+" not attained; observed "+g[2]+"x"+g[3]+", work "+(work.R-work.L)+"x"+(work.B-work.T));
+   return g;
+ }
  public static bool Hit(IntPtr h,uint pid,int x,int y){return Owned(h,pid)&&GetForegroundWindow()==h&&GetAncestor(WindowFromPoint(new POINT{X=x,Y=y}),2)==h;}
  public static void Click(IntPtr h,uint pid,int x,int y){Require(Hit(h,pid,x,y),"UIA control is not inside unobstructed exact host client");Require(SetCursorPos(x,y)&&Hit(h,pid,x,y),"UIA screen location changed");mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);}
  public static bool ClearClient(IntPtr h,uint pid,int[] g){var now=Geometry(h,pid);for(int i=0;i<5;i++)if(now[i]!=g[i])return false;int x=g[0],y=g[1],w=g[2],t=g[3];for(int i=0;i<=4;i++)for(int j=0;j<=4;j++)if(!Hit(h,pid,x+Math.Max(12,Math.Min(w-13,w*i/4)),y+Math.Max(12,Math.Min(t-13,t*j/4))))return false;return true;}
@@ -151,7 +167,15 @@ try{
  do{$root=[SignedPhysical]::Main($pidValue);if($root -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 250}while([DateTime]::UtcNow -lt $end)
  if($root -eq [IntPtr]::Zero){throw 'Exact visible installed owner main window unavailable'}
  $target=[SignedPhysical]::Target($root,$pidValue)
- $null=[SignedPhysical]::Fit($root,$pidValue,$target[0],$target[1])
+ if($Kind -eq 'tauri'){
+  $other=Get-Content -Raw -LiteralPath (Join-Path $Out 'electron-uia.json')|ConvertFrom-Json
+  $target=@([int]$other.stages[0].native.client[0],[int]$other.stages[0].native.client[1])
+ }
+ $observed=[SignedPhysical]::Fit($root,$pidValue,$target[0],$target[1],($Kind -eq 'electron'))
+ Write-Host "Client fit $Kind requested=$($target[0])x$($target[1]); observed=$($observed[2])x$($observed[3]),dpi=$($observed[4])"
+ # Electron's real host minimum may be clamped to the hosted work area.
+ # Its measured client, not a smaller inferred geometry, becomes the exact Tauri target.
+ $target=@([int]$observed[2],[int]$observed[3])
  $null=Wait-Label $root 'manage' -Action
  $null=Wait-Label $root 'dataCenter' -Action
  Capture $root 'shell' $target
@@ -176,7 +200,7 @@ try{
   Start-Sleep -Milliseconds 160
  }while([DateTime]::UtcNow -lt $deadline)
  if($child -eq [IntPtr]::Zero){throw 'Data Center actual opened view unavailable'}
- $null=[SignedPhysical]::Fit($child,$pidValue,$target[0],$target[1])
+ $null=[SignedPhysical]::Fit($child,$pidValue,$target[0],$target[1],$false)
  $null=Wait-Label $child 'dataCenterEmpty'
  Capture $child 'data-center' $target
  Write-Host "PASS exact signed physical host $Kind matched actual mouse/UIA stages shell,manage,plugins,data-center; no product debug configuration."
