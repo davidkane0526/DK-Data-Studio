@@ -21,6 +21,9 @@ jobs:
           # synthetic-owner picker proofs succeeded in run 51930732597.
           # This final source pin adds that exact Cargo.lock and no Rust change.
           $lock='smb-picker-core/Cargo.lock'
+          git check-attr text eol -- smb-picker-core/Cargo.lock
+          python -c "import hashlib,pathlib,subprocess; raw=subprocess.check_output(['git','cat-file','blob','HEAD:smb-picker-core/Cargo.lock']); work=pathlib.Path('smb-picker-core/Cargo.lock').read_bytes(); h=lambda x:hashlib.sha256(x).hexdigest(); print('RAW_LOCK',len(raw),h(raw),'WORK_LOCK',len(work),h(work),'CRLF_ONLY',work.replace(bytes([13,10]),bytes([10]))==raw); print('GIT_AUTOCRLF',subprocess.run(['git','config','--get','core.autocrlf'],capture_output=True,text=True).stdout.strip()); assert h(raw)=='3d35e609cd4c144ae888fc84586b7c56a9c2d2b7541f5d49c32b7a2b40dc1c76' and work==raw, 'Immutable raw/worktree lock bytes differ'"
+          if ($LASTEXITCODE -ne 0) { throw 'Exact raw lock and LF worktree byte proof failed' }
           if ((Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash.ToLowerInvariant() -cne '3d35e609cd4c144ae888fc84586b7c56a9c2d2b7541f5d49c32b7a2b40dc1c76') { throw 'Standalone lock is not the exact proven bytes' }
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain failed' }
