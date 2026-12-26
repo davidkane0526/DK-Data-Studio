@@ -1,15 +1,8 @@
 'use strict';
-// Stock DKDS only: fixed official DKTS signed external-workbench restart
-// selector. No generic installation authority, task grant or project writes.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
-const {create:makeVerifier,compare,URL,INDEX_MAX,SIG_MAX,ARCHIVE_MAX}=require('./official-dkts-plugin-verifier');
-const {readBounded}=require('./official-dkts-plugin-channel');
 const {readValidatedPluginPackageBytes:readPackage}=require('../plugin-package-reader');
 const {generation}=require('./plugin-hot-runtime');
-const ID='com.dkts.keithley-4200',ACTIVITY='dkts-keithley-4200',API='1.19.0';
-const PUBLIC_KEY='dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQzMUI1REE2MjJFOTE4NzIKUldSeUdPa2lwbDBiUTNVVWFVRm1nNWlsOUIzZ3JCS05pT21KYXVPRmZRQUR3R0E3Y2RQc0xxQzgK';
-const KEY_SHA256='0b934e8cdf5b98d3700a95d0c67aed1d71ab3b4eb6b43e11bcfff7a8b0472a2e';
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const version=v=>typeof v==='string'&&/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/.test(v);
@@ -18,22 +11,20 @@ const fields=(row,names)=>!!row&&typeof row==='object'&&!Array.isArray(row)&&Obj
 const same=(a,b)=>isDeepStrictEqual(a,b);
 const text=(v,max)=>typeof v==='string'&&v.length>0&&v.length<=max;
 const stampSame=(a,b)=>['dev','ino','size','mtimeNs','ctimeNs','birthtimeNs'].every(k=>a[k]===b[k]);
-const error=()=>Error('Official DKTS external update identity or transaction changed.');
-function exactManifest(m){
- return m?.id===ID&&m.apiVersion===API&&m.pluginType==='workbench'&&m.systemCritical!==true&&version(m.version)&&
-  m.workspace?.activity===ACTIVITY&&m.workspace.role==='top'&&m.workspace.defaultSuper===true&&
-  m.window?.activity===ACTIVITY&&m.window.persistence==='project'&&same(m.window.dependencies,['scientific-renderer'])&&
-  same(m.pluginDependencies,[{id:'builtin.connectivity-center'}])&&
-  same(m.tasks,[{entry:'plot-lod-task.js',id:'project-plot-rows',imports:['model.js','plot-lod.js']}]);
-}
-function create({userData,coreVersion,exactMain,confirm,captureBase,leaseHeld,fetcher=globalThis.fetch}){
- if(typeof userData!=='string'||!path.isAbsolute(userData)||!version(coreVersion)||![exactMain,confirm,captureBase,leaseHeld,fetcher].every(fn=>typeof fn==='function')||sha(PUBLIC_KEY)!==KEY_SHA256)throw error();
- const directory=path.join(userData,'official-dkts-external-v1'),basePath=path.join(userData,'plugins',ID+'.dkplugin');
+const error=()=>Error('Signed external update identity or transaction changed.');
+// Only the native product adapter constructs a channel. It owns the known publisher,
+// remote URLs, catalog/parser and admitted manifest. This module implements only the
+// local immutable archive, consent and document-bound restart transaction.
+function create({userData,coreVersion,exactMain,confirm,captureBase,leaseHeld},channel){
+ if(typeof userData!=='string'||!path.isAbsolute(userData)||!version(coreVersion)||![exactMain,confirm,captureBase,leaseHeld].every(fn=>typeof fn==='function')||!channel||!Object.isFrozen(channel))throw error();
+ const {id:ID,activity:ACTIVITY,exactManifest,compare,verifier,catalog:readCatalog,archive:readSignedArchive,indexMax:INDEX_MAX,signatureMax:SIG_MAX,archiveMax:ARCHIVE_MAX}=channel;
+ if(typeof ID!=='string'||!/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(ID)||ID.length>128||!text(ACTIVITY,128)||![exactManifest,compare,verifier,readCatalog,readSignedArchive].every(fn=>typeof fn==='function')||![INDEX_MAX,SIG_MAX,ARCHIVE_MAX].every(n=>Number.isSafeInteger(n)&&n>0))throw error();
+ const directoryName='signed-external-'+sha(ID)+'-v1',directory=path.join(userData,directoryName),basePath=path.join(userData,'plugins',ID+'.dkplugin');
  let admitted=false,trialToken=null,started=false,startupTrialSerial=null;
  const authority=()=>{if(leaseHeld()!==true)throw error();};
  function privateDirectory(make=false){
   if(make){authority();fs.mkdirSync(directory,{recursive:true});}
-  const stat=fs.lstatSync(directory);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory)!==path.join(fs.realpathSync(userData),'official-dkts-external-v1'))throw error();
+  const stat=fs.lstatSync(directory);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory)!==path.join(fs.realpathSync(userData),directoryName))throw error();
   return directory;
  }
  function regular(file,max){
@@ -70,7 +61,7 @@ function create({userData,coreVersion,exactMain,confirm,captureBase,leaseHeld,fe
  }
  function capture(){const base=captureBase();if(!base)return null;return {base,anchor:anchor(base,true)};}
  const baseDescriptor=a=>({trust:'base',version:a.version,digest:a.digest,witness:null});
- function verify(a){return makeVerifier({encodedPublicKey:PUBLIC_KEY,expectedKeySha256:KEY_SHA256,coreVersion,baselineVersion:a.version,readPackage,compatibleTop:pkg=>exactManifest(pkg?.manifest)});}
+ function verify(a){return verifier(coreVersion,a.version,readPackage);}
  function validateDescriptor(row,a){
   if(!fields(row,['trust','version','digest','witness'])||!version(row.version)||!hex(row.digest))throw error();
   if(row.trust==='base'){if(!same(row,baseDescriptor(a)))throw error();}
@@ -129,8 +120,9 @@ function create({userData,coreVersion,exactMain,confirm,captureBase,leaseHeld,fe
  function beginStartup(){
   if(started)throw error();started=true;
   try{
+   const row=readPointer();if(!row)return {state:'ordinary'};
    const c=capture();if(!c)return {state:'absent'};
-   const row=recordFor(c.anchor);if(!row)return {state:'ordinary'};
+   if(!same(row.base,c.anchor))return {state:'ordinary'};
    readArchive(row.current,c.anchor);
    if(row.phase==='trial'){writePointer(published(row));return {state:'rolled-back',version:row.current.version};}
    if(row.phase==='pending'){
@@ -160,11 +152,6 @@ function create({userData,coreVersion,exactMain,confirm,captureBase,leaseHeld,fe
   const c=capture();if(!c||!same(c.anchor,before.anchor))throw error();
   const sel=selection(c);if(sel.descriptor.digest!==before.descriptor.digest||sel.row?.serial!==before.row?.serial)throw error();
   return {c,sel};
- }
- async function catalog(a){
-  const [raw,sig]=await Promise.all([readBounded(fetcher,URL+'latest-recovery.json',INDEX_MAX),readBounded(fetcher,URL+'latest-recovery.json.sig',SIG_MAX*2)]);
-  const signature=sig.toString('utf8').trim(),row=verify(a).index(raw,signature);
-  return {row,witness:{index:raw.toString('base64'),signature}};
  }
  function externalList(event,result){
   try{
@@ -198,16 +185,16 @@ function create({userData,coreVersion,exactMain,confirm,captureBase,leaseHeld,fe
    if(input.operation==='settle-external')return settle(event,input);
    const c=capture();if(!c)throw error();const initial=selection(c),before={anchor:c.anchor,descriptor:initial.descriptor,row:initial.row};
    if(!scoped(input,initial))throw error();
-   const {row,witness}=await catalog(c.anchor);ensureCurrent(event,who,before);
+   const {row,witness}=await readCatalog(verify(c.anchor));ensureCurrent(event,who,before);
    if(input.operation==='check')return {version:row.version,sha256:row.sha256,bytes:row.bytes,installedVersion:initial.descriptor.version,
     pendingVersion:initial.row?.phase==='pending'?initial.row.pending.version:'',available:compare(row.version,initial.descriptor.version)>0,hotUpdate:false};
    if(input.operation!=='install'||initial.row?.phase==='trial'||input.version!==row.version||input.sha256!==row.sha256||compare(row.version,initial.descriptor.version)<=0)throw error();
    if(initial.row?.phase==='pending'&&initial.row.pending.version===row.version&&initial.row.pending.digest===row.sha256){
     readArchive(initial.row.pending,c.anchor);return {ok:true,version:row.version,pendingVersion:row.version,requiresRestart:true,installationKind:'official-signed-external'};
    }
-   const approved=await confirm(event,{title:'更新 DKTS 插件',message:'v'+initial.descriptor.version+' → v'+row.version+'\nSHA-256: '+row.sha256+'\n下次正常启动时启用，现有项目和数据不变。',accept:'更新'});
+   const approved=await confirm(event,{title:'更新签名插件',message:'v'+initial.descriptor.version+' → v'+row.version+'\nSHA-256: '+row.sha256+'\n下次正常启动时启用，现有项目和数据不变。',accept:'更新'});
    ensureCurrent(event,who,before);if(approved!==true)return {cancelled:true};
-   const bytes=await readBounded(fetcher,row.url,Math.min(row.bytes,ARCHIVE_MAX));
+   const bytes=await readSignedArchive(row);
    const valid=verify(c.anchor).verifyArchive(bytes,witness);if(valid.digest!==row.sha256||valid.version!==row.version)throw error();
    const final=ensureCurrent(event,who,before);
    privateDirectory(true);immutable(final.c.base.bytes,c.anchor.digest);immutable(bytes,row.sha256);
@@ -223,4 +210,4 @@ function create({userData,coreVersion,exactMain,confirm,captureBase,leaseHeld,fe
  }
  return Object.freeze({availability,request,selectExternal,beginStartup,localChanged,externalList});
 }
-module.exports=Object.freeze({create,exactManifest});
+module.exports=Object.freeze({create});

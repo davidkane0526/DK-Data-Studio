@@ -2,6 +2,7 @@
 // Real main native plugin updater wiring kept outside the main entry boundary.
 const path=require('node:path');
 const {createConfirmWindow}=require('./confirm-window');
+const productAdapter=()=>require('./official-dkts-product-runtime');
 let stockOfficial=null;
 function createGate({ipcMain,get,listWindows,installedOverrides}){
  return require('./main-hot-ipc-gate').create({ipcMain,mode:event=>get()?.mode(event)||'ordinary',stagedExternalPackages:event=>get().external(event),
@@ -20,8 +21,8 @@ function bind({rawIpcMain,ipcMain,get,auxiliaryOwner}){
 function externalList(event,result){return stockOfficial?.externalList?.(event,result)||result;}
 async function start(env,{requestRestart,lanUpdater,lanWebServer,defaultSession,loadOrdinary}){
  const {app,appRoot,productAppId,BrowserWindow,ipcMain,primary,packageRuntime,tcp,pendingMcpRequests,pendingCapabilityInvocations,get,set}=env;
- if(!get()&&app.isPackaged&&productAppId==='studio.dk.test'){
-  const runtimeModule=require('./official-dkts-product-runtime'),existing=()=>productAppId==='studio.dk.test'&&runtimeModule.hasExistingSelector(path.join(app.getPath('userData'),'official-dkts-verified-selector-v1'));
+ if(!get()&&app.isPackaged&&productAdapter().isBranded(app,productAppId)){
+  const runtimeModule=productAdapter(),existing=()=>runtimeModule.existingForApp(app,productAppId);
   try{
    const official=await runtimeModule.create({app,appRoot,productAppId,BrowserWindow,primary,packageRuntime,defaultSession,loadOrdinary,requestRestart,confirm:createConfirmWindow({BrowserWindow,appRoot}),tcpRuntime:tcp,hasOtherWindows:()=>BrowserWindow.getAllWindows().some(w=>w!==primary()&&!w.isDestroyed()),resourceSnapshot:()=>{
     const s=ipcMain.counts(),c=s.counts;
@@ -34,14 +35,16 @@ async function start(env,{requestRestart,lanUpdater,lanWebServer,defaultSession,
  }
  if(!get()&&app.isPackaged&&process.platform==='win32'&&productAppId==='com.dk.datastudio'){
   const exactMain=event=>env.identifyDocument(event),confirm=createConfirmWindow({BrowserWindow,appRoot});
-  const lease=await require('./official-selector-process-lock').acquire(app.getPath('userData'));
+  let lease=null;
   try{
-   const product=require('../../package.json');
-   stockOfficial=require('./official-dkts-stock-external').create({userData:app.getPath('userData'),coreVersion:product.version,
+   const adapter=productAdapter(),coreVersion=adapter.stockCoreVersion({app,appRoot,productAppId});
+   if(!coreVersion)throw Error('Stock packaged host identity mismatch.');
+   lease=await require('./official-selector-process-lock').acquire(app.getPath('userData'));
+   stockOfficial=adapter.createExternalSelection({userData:app.getPath('userData'),coreVersion,
     exactMain,confirm:(event,prompt)=>confirm(primary(),prompt),captureBase:packageRuntime.captureOfficialExternalBase,leaseHeld:()=>lease?.held()===true});
    stockOfficial.beginStartup();packageRuntime.configureOfficialExternalSelection(stockOfficial);
-  }catch(error){console.warn('[DKDS external signed DKTS channel]',String(error?.message||error));
-   stockOfficial=Object.freeze({availability:event=>!!exactMain(event),request:()=>Promise.reject(Error('官方 DKTS 外部插件更新暂不可用；本地插件保留。'))});
+  }catch(error){console.warn('[signed external plugin]',String(error?.message||error));
+   stockOfficial=Object.freeze({availability:event=>!!exactMain(event),request:()=>Promise.reject(Error('签名插件更新暂不可用；已保留本地插件。'))});
    await lease?.close().catch(()=>{});
   }
  }

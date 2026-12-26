@@ -2,7 +2,7 @@
 // Offline proof using immutable official public archives only. No hardware,
 // main renderer or user profile is opened. Both fixture paths are explicit.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
-const {create,exactManifest}=require('../desktop/main-modules/official-dkts-stock-external');
+const {createExternalSelection:create,acceptsExternalManifest:exactManifest,stockCoreVersion}=require('../desktop/main-modules/official-dkts-product-runtime');
 const {readValidatedPluginPackageBytes:readPackage,writePluginPackage}=require('../desktop/plugin-package-reader');
 const {exposed}=require('../desktop/main-modules/plugin-hot-runtime');
 const {URL}=require('../desktop/main-modules/official-dkts-plugin-verifier');
@@ -20,9 +20,10 @@ const next=publishedFixture('0.8.273',process.env.DKDS_OFFICIAL_EXTERNAL_273_DIR
 function fixture(t,baseBytes=old.archive){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-stock-dkts-')),pluginDir=path.join(root,'plugins'),basePath=path.join(pluginDir,ID+'.dkplugin');
  fs.mkdirSync(pluginDir);fs.writeFileSync(basePath,baseBytes);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- const owner={},event={owner,document:'main-doc'},foreign={owner:{},document:'foreign'},dir=path.join(root,'official-dkts-external-v1');
- const control={document:'main-doc',lease:true,approved:true,approvals:0,requests:0,afterConfirm:null,feed:next,tamper:''};
+ const owner={},event={owner,document:'main-doc'},foreign={owner:{},document:'foreign'},dir=path.join(root,'signed-external-'+sha(ID)+'-v1');
+ const control={captures:0,document:'main-doc',lease:true,approved:true,approvals:0,requests:0,afterConfirm:null,feed:next,tamper:''};
  const captureBase=()=>{
+  control.captures++;
   if(!fs.existsSync(basePath))return null;
   const bytes=fs.readFileSync(basePath),stat=fs.statSync(basePath,{bigint:true});
   return {bytes,digest:sha(bytes),revision:['dev','ino','size','mtimeNs','ctimeNs','birthtimeNs'].map(k=>String(stat[k])).join(':'),installedPath:basePath,pkg:readPackage(bytes)};
@@ -55,7 +56,7 @@ test('exact official updater shape and native signed check/approval failures do 
  for(const mut of [m=>m.workspace.role='bottom',m=>m.workspace.defaultSuper=false,m=>m.window.activity='foreign',m=>m.window.persistence='global',m=>m.window.dependencies=[],m=>m.tasks[0].imports=[],m=>m.pluginDependencies[0].id='foreign',m=>m.systemCritical=true]){
   const m=structuredClone(readPackage(next.archive).manifest);mut(m);assert.equal(exactManifest(m),false);
  }
- const f=fixture(t),{host,start}=f.start();assert.equal(start.state,'ordinary');
+ const f=fixture(t),{host,start}=f.start();assert.equal(start.state,'ordinary');assert.equal(f.control.captures,0,'ordinary cold startup never reparses a multi-megabyte ZIP without a selector');
  assert(host.availability(f.event));assert(!host.availability(f.foreign));
  await assert.rejects(host.request(f.foreign,f.operation('check')));assert.equal(f.control.requests,0);
  const check=await host.request(f.event,f.operation('check'));assert.equal(check.version,'0.8.273');assert.equal(check.available,true);

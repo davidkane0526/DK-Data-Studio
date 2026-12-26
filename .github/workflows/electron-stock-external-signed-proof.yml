@@ -45,7 +45,7 @@ jobs:
             }
             $env:DKDS_OFFICIAL_EXTERNAL_272_DIR=Join-Path $fixture '0.8.272'
             $env:DKDS_OFFICIAL_EXTERNAL_273_DIR=Join-Path $fixture '0.8.273'
-            node --test tests/official-dkts-external-restart.test.cjs tests/electron-stock-external-trial.test.cjs tests/official-dkts-plugin-verifier.test.cjs tests/official-dkts-plugin-channel.test.cjs tests/official-dkts-startup-selection.test.cjs tests/test-electron-confirm-owner.js tests/test-plugin-activation-rollback.js tests/test-dormant-acquisition-guard.js
+            node --test tests/official-dkts-external-restart.test.cjs tests/electron-stock-external-trial.test.cjs tests/official-dkts-plugin-verifier.test.cjs tests/official-dkts-product-seal.test.cjs tests/official-dkts-plugin-channel.test.cjs tests/official-dkts-startup-selection.test.cjs tests/test-electron-confirm-owner.js tests/test-plugin-activation-rollback.js tests/test-dormant-acquisition-guard.js
           } finally {
             Remove-Item Env:DKDS_OFFICIAL_EXTERNAL_272_DIR -ErrorAction SilentlyContinue
             Remove-Item Env:DKDS_OFFICIAL_EXTERNAL_273_DIR -ErrorAction SilentlyContinue
