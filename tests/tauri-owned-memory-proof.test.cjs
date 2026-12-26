@@ -14,3 +14,14 @@ test('actual ordinary native memory proof uses independent profiles and exact ph
  assert.match(ps,/未计入共享浏览器、GPU 等/);
  assert.doesNotMatch(src+ps,/Runtime\.evaluate|InvokePattern|SendKeys|Get-Process msedge|Get-CimInstance Win32_Process[\s]*(?:\r?\n|\|)/);
 });
+
+test('physical memory button uses the real accessibility title, not the short visible label; terminal diagnostics are closed',()=>{
+ const status=fs.readFileSync('src/core/plugins/kernel/modules/project/status.js','utf8');
+ assert.match(status,/accessibleName=String\(current.title\|\|current.label\|\|''\)/);
+ assert.match(ps,/function MemoryScope\(/);
+ assert.match(ps,/\^主进程和已归属 WebView2 渲染进程私有内存/);
+ assert.match(ps,/MemoryScope \(\[string\]\$button.Current.Name\)/);
+ assert.match(ps,/MEMORY_UI_SHAPE=/);
+ const line=ps.split('\n').find(l=>l.includes('MEMORY_UI_SHAPE='));
+ assert.doesNotMatch(line,/\$captions|\.Name|\.Message|\$id\b|\$expected/);
+});
