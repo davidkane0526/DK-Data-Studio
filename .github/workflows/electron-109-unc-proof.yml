@@ -1,0 +1,89 @@
+name: Actual ordinary DKDS 3.72.109 typed SMB UNC release verification (unpublished)
+on:
+  push:
+    branches: [feat/electron-109-unc-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[electron-109-unc-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual ordinary Windows full release registry and exact proven SMB source
+        shell: pwsh
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if((git rev-parse 'HEAD^').Trim() -cne '69ed34499abc5a0a5f16af0cef31ed8051b9fca7' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne 'f895bc5232f6e37d4389ac2f92be9dae8d69c387'){throw 'Wrong held product source.'}
+          node -e "const a=require('node:assert/strict'),p=require('node:child_process'),expected=['.github/workflows/electron-109-unc-proof.yml','tests/fixtures/electron-smb-typed-unc-proof.cjs'];a.deepEqual(p.execFileSync('git',['diff','--name-only','HEAD^','HEAD'],{encoding:'utf8'}).trim().split(/\r?\n/).sort(),expected.sort());"
+          if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')){throw 'Disposable no-instrument hosted Windows only.'}
+          foreach($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')){if([Environment]::GetEnvironmentVariable($name)){throw 'Signing credentials forbidden.'}}
+          git diff --exit-code dd259032353a4d731bf0739ed589db61b74616e3 'HEAD^' -- tests/test-dkds-no-product-code.js desktop/main-modules/data-folder-grants.js services/smb-service.js desktop/preload.js desktop/main.js src/core/services/connectivity-runtime.js
+          git diff --exit-code 93a9b7cba56f914b7350ad5d65d0c555f41b0f85 'HEAD^' -- tests/manifest.js
+          $sourceCheck = @'
+          const a=require('node:assert/strict'),p=require('node:child_process');
+          const f='src/plugins/connectivity-center/smb-panel.js', r=s=>p.execFileSync('git',['show',s+':'+f],{encoding:'utf8'});
+          const old="if(nativeSmbPicker)return true;if(pathDraft())return false;const saved=";
+          const next="if(nativeSmbPicker)return true;if(typedPath($('#dksmbServer').value))return false;const saved=";
+          a.ok(r('93a9b7cba56f914b7350ad5d65d0c555f41b0f85').includes(old)); a.equal(r('HEAD^'),r('93a9b7cba56f914b7350ad5d65d0c555f41b0f85').replace(old,next).replaceAll('syncLegacyPathControls','renderUncDraftControls'));
+          '@
+          node -e $sourceCheck
+          node tools/updates/resolve-build-identity.cjs
+          if(-not(git branch --list main)){git branch main origin/main}
+          npm.cmd install --no-audit --no-fund
+          if(!(Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')){Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD -ErrorAction SilentlyContinue;node node_modules/electron/install.js}
+          npm.cmd run check
+          node --test tests/electron-smb-typed-unc.test.cjs
+          node tests/test-v36817-smb-action-density.js
+          node tests/test-v3669-import-smb-window-chrome.js
+          node tests/test-v36148-connectivity-navigation.js
+      - name: Actual Electron Chromium trusted ordinary UNC actions with unchanged mock broker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $stdout = Join-Path $env:RUNNER_TEMP 'dkds-unc-stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'dkds-unc-stderr.log'
+          $exe = (Resolve-Path 'node_modules/electron/dist/electron.exe').Path
+          $fixture = (Resolve-Path 'tests/fixtures/electron-smb-typed-unc-proof.cjs').Path
+          $p = Start-Process -FilePath $exe -ArgumentList ('"' + $fixture + '"') -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+          Get-Content -LiteralPath $stdout
+          Get-Content -LiteralPath $stderr
+          if ($p.ExitCode -ne 0 -or -not (Select-String -LiteralPath $stdout -SimpleMatch 'PASS actual Electron renderer trusted UNC open/import') -or -not (Select-String -LiteralPath $stdout -SimpleMatch 'PASS actual suspended UNC draft cannot reopen automatically')) { throw 'Actual Electron proof failed.' }
+      - name: Actual unsigned candidate distribution and native authorization regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          npm.cmd run dist
+          if(!(Test-Path -LiteralPath 'dist/win-unpacked/resources/app.asar' -PathType Leaf)){throw 'Actual ordinary candidate missing.'}
+          node tests/fixtures/electron-ordinary-packaged-smoke.cjs
+  ordinary:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[electron-109-unc-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unchanged ordinary Linux gate and tests
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm test
+      - name: Independent ordinary mobile registry
+        if: always()
+        run: npm run mobile:test
