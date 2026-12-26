@@ -1,0 +1,174 @@
+name: Actual ordinary DKDS 3.72.110 native SMB picker verification (unpublished)
+on:
+  push:
+    branches: [feat/electron-110-smb-picker-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[electron-110-smb-picker-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact held product and ordinary Windows registry
+        shell: pwsh
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if((git rev-parse 'HEAD^').Trim() -cne '26f773861f5d60fcc98dc9d210f8a8a986cf6bcc' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne 'f141da0e35f28181937c3f032620574a69b73e9c'){throw 'Wrong held product source.'}
+          node -e "const a=require('node:assert/strict'),p=require('node:child_process');a.equal(p.execFileSync('git',['diff','--name-only','HEAD^','HEAD'],{encoding:'utf8'}).trim(),'.github/workflows/electron-110-smb-picker-proof.yml')"
+          if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'){throw 'Disposable hosted Windows only.'}
+          foreach($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')){if([Environment]::GetEnvironmentVariable($name)){throw 'Signing credentials forbidden.'}}
+          git diff --exit-code 69ed34499abc5a0a5f16af0cef31ed8051b9fca7 'HEAD^' -- tests/test-dkds-no-product-code.js desktop/main-modules/data-folder-grants.js services/smb-service.js tools/windows/prepare-paired-helper-package.js tools/windows/paired-native-source-pin.json desktop/main-modules/paired-native-signature.js desktop/main-modules/paired-native-product.js desktop/main-modules/paired-native-launcher.js desktop/main-modules/paired-helper-lifecycle.js desktop/main-modules/windows-publisher-pin.js
+          $tokens=$null;$errors=$null
+          [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'tools/windows/test-smb-picker-owner.ps1').Path,[ref]$tokens,[ref]$errors)
+          if($errors.Count){$errors | Format-List|Out-String|Write-Host;throw 'Native picker physical fixture parsing failed.'}
+          node tools/updates/resolve-build-identity.cjs
+          if(-not(git branch --list main)){git branch main origin/main}
+          npm.cmd install --no-audit --no-fund
+          if(!(Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')){Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD -ErrorAction SilentlyContinue;node node_modules/electron/install.js}
+          npm.cmd run check
+          node --test tests/smb-picker-package-seal.test.cjs tests/smb-picker-owner-wire.test.cjs tests/native-helper-update-drain.test.cjs tests/electron-smb-native-picker-ui.test.cjs tests/electron-smb-typed-unc.test.cjs
+          node tests/test-v36817-smb-action-density.js
+          node tests/test-v3669-import-smb-window-chrome.js
+          node tests/test-v36148-connectivity-navigation.js
+      - name: Exact unsigned normal app and native helper build (no signing credentials)
+        id: build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted Windows only.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'No instrument environment in this proof.' }
+          if ((& git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Exact official source mismatch.' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')) {
+            if ([Environment]::GetEnvironmentVariable($name)) { throw 'No signing credentials in builder.' }
+          }
+          npm run runtime:build
+          npm run styles:build
+          npm run brand:assets
+          npm run sdk:authoring
+          node scripts/generate-plugin-index.js
+          node scripts/validate-plugins.js
+          node scripts/prepare-build.js --windows-unpacked
+          node tools/windows/prepare-paired-helper-package.js seal
+          $seal=Get-Content -Raw 'dist/paired-helper-seal.json' | ConvertFrom-Json
+          if($seal.schema -ne 2 -or $seal.productFamily -cne 'dkds' -or $seal.appId -cne 'com.dk.datastudio' -or $seal.productVersion -cne $env:DKDS_RELEASE_VERSION){throw 'Exact normal DKDS product/version mismatch.'}
+          node tools/windows/prepare-smb-picker-package.js seal
+          $pickerSeal=Get-Content -Raw 'dist/smb-picker-seal.json' | ConvertFrom-Json
+          if($pickerSeal.schema -ne 1 -or $pickerSeal.role -cne 'smb-picker-host-v1' -or $pickerSeal.productFamily -cne 'dkds' -or $pickerSeal.appId -cne 'com.dk.datastudio' -or $pickerSeal.productVersion -cne $env:DKDS_RELEASE_VERSION -or $pickerSeal.parentSha256 -cne $seal.parentSha256 -or $pickerSeal.asarSha256 -cne $seal.asarSha256){throw 'Exact independent SMB picker parent seal mismatch.'}
+          $root=Join-Path $env:RUNNER_TEMP ('dkds-signed-owner-proof-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $asarTools=Join-Path $root 'asar'
+          npm.cmd install --prefix $asarTools --no-save --no-package-lock --no-audit --no-fund @electron/asar@3.4.1
+          $env:DKDS_PROOF_ASAR_MODULE=Join-Path $asarTools 'node_modules\@electron\asar'
+          node -e "const fs=require('node:fs'),path=require('node:path'),a=require(process.env.DKDS_PROOF_ASAR_MODULE),archive='dist/win-unpacked/resources/app.asar';const names=new Set(a.listPackage(archive).map(n=>String(n).split(path.sep).join('/').replace(/^[/]+/,'')));for(const p of ['desktop/main-modules/paired-native-signature.ps1','desktop/main-modules/paired-native-signature.js','desktop/main-modules/windows-publisher-pin.js','desktop/main-modules/paired-native-launcher.js','desktop/main-modules/paired-native-product.js','src/core/host/product-profile.js','desktop/preload.js','build-info.json','desktop/main-modules/smb-picker-owner-wire.js','desktop/main-modules/smb-picker-owner-client.js','desktop/main-modules/smb-picker-native-launcher.js','desktop/main-modules/smb-picker-native-bindings.js','desktop/main-modules/native-helper-update-drain.js','desktop/main-modules/shutdown-runtime.js','desktop/preload-modules/smb-picker-intent.js','desktop/main.js','src/core/services/connectivity-runtime.js','src/plugins/connectivity-center/smb-panel.js']){if(!names.has(p))throw Error('Exact production app.asar entry missing: '+p);if(!Buffer.from(a.extractFile(archive,path.join(...p.split('/')))).equals(fs.readFileSync(p)))throw Error('Exact production app.asar native signer/owner source mismatch: '+p);}console.log('PASS exact paired native PS/JS and preload included in sealed production app.asar');"
+          $env:DKDS_ELECTRON_PRODUCT_FAMILY=$seal.productFamily
+          $env:DKDS_ELECTRON_PACKAGE_VERSION=$seal.productVersion
+          $env:DKDS_ELECTRON_PARENT_SHA256=$seal.parentSha256
+          $env:DKDS_ELECTRON_ASAR_SHA256=$seal.asarSha256
+          $env:CARGO_TARGET_DIR=Join-Path $root 'target'
+          $native=Join-Path $root 'native'
+          $pin=Get-Content -Raw 'tools/windows/paired-native-source-pin.json' | ConvertFrom-Json
+          if($pin.schema -ne 1 -or $pin.repository -cne 'davidkane0526/DK-Data-Studio' -or $pin.commit -notmatch '^[a-f0-9]{40}$' -or $pin.tree -notmatch '^[a-f0-9]{40}$' -or $pin.coreCargoLockBlob -notmatch '^[a-f0-9]{40}$' -or $pin.standaloneCargoLockBlob -notmatch '^[a-f0-9]{40}$' -or $pin.features -cne 'electron-native-host' -or $pin.binary -cne 'dkds-paired-project-host'){throw 'Exact reviewed native source pin required.'}
+          git fetch --no-tags origin $pin.commit
+          git worktree add --detach $native $pin.commit
+          Push-Location $native
+          try {
+            if ((& git rev-parse HEAD).Trim() -cne $pin.commit -or (& git rev-parse 'HEAD^{tree}').Trim() -cne $pin.tree -or (& git rev-parse HEAD:paired-project-core/Cargo.lock).Trim() -cne $pin.standaloneCargoLockBlob -or (& git rev-parse HEAD:src-tauri/Cargo.lock).Trim() -cne $pin.coreCargoLockBlob) { throw 'Exact native source or lock changed.' }
+            rustup toolchain install stable --profile minimal
+            $metadata=Join-Path $root 'metadata.json'
+            cargo +stable metadata --locked --manifest-path paired-project-core/Cargo.toml --features electron-native-host --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 $metadata
+            python paired-project-core/verify-core-lock.py src-tauri/Cargo.lock paired-project-core/Cargo.lock $metadata
+            cargo +stable build --locked --release --manifest-path paired-project-core/Cargo.toml --features electron-native-host --bin dkds-paired-project-host
+            git diff --exit-code -- paired-project-core/Cargo.lock src-tauri/Cargo.lock
+          } finally { Pop-Location }
+          $helperDir=Join-Path $PWD 'dist\paired-helper-build'
+          New-Item -ItemType Directory -Path $helperDir | Out-Null
+          $helper=Join-Path $helperDir 'dkds-paired-project-host.exe'
+          Copy-Item -LiteralPath (Join-Path $root 'target\release\dkds-paired-project-host.exe') -Destination $helper
+          if((Get-AuthenticodeSignature -LiteralPath $helper).Status -ne 'NotSigned'){throw 'Expected exact unsigned native build output.'}
+          $hash=(Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("helper_sha="+$hash)
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("parent_sha="+$seal.parentSha256)
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ("asar_sha="+$seal.asarSha256)
+          # Second fixed member: independent exact source/lock/target and
+          # artifact hash; same immutable parent/ASAR, no fixture features.
+          $smbPin=Get-Content -Raw 'tools/windows/smb-picker-native-source-pin.json'|ConvertFrom-Json
+          $keys=(@($smbPin.PSObject.Properties.Name)|Sort-Object)-join ','
+          if($keys -cne 'binary,commit,coreCargoLockBlob,features,repository,schema,standaloneCargoLockBlob,tree' -or $smbPin.schema -ne 1 -or $smbPin.repository -cne 'davidkane0526/DK-Data-Studio' -or $smbPin.commit -cnotmatch '^[a-f0-9]{40}$' -or $smbPin.tree -cnotmatch '^[a-f0-9]{40}$' -or $smbPin.coreCargoLockBlob -cnotmatch '^[a-f0-9]{40}$' -or $smbPin.standaloneCargoLockBlob -cnotmatch '^[a-f0-9]{40}$' -or $smbPin.features -isnot [Array] -or $smbPin.features.Count -ne 0 -or $smbPin.binary -cne 'dkds-smb-picker-host'){throw 'Exact locked SMB picker source required.'}
+          $smbNative=Join-Path $root 'smb-native'
+          $env:CARGO_TARGET_DIR=Join-Path $root 'smb-target'
+          git fetch --no-tags origin $smbPin.commit
+          git worktree add --detach $smbNative $smbPin.commit
+          Push-Location $smbNative
+          try {
+            if((git rev-parse HEAD).Trim() -cne $smbPin.commit -or (git rev-parse 'HEAD^{tree}').Trim() -cne $smbPin.tree -or (git rev-parse HEAD:src-tauri/Cargo.lock).Trim() -cne $smbPin.coreCargoLockBlob -or (git rev-parse HEAD:smb-picker-core/Cargo.lock).Trim() -cne $smbPin.standaloneCargoLockBlob -or (git hash-object --no-filters smb-picker-core/Cargo.lock).Trim() -cne $smbPin.standaloneCargoLockBlob){throw 'Exact SMB picker source/lock identity mismatch.'}
+            $graph=Join-Path $root 'smb-metadata.json'
+            cargo +stable metadata --locked --manifest-path smb-picker-core/Cargo.toml --no-default-features --format-version 1 --filter-platform x86_64-pc-windows-msvc|Set-Content -Encoding utf8 $graph
+            python smb-picker-core/verify-core-lock.py src-tauri/Cargo.lock smb-picker-core/Cargo.lock $graph
+            cargo +stable build --locked --release --manifest-path smb-picker-core/Cargo.toml --no-default-features --bin dkds-smb-picker-host
+            git diff --exit-code -- src-tauri/Cargo.lock smb-picker-core/Cargo.lock
+          } finally {Pop-Location}
+          $pickerDir=Join-Path $PWD 'dist\smb-picker-build'
+          New-Item -ItemType Directory -Path $pickerDir|Out-Null
+          $picker=Join-Path $pickerDir 'dkds-smb-picker-host.exe'
+          Copy-Item -LiteralPath (Join-Path $root 'smb-target\release\dkds-smb-picker-host.exe') -Destination $picker
+          if((Get-AuthenticodeSignature -LiteralPath $picker).Status -ne 'NotSigned'){throw 'Expected exact unsigned SMB picker.'}
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('smb_picker_helper_sha='+(Get-FileHash -LiteralPath $picker -Algorithm SHA256).Hash.ToLowerInvariant())
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('smb_picker_seal_sha='+(Get-FileHash -LiteralPath 'dist/smb-picker-seal.json' -Algorithm SHA256).Hash.ToLowerInvariant())
+
+      - name: Actual ordinary unsigned app, exact two native build outputs, sealed roles and signature denial
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          node tests/fixtures/electron-ordinary-packaged-smoke.cjs
+          $node = @'
+          const fs=require('node:fs'),p=require('node:path'),a=require('node:assert/strict'),cp=require('node:child_process');
+          const paired=require('./tools/windows/prepare-paired-helper-package'),smb=require('./tools/windows/prepare-smb-picker-package');
+          const sign=require('./desktop/main-modules/paired-native-signature');
+          const dist=p.resolve('dist'),root=p.join(dist,'win-unpacked'),first=p.join(dist,'paired-helper-build','dkds-paired-project-host.exe'),second=p.join(dist,'smb-picker-build','dkds-smb-picker-host.exe'),read=n=>JSON.parse(fs.readFileSync(p.join(dist,n),'utf8'));
+          const sel=read('paired-helper-seal.json'),seal=read('smb-picker-seal.json');
+          const r1={schema:1,seal:sel,helperSha256:paired.hashFile(first)},r2={schema:1,seal,pickerSha256:paired.hashFile(second)};
+          const one=paired.copyHelperBytes(root,sel,first,r1.helperSha256);
+          const two=smb.copyPickerBytes(root,seal,sel,r1,second,r2.pickerSha256);
+          a.equal(one,paired.verifyStage(root,r1)); a.equal(two,smb.verifyStage(root,r2,sel,r1));
+          // In disposable unsigned builder only, known just-compiled fixed binaries.
+          a.equal(paired.verifyEmbeddedSeal(root,r1),true);
+          const receipt=cp.spawnSync(two,['--verify-package-seal'],{encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:4096,shell:false});a.equal(receipt.status,0);a.equal(smb.checkEmbeddedReceipt(JSON.parse(receipt.stdout),seal),true);
+          (async()=>{await a.rejects(sign.verifyPinnedSignature(one));await a.rejects(smb.verifySignedStage(root,r2,sel,r1));console.log('PASS both exact compiled independent roles and actual unsigned provider denial; no production signature or grant bypass');})().catch(e=>{console.error(e);process.exitCode=1});
+          '@
+          node -e $node
+          $runtime=Join-Path $PWD 'dist\win-unpacked\DK Data Studio.exe'
+          $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $ps -NoProfile -NonInteractive -File tools/windows/test-smb-picker-owner.ps1 -ExecutablePath $runtime -UnsignedDenial
+  ordinary:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[electron-110-smb-picker-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unchanged ordinary Linux gate and tests
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm test
+      - name: Independent ordinary mobile registry
+        if: always()
+        run: npm run mobile:test
