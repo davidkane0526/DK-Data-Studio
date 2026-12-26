@@ -478,14 +478,71 @@ function ChooseSuper{
   throw 'Exact stock SUPER not established.'
  }
 }
+
+function WorkspaceEvidenceOnce{
+ $nodes=@(Nodes (RootElement $root))
+ $names=@($nodes|ForEach-Object {([string]$_.Current.Name).Trim()})
+ $buttons=@($nodes|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled})
+ $buttonNames=@($buttons|ForEach-Object {([string]$_.Current.Name).Trim()})
+ return [pscustomobject]@{
+  manager=[bool](InstallButton)
+  nav=($names -ccontains '导航' -or $names -ccontains '工程导航' -or $names -ccontains 'Project Explorer' -or $buttonNames -ccontains '打开或收起工程导航')
+  port=($buttonNames -ccontains '端口' -or $buttonNames -ccontains 'Ports' -or $buttonNames -ccontains '扫描并查看 4200A 实装端口' -or $buttonNames -ccontains 'Scan and view installed 4200A ports')
+  connect=($buttonNames -ccontains '连接' -or $buttonNames -ccontains 'Connect')
+  identified=($names -ccontains '已识别' -or $names -ccontains 'Identified')
+  offline=($names -ccontains 'DK Test Studio · 4200A 离线' -or $names -ccontains 'DK Test Studio · 4200A offline' -or $names -ccontains '未连接，禁止输出')
+  overflow=($buttonNames -ccontains '更多功能 ▾' -or $buttonNames -ccontains '更多功能' -or $buttonNames -ccontains 'More functions')
+  failure=[bool](@($names|Where-Object {$_ -cmatch '^设置主界面失败：'}).Count)
+  menuPort=$false;menuConnect=$false;menuVisible=$false;menuIdentified=$false
+ }
+}
+function WorkspaceEvidence{
+ try{return WorkspaceEvidenceOnce}catch{if(!(NativeTransient $_)){throw}}
+}
+function WorkspaceDiagnostic([string]$phase,$e){
+ if(!$e){Write-Output ('STOCK_ELECTRON_WORKSPACE='+$phase+':unavailable');return}
+ $parts=@(foreach($k in @('manager','nav','port','connect','identified','offline','overflow','failure','menuPort','menuConnect','menuVisible','menuIdentified')){$k+'='+[int][bool]$e.$k})
+ Write-Output ('STOCK_ELECTRON_WORKSPACE='+$phase+':'+($parts -join ','))
+}
+function WorkspaceBase($e){return ($e -and $e.nav -and !$e.manager -and !$e.identified -and !$e.failure)}
+function WorkspaceReady($e){return ((WorkspaceBase $e) -and ($e.port -or $e.menuPort) -and ($e.connect -or $e.menuConnect) -and !$e.menuIdentified)}
+function OverflowButton{MainButton @('更多功能 ▾','更多功能','More functions')}
+function OverflowEvidence{
+ try{
+  $menus=@(Nodes (RootElement $root)|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Menu})
+  if($menus.Count -gt 1){throw 'Ambiguous visible context menu.'}
+  if(!$menus.Count){return [pscustomobject]@{visible=$false;port=$false;connect=$false;identified=$false}}
+  $names=@(Nodes $menus[0] 160|Where-Object {$_.Current.IsEnabled -and ($_.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem -or $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button)}|ForEach-Object {([string]$_.Current.Name).Trim()})
+  $ports=@($names|Where-Object {$_ -cin @('端口','Ports','扫描并查看 4200A 实装端口','Scan and view installed 4200A ports')})
+  $connect=@($names|Where-Object {$_ -cin @('连接','Connect')})
+  if($ports.Count -gt 1 -or $connect.Count -gt 1){throw 'Ambiguous exact presentation commands.'}
+  return [pscustomobject]@{visible=$true;port=($ports.Count -eq 1);connect=($connect.Count -eq 1);identified=($names -ccontains '已识别' -or $names -ccontains 'Identified')}
+ }catch{if(!(NativeTransient $_)){throw}}
+}
+function InspectOverflow($e){
+ # Presentation only. Never invoke a port/connection or measurement control.
+ Click $root {OverflowButton}
+ $menu=Wait-Exact {$m=OverflowEvidence;if($m -and $m.visible){return $m}} 15
+ $e.menuVisible=$true;$e.menuPort=$menu.port;$e.menuConnect=$menu.connect;$e.menuIdentified=$menu.identified
+ WorkspaceDiagnostic 'overflow' $e
+ Click $root {OverflowButton}
+ $null=Wait-Exact {$m=OverflowEvidence;if($m -and !$m.visible){return $true}} 10
+ if(!(WorkspaceReady $e)){throw 'Expected stock workspace controls absent from visible menu.'}
+}
 function Workspace{
  if(InstallButton){$card=Card;if(!$card.Super){throw 'Wrong SUPER.'};Click $root {MainButton @('返回主图','Back to main plot')}}
- $null=Wait-Exact {
-  if(InstallButton){return}
-  $names=@(Nodes (RootElement $root)|ForEach-Object {([string]$_.Current.Name).Trim()})
-  if(($names -ccontains 'DK Test Studio · 4200A 离线' -or $names -ccontains 'DK Test Studio · 4200A offline' -or $names -ccontains '未连接，禁止输出') -and
-     ($names -ccontains '导航' -or $names -ccontains '工程导航' -or $names -ccontains 'Project Explorer' -or $names -ccontains '打开或收起工程导航')){return $true}
- } 75
+ $deadline=[DateTime]::UtcNow.AddSeconds(65);$stable=0
+ do{
+  $e=WorkspaceEvidence
+  if(!$e){Start-Sleep -Milliseconds 200;continue}
+  if($e.failure -or $e.identified){WorkspaceDiagnostic 'failure' $e;throw 'Unexpected workspace state.'}
+  if(WorkspaceReady $e){WorkspaceDiagnostic 'ready' $e;return}
+  if((WorkspaceBase $e) -and $e.overflow){$stable++}else{$stable=0}
+  if($stable -ge 2){InspectOverflow $e;return}
+  Start-Sleep -Milliseconds 250
+ }while([DateTime]::UtcNow -lt $deadline)
+ WorkspaceDiagnostic 'timeout' (WorkspaceEvidence)
+ throw 'Exact visible stock workspace evidence missing.'
 }
 function UpdateAction{
  $c=CardOnce
