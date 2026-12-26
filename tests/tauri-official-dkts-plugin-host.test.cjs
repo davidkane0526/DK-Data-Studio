@@ -141,3 +141,18 @@ test('external native updater uses fixed public trust, verified sidecar and sele
  assert.match(revision,/locked_revision\(&dir,id,&receipt\.previous_digest,builtins\)\?[\s\S]*select\(&dir,Some\(&previous\),builtins\)\?/);
  assert.doesNotMatch(native,/shell|execute_command|run_command|ui_hot_key\(app\)/);
 });
+
+test('stock updater uses the exact selected production main owner route for check, install and restore',()=>{
+ const external=source('src-tauri/src/official_dkts_external.rs');
+ const shared=source('src-tauri/src/official_dkts_plugin.rs'),owner=source('src-tauri/src/lan_project_native.rs');
+ const normal=external.slice(external.indexOf('fn external_document('),external.indexOf('type ExternalSetup'));
+ const guard='native_owner_query_allowed(&url,crate::lan_project_native::selected())';
+ assert.ok(/const TARGET:\s*&str\s*=\s*"http:\/\/tauri\.localhost\/src\/index\.html\?dkdsNativeOwner=1"/.test(owner));
+ assert.ok(normal.includes('app.config().identifier!=EXTERNAL_HOST'));
+ assert.ok(normal.includes('crate::local_main(window)?'));
+ assert.ok(normal.includes('!'+guard));assert.ok(shared.includes('!'+guard));
+ assert.ok(normal.includes('url.fragment().is_some()'));
+ assert.ok(normal.includes('host_document_generation(app)!=Some(expected)'));
+ assert.match(shared,/url\.query\(\)\.is_none\(\) \|\| \(owner_selected && url\.as_str\(\)==crate::lan_project_native::TARGET\)/);
+ assert.doesNotMatch(normal,/query_pairs|starts_with\(|contains\("dkdsNativeOwner/);
+});
