@@ -1,0 +1,154 @@
+name: Exact Tauri 0.1.52 combined ordinary no-sign proof
+on:
+  push:
+    branches: [feat/tauri-52-combined-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/feat/tauri-52-combined-proof'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    outputs:
+      startup-exe-artifact-id: ${{ steps.startup-exe-upload.outputs.artifact-id }}
+      startup-exe-sha256: ${{ steps.startup-exe.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage and test the existing renderer
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node --test tests/plugin-hot-update-transaction.test.js tests/cooperative-algorithm-hot-update.test.cjs tests/plugin-active-theme-hot-update.test.cjs tests/dedicated-hot-update-contract.test.js tests/hot-update-owner.test.js tests/hot-update-candidate.test.js tests/main-hot-update-registry.test.js tests/main-bundled-factory.test.cjs tests/signed-bundled-startup.test.cjs tests/signed-pulse-release.test.cjs tests/signed-pulse-distribution.test.cjs tests/tauri-proof-release-binary.test.cjs tests/main-hot-update-builtins.test.js tests/main-hot-update-additional-providers.test.js tests/pulse-sampler-hot-update.test.js tests/vth-hot-update.test.js tests/pulse-analysis-hot-update.test.js tests/ter-analysis-hot-update.test.js tests/resonance-hot-update.test.js tests/interactive-tcp-hot-adoption.test.cjs tests/hot-update-connection.test.js tests/connectivity-hot-update.test.js tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-diagnostics-host.test.cjs tests/tauri-async-scientific-diagnostics.test.cjs tests/tauri-context-overflow-diagnostics.test.cjs tests/test-project-document-references.js tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-preview-update-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs tests/cooperative-route-tool.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-official-dkts-plugin-host.test.cjs tests/test-recovery-deferred.js tests/test-recovery-project-identity.js tests/test-bundled-script-preload.js tests/tauri-main-window-chrome.test.cjs tests/tauri-tcp-host.test.cjs tests/tauri-agent-host.test.cjs tests/tauri-mcp-host.test.cjs tests/tauri-capture-host.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node --test tests/tauri-startup-deadline.test.cjs tests/plugin-manager-responsive-toolbar.test.cjs tests/test-plugin-manager.js
+          if ($LASTEXITCODE -ne 0) { throw 'Combined startup/menu/toolbar/resource regression failed.' }
+          node sdk/tools/dkds-plugin.js validate sdk/templates/cooperative-route-tool
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node --test tests/lan-owner-projection.test.cjs tests/tauri-lan-web-host.test.cjs tests/lan-project-viewer-exit.test.cjs tests/tauri-top-observation.test.cjs tests/tauri-appearance-host.test.cjs tests/tauri-interface-layout-host.test.cjs tests/test-popover-select-list.js
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node tests/test-startup-visual-perf.js
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+      - name: Test and compile the production Rust host
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-resource-proof]')
+        with:
+          repository: davidkane0526/DK-Test-Studio
+          ref: c18a43eac8d94facf492d11a3482ca292874d449
+          path: dkts-resource-fixture
+          persist-credentials: false
+      - name: Prove native background resource launcher on disposable Windows
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-resource-proof]')
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'Disposable Windows proof must not contain KULT.' }
+          $env:DKDS_RESOURCE_WINDOWS_PROOF = '1'
+          $env:DKDS_KULT_RESOURCE_FIXTURE = (Resolve-Path 'dkts-resource-fixture/integrations/dkds-native/resources/kult-v1.json').Path
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml native_hosted_windows_fixed_resource_launcher -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Resource recipe native proof failed.' }
+      - name: Hash the exact production smoke EXE
+        if: ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
+        id: startup-exe
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 src-tauri/target/release/dkds-tauri-desktop.exe).Hash
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        id: startup-exe-upload
+        if: ((github.event_name == 'workflow_dispatch' && inputs.startup_order_experiment) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[startup-ab-once]')))
+        with:
+          name: DKDS-Tauri-startup-experiment-exe
+          path: src-tauri/target/release/dkds-tauri-desktop.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Prove actual native owner opt-in startup without test-only host
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[native-owner-opt-in-proof]')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Hosted runner required.' }
+          $profile = Join-Path $env:RUNNER_TEMP ('owner-opt-in-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $profile | Out-Null
+          $env:WEBVIEW2_USER_DATA_FOLDER = $profile
+          $exe = (Resolve-Path 'src-tauri/target/release/dkds-tauri-desktop.exe').Path
+          $p = Start-Process -FilePath $exe -ArgumentList '--experimental-lan-current-project','--experimental-lan-committed-mirror','--experimental-lan-project-index','--diagnose-startup' -PassThru
+          try {
+            $trace = Join-Path ([IO.Path]::GetTempPath()) "dkds-startup-$($p.Id).tsv"
+            $until = [DateTime]::UtcNow.AddSeconds(65)
+            do {
+              Start-Sleep -Milliseconds 200
+              $lines = if (Test-Path -LiteralPath $trace) { @(Get-Content -LiteralPath $trace) } else { @() }
+              if ($p.HasExited) { throw 'Opt-in host exited before proof.' }
+            } until ([DateTime]::UtcNow -gt $until -or ($lines -match '^workspace-ready\s' -and $lines -match '^native-project-owner-document-attested\s'))
+            $start = @($lines | Where-Object { $_ -match '^native-project-owner-observer-installed\s' })
+            $mount = @($lines | Where-Object { $_ -match '^native-project-owner-document-attested\s' })
+            $bridge = @($lines | Where-Object { $_ -match '^native-project-mirror-bootstrap-registered\s' })
+            if ($start.Count -ne 1 -or $mount.Count -ne 1 -or $bridge.Count -ne 1 -or -not ($lines -match '^workspace-ready\s')) {
+              throw 'Actual production owner opt-in startup did not attest a document and reach workspace.'
+            }
+            if ([long]($mount[0] -split "`t")[1] -lt [long]($start[0] -split "`t")[1]) { throw 'Owner document attestation preceded observer installation.' }
+            Write-Host 'PASS actual non-fixture native owner startup and mirror bootstrap attestation (no consent or data sharing exercised).'
+          } finally {
+            if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }
+            $p.Dispose()
+            Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER -ErrorAction SilentlyContinue
+          }
+      - name: Smoke-test the Windows preview window
+        shell: pwsh
+        run: ./scripts/smoke-tauri-startup.ps1
+      - name: Build and exercise experimental TOP windows
+        env:
+          DKDS_TAURI_TOP_PREVIEW: '1'
+          DKDS_TOP_FOCUS_RUNNER: ${{ runner.environment }}
+        run: |
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+          node scripts/smoke-tauri-top-windows.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+      - name: Build preview without the QA fixture
+        run: cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DKDS-Tauri-Windows-branch-preview
+          path: src-tauri/target/release/dkds-tauri-desktop.exe
+          if-no-files-found: error
+      - name: Package and rehearse the isolated Windows preview installer
+        shell: pwsh
+        run: |
+          npx --yes --package @tauri-apps/cli@2.12.1 tauri bundle --ci --no-sign --no-binary-patching --features custom-protocol,experimental-top --bundles nsis --config src-tauri/tauri.preview-installer.json
+          if ($LASTEXITCODE -ne 0) { throw "Tauri installer bundling failed." }
+          $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one isolated preview installer." }
+          & ./scripts/smoke-tauri-preview-installer.ps1 -Installer $installers[0].FullName -RequireDirectMain
+      - name: Prove independent Tauri preview channel with disposable keys
+        if: ((github.event_name == 'workflow_dispatch' && inputs.preview_update_channel_proof) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-channel-proof]')))
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        shell: pwsh
+        run: |
+          node --test tests/tauri-preview-update-channel.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Tauri channel unit tests failed." }
+          $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one isolated preview installer." }
+          node scripts/prove-tauri-preview-update.cjs $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw "Tauri channel signature proof failed." }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DKDS-Tauri-Windows-unsigned-branch-installer
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
