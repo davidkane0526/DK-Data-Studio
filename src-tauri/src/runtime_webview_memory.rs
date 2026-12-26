@@ -65,14 +65,22 @@ async fn owners(app:&AppHandle)->Option<OwnerMap>{
 // missing parent, cycles and overlarge graphs are ineligible rather than guessed.
 fn root_frame(mut frame:ICoreWebView2FrameInfo)->Option<u32>{
     let mut seen=BTreeSet::new();
+    // Preserve each borrowed frame's COM owner while following parent info.
+    let mut chain=Vec::new();
     for _ in 0..12{
         let info=frame.cast::<ICoreWebView2FrameInfo2>().ok()?;
+        proof_mark("owned-memory-frame-cast-ok");
         let mut id=0;let mut kind=COREWEBVIEW2_FRAME_KIND::default();
-        unsafe{info.FrameId(&mut id).ok()?;info.FrameKind(&mut kind).ok()?;}
+        unsafe{info.FrameId(&mut id).ok()?;}
+        proof_mark("owned-memory-frame-id-ok");
+        unsafe{info.FrameKind(&mut kind).ok()?;}
+        proof_mark("owned-memory-frame-kind-ok");
         if id==0||!seen.insert(id){return None;}
         if kind==COREWEBVIEW2_FRAME_KIND_MAIN_FRAME{return Some(id);}
         if !matches!(kind,COREWEBVIEW2_FRAME_KIND_IFRAME|COREWEBVIEW2_FRAME_KIND_EMBED|COREWEBVIEW2_FRAME_KIND_OBJECT){return None;}
-        frame=unsafe{info.ParentFrameInfo().ok()?};
+        let parent=unsafe{info.ParentFrameInfo().ok()?};
+        chain.push((frame,info));
+        frame=parent;
     }
     None
 }
@@ -92,15 +100,29 @@ fn read_group(rows:ICoreWebView2ProcessExtendedInfoCollection)->Option<Group>{
     #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-info");
         if kind!=COREWEBVIEW2_PROCESS_KIND_RENDERER{continue;}
     #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-frame-start");
-        let iter=unsafe{row.AssociatedFrameInfos().ok()?.GetIterator().ok()?};
+        // WebView2's native iterator may depend on its collection storage.
+        // Keep the returned collection alive until after all iteration and
+        // explicitly release the iterator first, rather than chaining a
+        // temporary projected COM interface that is dropped immediately.
+        let frame_infos=unsafe{row.AssociatedFrameInfos().ok()?};
+        proof_mark("owned-memory-collection-associated-ok");
+        let iter=unsafe{frame_infos.GetIterator().ok()?};
+        proof_mark("owned-memory-collection-iterator-ok");
         let mut current=BOOL(0);unsafe{iter.HasCurrent(&mut current).ok()?;}
+        proof_mark("owned-memory-collection-current-ok");
         let mut roots=BTreeSet::new();let mut count=0;
         while current.as_bool(){
             count+=1;if count>MAX_FRAMES{return None;}
-            roots.insert(root_frame(unsafe{iter.GetCurrent().ok()?})?);
+            let frame=unsafe{iter.GetCurrent().ok()?};
+            proof_mark("owned-memory-collection-get-frame-ok");
+            roots.insert(root_frame(frame)?);
+            proof_mark("owned-memory-collection-root-ok");
             unsafe{iter.MoveNext(&mut current).ok()?;}
+            proof_mark("owned-memory-collection-next-ok");
         }
     #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-frame-end");
+        drop(iter);proof_mark("owned-memory-collection-iterator-drop-ok");
+        drop(frame_infos);proof_mark("owned-memory-collection-release-ok");
         group.insert(pid,roots);
     }
     #[cfg(feature="owned-memory-proof")] proof_mark("owned-memory-collection-done");

@@ -14,7 +14,7 @@ function start(profile){
 }
 function startupWitness(app){
  const file=path.join(require('node:os').tmpdir(),'dkds-startup-'+app.pid+'.tsv');
- const fixed=/^(?:rust-entry|before-tauri-run|tauri-builder-returned|host-setup|entry-navigation|custom-frame-shown|workspace-ready|owned-memory-(?:proof-(?:schedule|not-selected|selected|native-begin|native-done|dom-done|group-done|receipt)|owner-(?:core|frame)|collection-(?:count|row|info|frame-start|frame-end|done)|snapshot-dispatch|sample-(?:owner-start|first-start|attributable|handles|second-owner|second-snapshot)))$/;
+ const fixed=/^(?:rust-entry|before-tauri-run|tauri-builder-returned|host-setup|entry-navigation|custom-frame-shown|workspace-ready|owned-memory-(?:proof-(?:schedule|not-selected|selected|native-begin|native-done|dom-done|group-done|receipt)|owner-(?:core|frame)|collection-(?:count|row|info|frame-start|frame-end|done|associated-ok|iterator-ok|current-ok|get-frame-ok|root-ok|next-ok|iterator-drop-ok|release-ok)|frame-(?:cast-ok|id-ok|kind-ok)|snapshot-dispatch|sample-(?:owner-start|first-start|attributable|handles|second-owner|second-snapshot)))$/;
  let rows=[];try{rows=fs.readFileSync(file,'utf8').split(/\r?\n/).flatMap(l=>{const v=l.split('\t');return v.length===3&&fixed.test(v[0])&&/^\d+$/.test(v[1])&&/^\d+$/.test(v[2])?[v[0]]:[]});}catch{}
  const code=app.exitCode===null?'running':'0x'+(app.exitCode>>>0).toString(16).padStart(8,'0');
  console.log('WITNESS_STARTUP=exit:'+code+';stages:'+Array.from(new Set(rows)).join(',')+';tail:'+rows.slice(-14).join(','));
