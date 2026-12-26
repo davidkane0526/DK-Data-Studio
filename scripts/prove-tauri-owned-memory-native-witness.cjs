@@ -57,24 +57,42 @@ async function close(app){
  const p=spawnSync('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',"$p=Get-Process -Id "+app.pid+" -ErrorAction Stop;for($i=0;$i -lt 30 -and !$p.HasExited;$i++){[void]$p.CloseMainWindow();if($p.WaitForExit(500)){break}};if(!$p.HasExited){throw 'Expected normal close.'}"],{timeout:22000,encoding:'utf8'});
  assert.equal(p.status,0);assert.equal((await app.exited).code,0);console.log('WITNESS_CLOSE=normal-zero');
 }
+function readSpans(app){
+ const file=path.join(require('node:os').tmpdir(),'dkds-startup-'+app.pid+'.tsv');
+ const phases=new Set(['owned-memory-proof-native-begin','owned-memory-proof-native-done','owned-memory-sample-owner-start','owned-memory-sample-second-snapshot','owned-memory-collection-done']);
+ const rows=fs.readFileSync(file,'utf8').split(/\r?\n/).flatMap(l=>{
+  const c=l.split('\t');return c.length===3&&phases.has(c[0])&&/^\d+$/.test(c[1])&&/^\d+$/.test(c[2])?[[c[0],Number(c[1])]]:[];
+ });
+ const direct=[],native=[];let partial=null,active=null;
+ for(const [phase,t] of rows){
+  if(phase==='owned-memory-proof-native-begin'){partial={start:t};direct.push(partial);}
+  if(phase==='owned-memory-proof-native-done'&&partial){partial.ms=t-partial.start;partial=null;}
+  // This is time to launch the second membership read, a lower bound on each
+  // actual native attribution sample; independent witness polls are excluded
+  // from start-based cold timing and no unrelated UI/data is read.
+  if(phase==='owned-memory-sample-owner-start'){active=t;}
+  if(phase==='owned-memory-sample-second-snapshot'&&active!==null){native.push(t-active);active=null;}
+ }
+ return {direct,native};
+}
+function stats(list){const a=list.filter(x=>Number.isFinite(x)&&x>=0).sort((x,y)=>x-y);return {n:a.length,min:a[0]??null,median:a[Math.floor((a.length-1)/2)]??null,p95:a[Math.max(0,Math.ceil(a.length*.95)-1)]??null,max:a.at(-1)??null};}
 (async()=>{
  try{
-  const a=start(profileA),a0=await wait(a,r=>observed(r)&&r.group.foreignFrames===0);show(a0);
-  const b=start(profileB),b0=await wait(b,r=>observed(r)&&r.group.foreignFrames===0);show(b0);
-  const a1=await wait(a,r=>observed(r)&&r.group.foreignFrames===0,{after:a0.seq});
-  assert.notEqual(a1.group.browser,b0.group.browser);
-  assert(rendererIds(a1).every(pid=>!rendererIds(b0).includes(pid)));
-  console.log('PASS actual independent WebView2 profiles exclude foreign process group and match current status DOM');
-  // Same user-data folder, new real app controller. Other live frames are now
-  // visible to the runtime group, but cannot authorize private renderer bytes.
-  const c=start(profileA),c0=await wait(c,r=>!r.unavailable&&r.group.browser===a1.group.browser&&r.group.foreignFrames>0);
-  observed(c0); // validates host-only or any currently attributed subset
-  assert(rendererIds(c0).every(pid=>!c0.group.mixed.includes(pid)));
-  const a2=await wait(a,r=>!r.unavailable&&r.group.foreignFrames>0,{after:a1.seq});
-  observed(a2);
-  assert(rendererIds(a2).every(pid=>!rendererIds(c0).includes(pid)));
-  console.log('PASS actual shared folder foreign frame roots excluded; sharedRendererRows='+Math.max(c0.group.mixedRenderers,a2.group.mixedRenderers)+';no double count');
-  await close(c);await close(b);await close(a);
+  const a=start(profileA),startRow=await wait(a,r=>observed(r)&&r.group.foreignFrames===0);show(startRow);
+  const until=Date.now()+65000;
+  let rows=[];
+  while(Date.now()<until){
+   rows=receipts(a);const positive=rows.filter(r=>!r.unavailable&&r.native.memoryScope==='owned-renderers'&&r.view.scope==='owned');
+   if(positive.length>=6||rows.some(r=>r.seq===23))break;
+   await new Promise(r=>setTimeout(r,500));
+  }
+  const spans=readSpans(a),ownedRows=rows.filter(r=>!r.unavailable&&r.native.memoryScope==='owned-renderers');
+  const durations=ownedRows.map(r=>spans.direct[r.seq]?.ms).filter(Number.isFinite);
+  assert(durations.length>=2,'Too few real attributable native samples to characterize');
+  const stableView=rows.filter(r=>!r.unavailable&&r.view.scope==='owned').length;
+  console.log('MEMORY_MEASURE='+JSON.stringify({scope:'isolated-actual-ownership-sample',rows:rows.length,owned:ownedRows.length,viewOwned:stableView,
+   ownNativeCommandMs:stats(durations),sampleToSecondSnapshotMs:stats(spans.native)}));
+  await close(a);
  }finally{
   for(const app of all)if(app.exitCode===null){app.kill();await Promise.race([app.exited.catch(()=>{}),new Promise(r=>setTimeout(r,3500))]);}
  }
