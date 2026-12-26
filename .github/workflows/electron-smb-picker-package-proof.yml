@@ -1,0 +1,35 @@
+name: Fixed separate SMB picker package member contract (unpublished)
+on:
+  push:
+    branches: [feat/electron-smb-picker-package-proof]
+permissions:
+  contents: read
+jobs:
+  fixed-member:
+    if: github.repository == 'davidkane0526/DK-Data-Studio'
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+      fail-fast: false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact held adapter, no prototype or signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'HEAD^')" = '3dcebf533e45f5780ead9ed3ec57ac1011ab5612'
+          test "$(git rev-parse 'HEAD^^{tree}')" = '6b1a51f8815bc5bd594c5cf293251659226fdf7d'
+          test "$(git rev-parse 'HEAD^^')" = '69ed34499abc5a0a5f16af0cef31ed8051b9fca7'
+          test "$(git diff --name-only 'HEAD^' HEAD)" = '.github/workflows/electron-smb-picker-package-proof.yml'
+          node -e "const a=require('node:assert/strict'),p=require('node:child_process'),e=['tests/smb-picker-package-seal.test.cjs','tools/windows/prepare-smb-picker-package.js'];a.deepEqual(p.execFileSync('git',['diff','--name-only','HEAD^^','HEAD^'],{encoding:'utf8'}).trim().split(/\r?\n/).sort(),e.sort());"
+          test -z "${WINDOWS_SIGNING_PFX:-}${WINDOWS_SIGNING_PASSWORD:-}${CSC_LINK:-}${CSC_KEY_PASSWORD:-}${WIN_CSC_LINK:-}${WIN_CSC_KEY_PASSWORD:-}${CSC_KEY_LINK:-}"
+      - name: Ordinary existing paired seal and independent picker fixed-member tests
+        run: node --test tests/paired-helper-package-seal.test.cjs tests/smb-picker-package-seal.test.cjs
