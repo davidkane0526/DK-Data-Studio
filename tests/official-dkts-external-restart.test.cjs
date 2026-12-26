@@ -17,9 +17,33 @@ function publishedFixture(version,dir,hashes){
 }
 const old=publishedFixture('0.8.272',process.env.DKDS_OFFICIAL_EXTERNAL_272_DIR,['23e62ffe79ec6d5282fb6b1ee91689ca98f288565f0db92d127a7fd5a5963add','67a0fa530f8bd0f487594ee4350331fe6d9eb6614770520922f9b41ecf036c75','b6e342199f22933979b3ee0e652ea20fa2875c24418ad047ec135ca609e76055']);
 const next=publishedFixture('0.8.273',process.env.DKDS_OFFICIAL_EXTERNAL_273_DIR,['22658473655f982d992849fb65e6cfbd86a6c5c2889f7953e46dc91234d363f3','7a3c5cb2bb2c6309d07d011c93a30eb79ddb6af5709d644ea3765bfcd35df77a','f53ae09c486b036d92302d683e8bff408708e99f08815505fa89f27c708cd016']);
+
+function historicalProject(root){
+ const vm=require('node:vm'),window={},context=vm.createContext({window,console,structuredClone,queueMicrotask});
+ for(const name of ['edit-memory','table-owner-feed','model']){
+  const file=path.resolve(__dirname,'../src/core/data',name+'.js');vm.runInContext(fs.readFileSync(file,'utf8'),context,{filename:file});
+ }
+ const D=window.DKDSData,store=D.createStore(),F=require('../src/core/project/format');
+ const run='ci-stock-retention',id='dkts:kxci:'+run;
+ // Deliberately known fixture, not instrument output. This uses the ordinary historical
+ // acquisition schema so the real Store classifies the rows as protected on reopen.
+ store.add(D.createTable({id,semanticType:'science.transport.iv',metadata:{testFixture:'signed-update-readback-only',instrument:'KI4200A',rawInstrumentResponse:true,acquisition:{runId:run,provenance:'source'},dktsRun:{provenance:'kxci-native-acquisition'}},columns:[{key:'Vd',unit:'V',values:[-0.25,0,0.25]},{key:'Id',unit:'A',values:[-2e-9,1e-12,3e-9]}]}));
+ assert.equal(store.hasProtectedAcquisition(id),true);
+ const dataModel=D.serializeStore(store),bytes=Buffer.from(F.serializeProject({format:F.FORMAT,schemaVersion:F.SCHEMA_VERSION,version:'3.72.105',dataModel,host:{projectId:'isolated-stock-preservation'},plugins:{}}),'utf8');
+ const p=path.join(root,'projects','preserved-historical.dkds.json');fs.mkdirSync(path.dirname(p));fs.writeFileSync(p,bytes,{flag:'wx'});
+ const stamp=()=>{const s=fs.statSync(p,{bigint:true});return [s.dev,s.ino,s.size,s.mtimeNs,s.birthtimeNs];},savedStamp=stamp();
+ const ref=structuredClone(dataModel);
+ return ()=>{
+  const current=fs.readFileSync(p);assert(current.equals(bytes),'Prior protected project bytes changed');assert.deepEqual(stamp(),savedStamp,'Original protected project was rewritten or replaced');
+  const reopened=D.restoreStore(F.parseProjectBytes(current).project.dataModel);
+  assert.equal(reopened.hasProtectedAcquisition(id),true);assert.deepEqual(structuredClone(D.serializeStore(reopened)),ref,'Protected columns, units, values and history must round-trip');
+ };
+}
+
 function fixture(t,baseBytes=old.archive){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'dkds-stock-dkts-')),pluginDir=path.join(root,'plugins'),basePath=path.join(pluginDir,ID+'.dkplugin');
- fs.mkdirSync(pluginDir);fs.writeFileSync(basePath,baseBytes);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.mkdirSync(pluginDir);fs.writeFileSync(basePath,baseBytes);const checkHistorical=historicalProject(root);
+ t.after(()=>{try{checkHistorical();}finally{fs.rmSync(root,{recursive:true,force:true});}});
  const owner={},event={owner,document:'main-doc'},foreign={owner:{},document:'foreign'},dir=path.join(root,'signed-external-'+sha(ID)+'-v1');
  const control={captures:0,document:'main-doc',lease:true,approved:true,approvals:0,requests:0,afterConfirm:null,feed:next,tamper:''};
  const captureBase=()=>{
@@ -47,7 +71,7 @@ function fixture(t,baseBytes=old.archive){
   const base=captureBase(),selection=host.selectExternal(base),pkg=selection?.pkg||base.pkg;
   return host.externalList(e,{packages:[exposed(pkg)],errors:[]});
  };
- const unchanged=()=>assert(fs.readFileSync(basePath).equals(baseBytes),'Approved prior local base bytes must remain unchanged');
+ const unchanged=()=>{checkHistorical();assert(fs.readFileSync(basePath).equals(baseBytes),'Approved prior local base bytes must remain unchanged');};
  const archivePath=digest=>path.join(dir,'package-'+digest+'.dkplugin');
  return {root,dir,basePath,event,foreign,control,captureBase,start,operation,list,unchanged,archivePath};
 }
