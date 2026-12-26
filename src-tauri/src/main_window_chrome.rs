@@ -175,6 +175,8 @@ pub async fn main_window_chrome(
                     crate::startup_trace::mark_web_phases(timings);
                 }
                 crate::startup_trace::mark("workspace-ready");
+                #[cfg(all(windows,feature="owned-memory-proof"))]
+                crate::runtime_native_memory::schedule_owned_memory_proof(window.clone());
             }
             return Ok(None);
         }

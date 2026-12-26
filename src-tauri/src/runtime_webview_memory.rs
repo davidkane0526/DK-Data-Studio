@@ -253,3 +253,20 @@ mod tests{
         let cadence=MemoryCadence::default();assert!(cadence.permit());assert!(!cadence.permit());
     }
 }
+
+#[cfg(feature="owned-memory-proof")]
+pub(super) async fn proof_frame_group(window:&WebviewWindow)->Option<serde_json::Value>{
+    let app=window.app_handle();let owned=owners(app).await?;let all=snapshots(app,&owned).await?;
+    let ids=attributable(&owned,&all)?;
+    let mut frames=0;let mut mixed=0;let mut shared_candidates=BTreeSet::new();
+    for (&browser,rows) in &all{
+        let local:BTreeSet<_>=owned.values().filter(|(b,_)|*b==browser).map(|(_,f)|*f).collect();
+        for (&pid,roots) in rows{
+            frames+=roots.difference(&local).count();
+            if !roots.is_disjoint(&local)&&!roots.is_subset(&local){mixed+=1;shared_candidates.insert(pid);}
+        }
+    }
+    let own_browser=owned.get("main")?.0;
+    Some(serde_json::json!({"browser":own_browser,"foreignFrames":frames,"mixedRenderers":mixed,
+        "attributed":ids,"mixed":shared_candidates}))
+}
