@@ -1,0 +1,53 @@
+name: Electron ordinary UNC trusted UI proof
+on:
+  push:
+    branches: [feat/electron-typed-unc-proof]
+permissions:
+  contents: read
+jobs:
+  unc-renderer:
+    if: github.ref == 'refs/heads/feat/electron-typed-unc-proof'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact source and static contracts
+        shell: pwsh
+        run: |
+          if ((git rev-parse 'HEAD^') -ne '3802890ad8eac6f1f221a95748688bcc3df7abec') { throw 'Unexpected held source.' }
+          if ((git rev-parse 'HEAD^^{tree}') -ne '43b4ca8557581eb0af40eba009a535a53bd9424a') { throw 'Unexpected held tree.' }
+          if (Test-Path -LiteralPath 'C:\S4200') { throw 'Disposable runner only.' }
+          git diff --exit-code HEAD^ HEAD -- src/plugins/connectivity-center/smb-panel.js tests/electron-smb-typed-unc.test.cjs tests/manifest.js
+          if ($LASTEXITCODE -ne 0) { throw 'Proof source changed.' }
+          node --test tests/electron-smb-typed-unc.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Typed UNC regression failed.' }
+          node tests/test-v36817-smb-action-density.js
+          if ($LASTEXITCODE -ne 0) { throw 'SMB action density failed.' }
+          node tests/test-v3669-import-smb-window-chrome.js
+          if ($LASTEXITCODE -ne 0) { throw 'SMB window chrome failed.' }
+          node tests/test-v36148-connectivity-navigation.js
+          if ($LASTEXITCODE -ne 0) { throw 'Connectivity navigation failed.' }
+      - name: Install existing Electron host runtime
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { throw 'Electron installation failed.' }
+      - name: Actual Electron Chromium trusted UI
+        shell: pwsh
+        run: |
+          $stdout = Join-Path $env:RUNNER_TEMP 'dkds-unc-stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'dkds-unc-stderr.log'
+          $exe = (Resolve-Path 'node_modules/electron/dist/electron.exe').Path
+          $fixture = (Resolve-Path 'tests/fixtures/electron-smb-typed-unc-proof.cjs').Path
+          $p = Start-Process -FilePath $exe -ArgumentList ('"' + $fixture + '"') -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+          Get-Content -LiteralPath $stdout
+          Get-Content -LiteralPath $stderr
+          if ($p.ExitCode -ne 0 -or -not (Select-String -LiteralPath $stdout -SimpleMatch 'PASS actual Electron renderer trusted UNC open/import')) { throw 'Actual Electron proof failed.' }
