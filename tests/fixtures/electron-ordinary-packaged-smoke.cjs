@@ -23,8 +23,18 @@ async function main(){
   ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});let seq=0;
   function call(method,params={}){return new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{ws.removeEventListener('message',receive);reject(Error(method+' timeout'));},5000);function receive(event){const row=JSON.parse(event.data);if(row.id!==id)return;clearTimeout(timer);ws.removeEventListener('message',receive);row.error?reject(Error(row.error.message)):resolve(row.result);}ws.addEventListener('message',receive);ws.send(JSON.stringify({id,method,params}));});}
   const ready=await wait('ordinary DKDS foundation ready',async()=>{if(exit)throw Error('ordinary app exited '+JSON.stringify(exit));const r=await call('Runtime.evaluate',{expression:"(()=>({ready:!!window.DKDSPlugins?.manager?.get('builtin.data-center')?.active&&!window.DKDSPlugins?.startupState?.()?.deferredPending,dkts:!!window.DKDSPlugins?.manager?.get('com.dkts.keithley-4200'),official:window.electronAPI?.officialDktsUpdateAvailable?.(),inert:document.body.inert,version:document.querySelector('.version')?.textContent}))()",returnByValue:true});return r.result?.value?.ready?r.result.value:null;});
-  assert.equal(ready.dkts,false);assert.equal(ready.official,false);assert.equal(ready.inert,false);assert.equal(ready.version,'v'+pkg.version);
-  console.log('WINDOWS ORDINARY PACKAGED DKDS HOT ROUTE ISOLATION PASS: real unmodified ASAR native window, ordinary foundation active, no DKTS plugin/official facet, no hosted adapter in package.');
+  // The stock host intentionally advertises its signed-channel route as of
+  // 3.72.106. Availability is not authorization, and this empty host has
+  // neither a selected external package nor any signed selection.
+  assert.equal(ready.dkts,false);assert.equal(ready.official,true);assert.equal(ready.inert,false);assert.equal(ready.version,'v'+pkg.version);
+  const id='com.dkts.keithley-4200',digest=require('node:crypto').createHash('sha256').update(id).digest('hex');
+  const installed=path.join(profile,'plugins',id+'.dkplugin'),selected=path.join(profile,'signed-external-'+digest+'-v1','selection.json');
+  assert.equal(fs.existsSync(installed),false);assert.equal(fs.existsSync(selected),false);
+  const denied=await call('Runtime.evaluate',{expression:"(async()=>{try{await window.electronAPI.officialDktsUpdate({operation:'check',scope:{pluginId:'com.dkts.keithley-4200',activityId:'dkts-keithley-4200',version:'0.8.272',projectId:'missing',tabId:'missing'}});return {denied:false}}catch(error){return {denied:true,message:String(error?.message||error)}}})()",awaitPromise:true,returnByValue:true});
+  assert.equal(denied.result?.value?.denied,true);
+  assert.match(denied.result.value.message,/Signed external update identity or transaction changed\./);
+  assert.equal(fs.existsSync(installed),false);assert.equal(fs.existsSync(selected),false);
+  console.log('WINDOWS ORDINARY PACKAGED DKDS HOT ROUTE ISOLATION PASS: real unmodified ASAR native window, ordinary foundation active, stock route present but actual check without installed owner denied, no package or selection record, no hosted adapter in package.');
   // Disposable empty app, no user project or device. Ordinary native close.
   try{await call('Runtime.evaluate',{expression:"window.electronAPI?.closeCurrentWindow?.()",awaitPromise:true,returnByValue:true});}catch{}
   const result=await Promise.race([ended,sleep(15000).then(()=>null)]);assert.ok(result&&result.code===0,'ordinary packaged application should close normally');

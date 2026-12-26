@@ -25,6 +25,7 @@ sandbox.globalThis=sandbox.window;
 vm.createContext(sandbox);
 vm.runInContext(read('src/core/data/state-store.js'),sandbox,{filename:'state-store.js'});
 vm.runInContext(read('src/plugins/data-center/artifact-selection.js'),sandbox,{filename:'data-center/artifact-selection.js'});
+vm.runInContext(read('src/plugins/data-center/artifact-catalog.js'),sandbox,{filename:'data-center/artifact-catalog.js'});
 vm.runInContext(read('src/plugins/data-center/command-runtime.js'),sandbox,{filename:'data-center/command-runtime.js'});
 vm.runInContext(read('src/plugins/data-center/domain-runtime.js'),sandbox,{filename:'data-center/domain-runtime.js'});
 vm.runInContext(read('src/plugins/data-center/chart-runtime.js'),sandbox,{filename:'data-center/chart-runtime.js'});
@@ -119,13 +120,19 @@ const ctx={
 };
 const artifactListNode=page.querySelector('#dcArtifactList');
 const artifactListUnit={element:artifactListNode,setItems(specs=[]){artifactListNode.replaceChildren();for(const spec of specs){const row=new FakeNode('row');Object.assign(row.dataset,spec.dataset||{});row.setAttribute('role',String(spec.role||'option'));row.setAttribute('aria-label',String(spec.ariaLabel||spec.title||''));const body=new FakeNode('body'),title=new FakeNode('title'),meta=new FakeNode('meta');title.textContent=String(spec.title||'');meta.textContent=String(spec.meta||'');body.appendChild(title);body.appendChild(meta);if(spec.leading)row.appendChild(spec.leading);row.appendChild(body);artifactListNode.appendChild(row);}return artifactListNode.children.slice();},items(){return artifactListNode.children.slice();}};
-const presentationStub={workbench:{},artifactList:artifactListNode,artifactListUnit,objectHeader:{meta:page.querySelector('#dcArtifactCount')},objects:{element:page.querySelector('.dc-artifact-pane')},showPreviewTable:(_columns,rows)=>{const host=page.querySelector('#dcTablePreview');host.replaceChildren();for(const row of rows||[]){const tr=new FakeNode('tr');tr.textContent=JSON.stringify(row);host.appendChild(tr);}return true;},showPreviewEmpty:message=>{page.querySelector('#dcTablePreview').textContent=String(message||'');return true;},showPreviewJson:value=>{page.querySelector('#dcTablePreview').textContent=String(value||'');return true;},renderFormulaRefs:noop,mountParameterForm:(_host,_schema,{value}={})=>({getValue:()=>value||{},validate:()=>({ok:true}),destroy:noop}),dispose:noop};
+const multiSelectModes=[];
+const presentationStub={workbench:{},showMultiSelect:enabled=>multiSelectModes.push(enabled),artifactList:artifactListNode,artifactListUnit,objectHeader:{meta:page.querySelector('#dcArtifactCount')},objects:{element:page.querySelector('.dc-artifact-pane')},showPreviewTable:(_columns,rows)=>{const host=page.querySelector('#dcTablePreview');host.replaceChildren();for(const row of rows||[]){const tr=new FakeNode('tr');tr.textContent=JSON.stringify(row);host.appendChild(tr);}return true;},showPreviewEmpty:message=>{page.querySelector('#dcTablePreview').textContent=String(message||'');return true;},showPreviewJson:value=>{page.querySelector('#dcTablePreview').textContent=String(value||'');return true;},renderFormulaRefs:noop,mountParameterForm:(_host,_schema,{value}={})=>({getValue:()=>value||{},validate:()=>({ok:true}),destroy:noop}),dispose:noop};
 const views={pageHtml:()=>'',attach:()=>presentationStub};
 
 (async()=>{
   controller.hotUpdate=modules.get('builtin.data-center:controller').createHotUpdateAdmission(ctx);
   const mounted=await feature.mount(ctx,controller,views,{});
   assert(mounted?.deactivate,'Data Center mount must return a disposable runtime.');
+  assert(multiSelectModes[0]===false,'mount must display single-select state');
+  mounted.domain.actions.setMultiSelect({value:true});
+  assert(multiSelectModes.at(-1)===true,'actual domain selection action must update presentation');
+  mounted.domain.actions.setMultiSelect({value:false});
+  assert(multiSelectModes.at(-1)===false,'single-select restored through actual owner');
 
   // A populated canonical Store must seed the production Unit tree during mount.
   // No analysis:opened or data:artifacts-changed event is allowed to be required
