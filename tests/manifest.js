@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/pulse-sampler-hot-update.test.js", "args": [] },
     { "file": "tests/active-super-context-reserve.test.cjs", "args": [] },
     { "file": "tests/test-generated-plugin-native-approval.js", "args": [] },
     { "file": "tests/test-plugin-activation-rollback.js", "args": [] },
@@ -2386,6 +2387,7 @@ module.exports = {
     }
   ],
   "check": [
+    { "file": "tests/pulse-sampler-hot-update.test.js", "args": [] },
     { "file": "tests/test-initial-main-window-options.js", "args": [] },
     { "file": "tests/signed-lan-feed-refresh.test.cjs", "args": [] },
     { "file": "tests/electron-lan-project-follower.test.cjs", "args": [] },

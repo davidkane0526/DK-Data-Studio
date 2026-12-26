@@ -1,4 +1,4 @@
-name: DKDS Electron stock external signed update transaction (unpublished)
+name: DKDS Electron .106 combined stock signed update and Pulse 1.9.34 (unsigned proof)
 on:
   push:
     branches: [feat/electron-stock-external-signed-proof]
@@ -51,6 +51,7 @@ jobs:
             Remove-Item Env:DKDS_OFFICIAL_EXTERNAL_273_DIR -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $fixture -Recurse -Force
           }
+          if ((Get-Content package.json -Raw | ConvertFrom-Json).version -cne '3.72.106') { throw 'Not the .106 release candidate.' }
           npm run check
       - name: Ordinary unsigned Windows distribution
         shell: pwsh
@@ -79,3 +80,41 @@ jobs:
       - name: Actual independent mobile registry
         if: always()
         run: npm run mobile:test
+  pulse:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/electron-stock-external-signed-proof' && github.event_name == 'push'
+    runs-on: windows-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build ordinary Core and exact bundled ZIP
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency install failed' }
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { throw 'Electron install failed' }
+          node scripts/prepare-dev-start.js
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary Core generation failed' }
+          node scripts/validate-plugins.js
+          if ($LASTEXITCODE -ne 0) { throw 'SDK contract failed' }
+          node -e "const fs=require('node:fs'),a=require('node:assert/strict'),c=require('node:crypto'),r=require('./desktop/plugin-package-reader'),p='src/generated/plugins/com.dkds.tools.pulse-sampler.dkplugin';const b=fs.readFileSync(p);a.equal(b.length,74369);a.equal(c.createHash('sha256').update(b).digest('hex'),'f9ff3f58cf96770e3d951d5ede9597a2c0d1dcb5906888927205d8a2393984bf');a.equal(r.readPluginPackageBytes(b).manifest.version,'1.9.34');console.log('PASS actual generated bundled ZIP byte-identical to previously signed Pulse 1.9.34.');"
+          if ($LASTEXITCODE -ne 0) { throw 'Exact signed ZIP package mismatch' }
+      - name: Semantics, preserved old boundaries, old data, and cooperative lifecycle
+        shell: pwsh
+        run: |
+          node --test tests/pulse-sampler-hot-update.test.js
+          if ($LASTEXITCODE -ne 0) { throw 'Waveform and lifecycle proof failed' }
+          node tests/test-v37142-pulse-sampler-production-unit-cutover.js
+          if ($LASTEXITCODE -ne 0) { throw 'Shared unit contract failed' }
+      - name: Actual ordinary Electron host, real Pulse owner and waveform
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'pulse34-real-electron.log'
+          & (Join-Path $PWD 'node_modules/electron/dist/electron.exe') (Join-Path $PWD 'tests/fixtures/electron-pulse34-bundle-proof.cjs') 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'Actual Electron owner failed' }
+          if (@(Select-String -Path $log -SimpleMatch 'PASS ACTUAL ELECTRON PULSE34 BUNDLE').Count -ne 1) { throw 'Missing unique actual owner witness' }
