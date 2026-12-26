@@ -1,6 +1,7 @@
 (() => {
   async function mount(ctx,controller=null,views=null,adapter={}){
     const D=ctx.data.model,F=ctx.data.formula,Commands=ctx.modules.require('command-runtime');
+    const {artifactAssignments,artifactOrigin,artifactFields,availableArtifactFields:availableFields}=ctx.modules.require('artifact-catalog');
     const hot=controller?.hotUpdate;
     if(!hot)throw Error('Data Center hot-update admission unavailable.');
     const baseDom=ctx.ui.dom,dom={...baseDom,on:(target,event,fn,options)=>baseDom.on(target,event,hot.wrap(fn),options),delegate:(target,event,selector,fn,options)=>baseDom.delegate(target,event,selector,hot.wrap(fn),options)};
@@ -76,7 +77,7 @@
     });
 
     const presentation=sharedViews?.attach?.(ctx,page,{
-      refresh:hot.wrap(()=>renderAllUi()),runWorkflow:()=>runWorkflow(),
+      refresh:hot.wrap(()=>renderAllUi()),runWorkflow:()=>runWorkflow(),multiSelect:hot.wrap(setMultiSelectPresentation),
       chartFileStem:()=>`data_center_${state.chart.provider||'chart'}`,chartCsv:()=>''
     })||null;
     if(!presentation?.workbench)throw new Error('Data Center Unit presentation did not provide PluginWorkspace.');
@@ -105,29 +106,16 @@
     // Chart PRIME / PlotView ownership is provided by unit-presentation.js.
 
     function assignmentTargets(){try{return sourceCapability?.targets?.()||[];}catch{return [];}}
-    function artifactAssignments(a){return Array.isArray(a?.metadata?.dataAssignments)?a.metadata.dataAssignments.map(String):null;}
     function assignmentMatches(a,filter=assignmentFilter){if(filter==='all')return true;const rows=artifactAssignments(a);if(filter==='unassigned')return Array.isArray(rows)&&rows.length===0;if(!Array.isArray(rows))return false;return rows.includes('*')&&!assignmentTargets().some(row=>String(row.id)===filter&&row.explicit===true)||rows.includes(filter);}
     function assignmentSummary(a){const rows=artifactAssignments(a);if(!Array.isArray(rows))return '';if(rows.includes('*'))return '全部分析';if(!rows.length)return '仅数据中心';const map=new Map(assignmentTargets().map(row=>[String(row.id),String(row.label||row.name||row.id)]));return rows.map(id=>map.get(id)||id).join('、');}
-    function artifactOrigin(a){
-      const parents=Array.isArray(a?.lineage?.parents)?a.lineage.parents.filter(Boolean):[];
-      const imported=a?.metadata?.importedSource===true||(a?.provenance||[]).some(step=>String(step?.type||'').toLowerCase()==='import')||(a?.provenanceTypes||[]).some(type=>String(type||'').toLowerCase()==='import');
-      return imported&&!parents.length?'raw':(parents.length||!imported?'derived':'raw');
-    }
     function lineageMatches(a){return lineageFilter==='all'||artifactOrigin(a)===lineageFilter;}
-    function artifactFields(a){
-      const rows=[];const add=value=>{const label=String(value||'').trim();if(label&&!rows.some(row=>row.toLocaleLowerCase()===label.toLocaleLowerCase()))rows.push(label);};
-      if(a?.kind==='data.table')for(const c of a.columns||[]){if(String(c?.role||'')==='index')continue;add(c?.name||c?.key);}
-      else if(['data.series','data.sweep','data.transform'].includes(a?.kind)){add(a.xName);add(a.yName);}
-      else if(a?.kind==='result.matrix'){add(a.xName);add(a.yName);add(a.valueName);}
-      return rows;
-    }
     function fieldMatches(a){if(!fieldFilter)return true;const wanted=fieldFilter.toLocaleLowerCase();return artifactFields(a).some(field=>field.toLocaleLowerCase()===wanted);}
     function invalidateArtifactCaches(){catalogCache={revision:-1,rows:[]};fullCache={id:'',revision:-1,artifact:null};}
     function catalog(){const revision=Number(ctx.data.artifacts.revision?.())||0;if(catalogCache.revision===revision)return catalogCache.rows;const rows=ctx.data.artifacts.listMetadata({includeTransient:true});catalogCache={revision,rows};return rows;}
     function assignmentArtifacts(){return catalog().filter(a=>assignmentMatches(a));}
     function lineageArtifacts(){return assignmentArtifacts().filter(lineageMatches);}
     function artifacts(){return lineageArtifacts().filter(fieldMatches);}
-    function availableArtifactFields(){const counts=new Map();for(const a of lineageArtifacts())for(const field of artifactFields(a)){const key=field.toLocaleLowerCase(),row=counts.get(key)||{field,count:0};row.count+=1;counts.set(key,row);}return [...counts.values()].sort((a,b)=>b.count-a.count||a.field.localeCompare(b.field,'zh-CN',{numeric:true,sensitivity:'base'}));}
+    function availableArtifactFields(){return availableFields(lineageArtifacts());}
     function renderDataNavigation(){
       const lineage=$('#dcLineageFilter'),field=$('#dcFieldFilter');if(!lineage||!field)return;
       lineage.value=['all','raw','derived'].includes(lineageFilter)?lineageFilter:'all';lineageFilter=lineage.value;
@@ -219,11 +207,13 @@
     }
     function provider(type,id){const list=type==='processor'?ctx.workflow.processors.list():ctx.workflow.analyzers.list();return list.find(p=>p.id===id)||null;}
     function currentOutputArtifact(){const result=lastExecution?.outputs?.result;if(D.isArtifact(result)&&result.kind==='data.table')return result;if(lastExecution?.nodeResults){const candidates=Object.values(lastExecution.nodeResults).flatMap(v=>D.isArtifact(v)?[v]:v&&typeof v==='object'?Object.values(v).filter(D.isArtifact):[]).filter(a=>a.kind==='data.table');if(candidates.length)return candidates.at(-1);}return activeArtifact();}
-    function exportActiveTableCsvImpl(){return ctx.modules.require('table-csv').exportTable(ctx,currentOutputArtifact());}
+    function csvCell(value,column,single){const text=Number.isNaN(value)&&D.COLUMN_BUFFER_DTYPES.includes(column?.dtype)?'':String(value??'');if(single&&text==='')return '""';return /[",\n\r]/.test(text)?`"${text.replace(/"/g,'""')}"`:text;}
+    function activeTableCsv(){const table=currentOutputArtifact();if(!table||table.kind!=='data.table')throw new Error('当前没有可导出的 DataTable。');const columns=Array.isArray(table.columns)?table.columns:[];if(!columns.length)throw new Error('当前 DataTable 没有列。');const rows=[columns.map(c=>csvCell(c.name||c.key||'column')).join(',')];for(let r=0;r<Number(table.rowCount||0);r++)rows.push(columns.map(c=>csvCell(c.values?.[r],c,columns.length===1)).join(','));return {table,text:rows.join('\n')};}
+    async function exportActiveTableCsvImpl(){const {table,text}=activeTableCsv(),stem=String(table.name||'').trim().replace(/[\\/:*?"<>|]+/g,'_').replace(/(?:\.csv)+$/i,'')||'data_table';const saved=await ctx.io.saveCsv(text,`${stem}.csv`);return reportCsvSave(ctx.status,saved);}
 
     function syncArtifactChecks(){const s=selectionRuntime.selectedIds();for(const i of Array.from(artifactListEl?.querySelectorAll?.('.dc-artifact-item')||[])){const c=dom.query('.dc-artifact-check',i);if(c)c.checked=s.has(String(i.dataset.artifactId||''));}}
     function renderArtifacts(){
-      const list=artifactListEl;if(!list)return;renderAssignmentFilter();renderDataNavigation();list.classList.toggle('is-multi-select',multiSelectMode);const multiBtn=$('#dcMultiSelectBtn');if(multiBtn){multiBtn.classList.toggle('selected',multiSelectMode);multiBtn.setAttribute('aria-pressed',multiSelectMode?'true':'false');}const rows=artifacts();const countNode=presentation.objectHeader?.meta||$('#dcArtifactCount');if(countNode)countNode.textContent=`${rows.length} 个`;
+      const list=artifactListEl;if(!list)return;renderAssignmentFilter();renderDataNavigation();presentation.showMultiSelect(multiSelectMode);const rows=artifacts();const countNode=presentation.objectHeader?.meta||$('#dcArtifactCount');if(countNode)countNode.textContent=`${rows.length} 个`;
       if(!rows.length){artifactListUnit?.setItems?.([]);dom.html(list,'<div class="empty-state">当前筛选条件下没有数据对象。可清除用途/层级/字段筛选，或从主界面导入并调整“数据用途”。</div>');return;}
       const specs=rows.map(a=>{
         const id=String(a?.id||''),columnCount=Array.isArray(a?.columns)?a.columns.length:0,dimensions=a?.kind==='data.table'?`${Number(a?.rowCount)||0} 行 · ${columnCount} 列`:['data.series','data.sweep','data.transform'].includes(a?.kind)?`${Number(a?.length)||0} 点`:a?.kind||'data.artifact';
@@ -308,7 +298,6 @@
       multiSelectMode=next;renderArtifacts();artifactSelectionView?.refresh?.({reveal:false});domain?.notify?.('multi-select');
       return true;
     }
-    dom.on($('#dcMultiSelectBtn'),'click',()=>setMultiSelectPresentation());
     dom.on($('#dcSelectAllBtn'),'click',()=>selectAllVisibleArtifacts());
     dom.on($('#dcInvertSelectionBtn'),'click',()=>invertVisibleArtifactSelection());
     dom.on($('#dcClearSelectionBtn'),'click',()=>clearVisibleArtifactSelection());
@@ -422,6 +411,15 @@
     renderAllUi();
 
     return {domain,presentation,prepareMainHotUpdate:owner=>hot.prepare(owner,()=>workflowStatus.state!=='running'&&chartRuntime.hotUpdateIdle()),deactivate(){offState?.();invalidateProjectRuns();offArtifactSelectionChecks?.();artifactSelectionView?.dispose?.();quickPanel?.destroy?.();stepPanels.forEach(h=>h?.destroy?.());chartRuntime.dispose?.();presentation?.dispose?.();}};
+  }
+  function reportCsvSave(status,saved){
+    // The desktop/web bridge can acknowledge the export without returning a
+    // name. An Android document URI is opaque, not a display name.
+    const path=typeof saved==='string'?saved:'';
+    if(saved!==true&&!path.trim()){status.set('未导出 CSV。');return false;}
+    const name=/^[a-z][\w+.-]*:\/\//i.test(path)?'':path.split(/[\\/]/).pop();
+    status.set(`已导出 ${name||'CSV'}。`);
+    return true;
   }
   window.DKDSPluginModules.define('builtin.data-center','feature-runtime',Object.freeze({mount}));
 })();
