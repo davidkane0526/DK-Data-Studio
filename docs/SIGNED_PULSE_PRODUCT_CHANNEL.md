@@ -2,6 +2,11 @@
  
 The reviewed application embeds the distinct Pulse-only public key in `src-tauri/signed-pulse-trust.json`. The first production feed is signed Pulse 1.9.34, for the original 1.9.33 bundled baseline with canonical SHA-256 `5c6a4f77b14ec7c1c6ca64d8fba554e5672aa37dd5424368fb4461773a321075`. The 0.1.40 host deliberately retains that baseline so the plugin manager can adopt the actual corrected signed revision without app restart. Hosted Windows proof used the actual fixed HTTPS feed, real native Cancel and Update, automatic hidden owner, and verified the corrected waveform and unchanged saved synthetic old segment (job 159897254900). The normal ZIP importer continues to refuse bundled IDs. The channel currently supports only the exact cooperative Pulse Sampler workbench authority, not arbitrary bundled ZIP overrides.
 
+### Application baseline 1.9.34
+
+When the normal application itself ships the exact previously signed Pulse 1.9.34 ZIP (74,369 bytes; SHA-256 `f9ff3f58cf96770e3d951d5ede9597a2c0d1dcb5906888927205d8a2393984bf`), a verified historical 1.9.33→1.9.34 selector is already satisfied. Its original signed bytes and protected project results are retained; the app starts only its embedded factory and does not advertise a redundant pending update. New releases remain bound to the new exact bundled baseline. If and only if a Check of the new index returns HTTP 404, the app revalidates the immutable historical revision's signed descriptor to report the current version. Install never falls back to the old lane. Network and signature errors remain errors. The original 1.9.33 lane and its signed archive are not modified.
+
+
 ## Publisher handoff
 
 The real DKDS repository has no active Pages deployment. This lane therefore uses the existing DKDS raw GitHub branch publication mechanism (no new Pages setting, site, or cross-repository update source): `https://raw.githubusercontent.com/davidkane0526/DK-Data-Studio/feat/tauri-rust-desktop/updates/bundled-pulse/<baselineSha256>/`. The public site is a namespace inside the established Core branch, not the app index or the DKTS plugin feed.
