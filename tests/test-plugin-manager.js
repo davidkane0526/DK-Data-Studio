@@ -43,6 +43,8 @@ const managerUi = fs.readFileSync(path.join(__dirname,'..','src','core','plugins
 assert(managerUi.includes("PLUGIN_TYPE_ORDER=['foundation','data','algorithm','workbench','task','tool','theme','extension','developer']"),'Plugin Manager must render explicit capability/domain sections instead of only builtin/user source groups.');
 assert(!managerUi.includes("label:'系统插件'")&&!managerUi.includes("label:'用户插件'"),'Plugin Manager must not use source-only sections as its primary information architecture.');
 assert(managerUi.includes('const groupId=pluginTypeMeta(plugin).id')&&!managerUi.includes("plugin.source==='builtin'?'system':'user'"),'Plugin cards must mount into the explicit pluginType section rather than the legacy source group.');
+assert(managerUi.includes('owners.get(row.pluginId)')&&managerUi.includes('renderResourceStatus(resourceOwners,resourceGeneration)'),'Native resource status must render only on the exact owning plugin card.');
+assert(!/keithley|kxci|4200|\bdkts\b|\btest studio\b/i.test(managerUi),'The shared Plugin Manager must not contain product-specific resource presentation.');
 vm.runInNewContext(source,sandbox,{filename:'plugin-kernel.js'});
 const P=sandbox.DKDSPlugins;
 
