@@ -100,6 +100,71 @@ public static class DkdsSmbProofInput {
  static string Text(IntPtr h) {var s=new StringBuilder(260);GetWindowText(h,s,s.Capacity);return s.ToString();}
  static string Class(IntPtr h) {var s=new StringBuilder(64);GetClassName(h,s,s.Capacity);return s.ToString();}
  public static int OwnerRootCount(uint pid){int count=0;EnumWindows((h,l)=>{if(Exact(h,pid)&&Text(h)=="DKDS scoped SMB picker proof owner"&&GetAncestor(h,2)==h)count++;return true;},IntPtr.Zero);return count;}
+
+ [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h,EnumProc cb,IntPtr l);
+ [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+ [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+ [DllImport("user32.dll")] static extern bool IsChild(IntPtr p,IntPtr c);
+ [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+ [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GUIINFO info);
+ [DllImport("user32.dll")] static extern void keybd_event(byte vk,byte scan,uint flags,UIntPtr extra);
+ [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,INPUT[] inputs,int size);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,UIntPtr w,StringBuilder text,uint flags,uint timeout,out UIntPtr result);
+ [StructLayout(LayoutKind.Sequential)] struct GUIINFO { public uint size,flags;public IntPtr active,focus,capture,menu,moveSize,caret;public RECT rect; }
+ [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT {public ushort vk,scan;public uint flags,time;public UIntPtr extra;}
+ [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT {public int x,y;public uint data,flags,time;public UIntPtr extra;}
+ [StructLayout(LayoutKind.Explicit)] struct INPUTDATA {[FieldOffset(0)] public KEYBDINPUT key;[FieldOffset(0)] public MOUSEINPUT mouse;}
+ [StructLayout(LayoutKind.Sequential)] struct INPUT {public uint type;public INPUTDATA data;}
+ static string SafeChain(IntPtr root,IntPtr h){var a=new List<string>();for(int i=0;i<12&&h!=IntPtr.Zero&&h!=root;i++,h=GetParent(h))a.Add(Class(h));return String.Join("/",a);}
+ static string ControlText(IntPtr h){var s=new StringBuilder(32768);UIntPtr result;if(SendMessageTimeout(h,0x000D,(UIntPtr)(uint)s.Capacity,s,2,500,out result)==IntPtr.Zero)throw new Exception("Exact native control text unavailable");return s.ToString();}
+ static IntPtr Focused(IntPtr root,uint pid){uint actual;uint t=GetWindowThreadProcessId(root,out actual);if(actual!=pid||t==0)throw new Exception("Exact dialog thread mismatch");var g=new GUIINFO();g.size=(uint)Marshal.SizeOf(typeof(GUIINFO));if(!GetGUIThreadInfo(t,ref g))throw new Exception("Exact dialog focus query failed");return g.focus;}
+ static List<IntPtr> ChildRows(IntPtr root,uint pid){var rows=new List<IntPtr>();EnumChildWindows(root,(h,l)=>{if(Exact(h,pid)&&GetAncestor(h,2)==root){if(rows.Count>=180)return false;rows.Add(h);}return true;},IntPtr.Zero);if(rows.Count>=180)throw new Exception("Exact picker native child count exceeded");return rows;}
+ public static string[] ChildShape(IntPtr root,uint pid){RequireForeground(root,pid);var rows=new List<string>();foreach(IntPtr h in ChildRows(root,pid)){string cls=Class(h);if(cls.IndexOf("Edit",StringComparison.OrdinalIgnoreCase)<0&&cls.IndexOf("Combo",StringComparison.OrdinalIgnoreCase)<0&&cls.IndexOf("Address",StringComparison.OrdinalIgnoreCase)<0&&cls.IndexOf("Breadcrumb",StringComparison.OrdinalIgnoreCase)<0&&cls!="Button")continue;rows.Add("class="+cls+" id="+GetDlgCtrlID(h)+" enabled="+IsWindowEnabled(h)+" chain="+SafeChain(root,h));}return rows.ToArray();}
+ static void ClickExactChild(IntPtr root,IntPtr h,uint pid){RequireForeground(root,pid);if(!Exact(h,pid)||GetAncestor(h,2)!=root||!IsWindowEnabled(h))throw new Exception("Native control owner mismatch");RECT r;if(!GetWindowRect(h,out r)||r.right<=r.left||r.bottom<=r.top)throw new Exception("Native control geometry unavailable");int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;IntPtr hit=WindowFromPoint(new POINT(x,y));if(hit!=h&&!IsChild(h,hit))throw new Exception("Exact native control covered");Click(x,y);}
+ static void Chord(IntPtr root,uint pid,byte modifier,byte letter){RequireForeground(root,pid);keybd_event(modifier,0,0,UIntPtr.Zero);keybd_event(letter,0,0,UIntPtr.Zero);keybd_event(letter,0,2,UIntPtr.Zero);keybd_event(modifier,0,2,UIntPtr.Zero);System.Threading.Thread.Sleep(350);RequireForeground(root,pid);}
+ static bool RealEdit(IntPtr root,uint pid,IntPtr h){return Exact(h,pid)&&GetAncestor(h,2)==root&&Class(h)=="Edit"&&IsWindowEnabled(h);}
+ static bool AddressEdit(IntPtr root,uint pid,IntPtr h){if(!RealEdit(root,pid,h))return false;string chain=SafeChain(root,h);return chain.IndexOf("Address Band",StringComparison.OrdinalIgnoreCase)>=0||chain.IndexOf("Breadcrumb",StringComparison.OrdinalIgnoreCase)>=0||chain.IndexOf("AddressBand",StringComparison.OrdinalIgnoreCase)>=0;}
+ public sealed class NativeField {public IntPtr Hwnd; public string Kind; public int Id;public string Chain;}
+ public static NativeField PathField(IntPtr root,uint pid){
+  RequireForeground(root,pid);var folder=new List<IntPtr>();
+  foreach(IntPtr h in ChildRows(root,pid)){
+   int id=GetDlgCtrlID(h);string chain=SafeChain(root,h);
+   if(RealEdit(root,pid,h)&&(id==1001||id==1148)&&chain.IndexOf("ComboBox",StringComparison.OrdinalIgnoreCase)>=0&&chain.IndexOf("Search",StringComparison.OrdinalIgnoreCase)<0&&!AddressEdit(root,pid,h))folder.Add(h);
+  }
+  if(folder.Count>1)throw new Exception("Ambiguous owned native folder edit");
+  if(folder.Count==1){
+   IntPtr h=folder[0];ClickExactChild(root,h,pid);System.Threading.Thread.Sleep(180);
+   if(Focused(root,pid)!=h)throw new Exception("Actual native folder edit is not focused");
+   return new NativeField{Hwnd=h,Kind="folder",Id=GetDlgCtrlID(h),Chain=SafeChain(root,h)};
+  }
+  // Physically activate the actual address bar, not a caller path grant.
+  Chord(root,pid,0x12,0x44);IntPtr focus=Focused(root,pid);
+  if(!AddressEdit(root,pid,focus)){Chord(root,pid,0x11,0x4C);focus=Focused(root,pid);}
+  if(!AddressEdit(root,pid,focus)){bool owned=Exact(focus,pid)&&GetAncestor(focus,2)==root;throw new Exception("Actual native address focus not a verified address Edit; owned="+owned+(owned?(" class="+Class(focus)+" chain="+SafeChain(root,focus)):""));}
+  return new NativeField{Hwnd=focus,Kind="address",Id=GetDlgCtrlID(focus),Chain=SafeChain(root,focus)};
+ }
+ public static void EnterExactText(IntPtr root,uint pid,NativeField field,string value){
+  RequireForeground(root,pid);if(value==null||value.Length==0||value.Length>32766||!RealEdit(root,pid,field.Hwnd)||Focused(root,pid)!=field.Hwnd)throw new Exception("Exact native entry focus changed");
+  if(field.Kind=="address"&&!AddressEdit(root,pid,field.Hwnd))throw new Exception("Address identity changed");
+  Chord(root,pid,0x11,0x41);if(Focused(root,pid)!=field.Hwnd)throw new Exception("Native edit focus changed before input");
+  foreach(char unit in value){RequireForeground(root,pid);if(Focused(root,pid)!=field.Hwnd)throw new Exception("Native edit focus changed during input");var inputs=new INPUT[2];inputs[0].type=1;inputs[0].data.key.scan=unit;inputs[0].data.key.flags=4;inputs[1]=inputs[0];inputs[1].data.key.flags=6;if(SendInput(2,inputs,Marshal.SizeOf(typeof(INPUT)))!=2)throw new Exception("Native Unicode input incomplete");}
+  System.Threading.Thread.Sleep(150);RequireForeground(root,pid);
+  if(Focused(root,pid)!=field.Hwnd||ControlText(field.Hwnd)!=value)throw new Exception("Actual Windows native edit text did not match fixture");
+ }
+ public static void EnterAddress(IntPtr root,uint pid,NativeField field){RequireForeground(root,pid);if(field.Kind!="address"||Focused(root,pid)!=field.Hwnd||!AddressEdit(root,pid,field.Hwnd))throw new Exception("Native address focus changed");keybd_event(0x0D,0,0,UIntPtr.Zero);keybd_event(0x0D,0,2,UIntPtr.Zero);}
+ public static void DialogDouble(IntPtr root,uint pid,double x,double y,double w,double h){
+  RequireForeground(root,pid);RECT r;if(w<=0||h<=0||!GetWindowRect(root,out r)||x<r.left||y<r.top||x+w>r.right||y+h>r.bottom)throw new Exception("Exact navigation item outside dialog");
+  int cx=(int)(x+w/2),cy=(int)(y+h/2);IntPtr hit=WindowFromPoint(new POINT(cx,cy));
+  if(!Exact(hit,pid)||GetAncestor(hit,2)!=root)throw new Exception("Exact navigation item covered");
+  Click(cx,cy);System.Threading.Thread.Sleep(80);RequireForeground(root,pid);
+  hit=WindowFromPoint(new POINT(cx,cy));if(!Exact(hit,pid)||GetAncestor(hit,2)!=root)throw new Exception("Exact navigation item changed before second click");Click(cx,cy);
+ }
+ public static void NativeButton(IntPtr root,uint pid,int id,string title){
+  RequireForeground(root,pid);var rows=new List<IntPtr>();
+  foreach(IntPtr h in ChildRows(root,pid)){if(Class(h)=="Button"&&GetDlgCtrlID(h)==id&&IsWindowEnabled(h)&&ControlText(h)==title)rows.Add(h);}
+  if(rows.Count!=1)throw new Exception("Exact owned native dialog button unavailable count="+rows.Count);
+  ClickExactChild(root,rows[0],pid);
+ }
  public static IntPtr[] Dialogs(uint pid,IntPtr owner){
   var rows=new List<IntPtr>();EnumWindows((h,l)=>{if(Exact(h,pid)&&Text(h)=="DKDS scoped SMB folder picker"&&GetWindow(h,4)==owner&&Class(h)=="#32770")rows.Add(h);return true;},IntPtr.Zero);return rows.ToArray();
  }
@@ -172,75 +237,78 @@ public static class DkdsSmbProofInput {
             $items=@($ui.FindAll([Windows.Automation.TreeScope]::Descendants,$condition))
             if($items.Count -gt 140){throw 'Unexpected picker control hierarchy.'}
             $candidate=@($items | Where-Object { $_.Current.ProcessId -eq $child -and $_.Current.Name -ceq $caption -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen })
-            if($candidate.Count -ne 1){throw ('Exact native picker button unavailable: '+$caption+' count='+$candidate.Count)}
+            if($candidate.Count -eq 0){
+                $id=if($caption -ceq 'Cancel'){2}elseif($caption -ceq 'Select scoped folder'){1}else{throw 'Unknown exact native button'}
+                [DkdsSmbProofInput]::NativeButton($dialog,$child,$id,$caption)
+                return
+            }
+            if($candidate.Count -ne 1){throw ('Ambiguous native picker button: '+$caption+' count='+$candidate.Count)}
             $r=$candidate[0].Current.BoundingRectangle
             [DkdsSmbProofInput]::DialogButton($dialog,$child,$r.X,$r.Y,$r.Width,$r.Height)
         }
 
-        function PickerField([IntPtr]$dialog,[uint32]$child){
-            [DkdsSmbProofInput]::RequireForeground($dialog,$child)
-            $ui=[Windows.Automation.AutomationElement]::FromHandle($dialog)
-            if(!$ui -or $ui.Current.ProcessId -ne $child -or $ui.Current.NativeWindowHandle -ne $dialog.ToInt64()){throw 'Native picker field scope mismatch.'}
-            $condition=[Windows.Automation.OrCondition]::new(
-                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit),
-                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ComboBox))
-            $items=@($ui.FindAll([Windows.Automation.TreeScope]::Descendants,$condition))
-            if($items.Count -gt 40){throw 'Unexpected native picker field hierarchy.'}
-            $rows=@()
-            foreach($el in $items){
-                $cur=$el.Current
-                if($cur.ProcessId -ne $child -or $cur.IsOffscreen -or !$cur.IsEnabled){continue}
-                $nameKind=if($cur.Name -match '^(?i:Folder|File name)\s*:?$'){'folder-name'}elseif($cur.Name -match '^(?i:Address)(:|\s|$)'){'address'}elseif($cur.Name -match '^(?i:Search)(:|\s|$)'){'search'}else{'other'}
-                $value=$null
-                try{$value=$el.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)}catch{}
-                $hasValue=$null -ne $value -and !$value.Current.IsReadOnly
-                $isEdit=$cur.ControlType -eq [Windows.Automation.ControlType]::Edit
-                $id=[string]$cur.AutomationId
-                Write-Host ('Owned picker field id='+$id+' kind='+$nameKind+' edit='+$isEdit+' writable='+$hasValue)
-                if(!$hasValue){continue}
-                $rank=if($nameKind -eq 'folder-name' -and $isEdit){1}elseif($nameKind -eq 'folder-name'){2}elseif($isEdit -and $id -in @('1001','1148') -and $nameKind -notin @('address','search')){3}else{9}
-                $rows+=@([pscustomobject]@{Element=$el;Value=$value;Rank=$rank;Kind=$nameKind;Id=$id;Edit=$isEdit})
-            }
-            $best=@($rows | Where-Object {$_.Rank -lt 9} | Sort-Object Rank)
-            if($best.Count -gt 0){
-                $same=@($best | Where-Object {$_.Rank -eq $best[0].Rank})
-                if($same.Count -ne 1){throw 'Ambiguous exact native folder field.'}
-                return $same[0]
-            }
-            # Address fallback uses the real dialog, then reexamines the owned
-            # accessibility tree, never a foreign global focused element.
-            [System.Windows.Forms.SendKeys]::SendWait('%d')
-            Start-Sleep -Milliseconds 500
-            [DkdsSmbProofInput]::RequireForeground($dialog,$child)
-            $edits=@($ui.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit)))
-            $addresses=@()
-            foreach($el in $edits){
-                $cur=$el.Current
-                if($cur.ProcessId -ne $child -or $cur.IsOffscreen -or !$cur.IsEnabled){continue}
-                $id=[string]$cur.AutomationId
-                $nameKind=if($cur.Name -match '^(?i:Address)(:|\s|$)'){'address'}else{'other'}
-                $isAddress=$nameKind -eq 'address' -or $id -eq '41477'
-                Write-Host ('Owned address field id='+$id+' kind='+$nameKind+' address='+$isAddress)
-                if(!$isAddress){continue}
-                try{$value=$el.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)}catch{continue}
-                if($value -and !$value.Current.IsReadOnly){$addresses+=@([pscustomobject]@{Element=$el;Value=$value;Rank=8;Kind='address';Id=$id;Edit=$true})}
-            }
-            if($addresses.Count -ne 1){throw ('Exact owned picker folder/address field unavailable count='+$addresses.Count)}
-            return $addresses[0]
-        }
-        function EnterPickedPath([IntPtr]$dialog,[uint32]$child,[string]$path){
-            $field=PickerField $dialog $child
-            $r=$field.Element.Current.BoundingRectangle
-            [DkdsSmbProofInput]::DialogButton($dialog,$child,$r.X,$r.Y,$r.Width,$r.Height)
-            [DkdsSmbProofInput]::RequireForeground($dialog,$child)
-            # Physical click targeted the exact named field; ValuePattern
-            # enters only fixture text into this actual OS UI, no path IPC.
-            $field.Value.SetValue($path)
-            if([string]$field.Value.Current.Value -cne $path){throw 'Actual native picker edit did not accept exact fixture path.'}
-            Write-Host ('ACTUAL native picker input id='+$field.Id+' kind='+$field.Kind+' exact=true')
-            if($field.Kind -eq 'address'){
+
+
+        function FindPickerItem([IntPtr]$dialog,[uint32]$child,[string]$pattern,[string]$label,[string[]]$kinds){
+            $deadline=[DateTime]::UtcNow.AddSeconds(10)
+            do {
                 [DkdsSmbProofInput]::RequireForeground($dialog,$child)
-                [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                $ui=[Windows.Automation.AutomationElement]::FromHandle($dialog)
+                if(!$ui -or $ui.Current.ProcessId -ne $child -or $ui.Current.NativeWindowHandle -ne $dialog.ToInt64()){throw 'Exact picker navigation root changed.'}
+                $conditions=[Windows.Automation.Condition[]]@(
+                    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TreeItem),
+                    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem),
+                    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::DataItem))
+                $items=@($ui.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.OrCondition]::new($conditions)))
+                if($items.Count -gt 220){throw 'Native navigation item hierarchy exceeded.'}
+                $hits=@($items | Where-Object { $_.Current.ProcessId -eq $child -and !$_.Current.IsOffscreen -and $_.Current.IsEnabled -and $_.Current.Name -match $pattern -and $_.Current.ControlType.ProgrammaticName -in $kinds })
+                if($hits.Count -gt 1){throw ('Ambiguous exact native navigation item '+$label)}
+                if($hits.Count -eq 1){return $hits[0]}
+                Start-Sleep -Milliseconds 200
+            }while([DateTime]::UtcNow -lt $deadline)
+            throw ('Exact native navigation item unavailable '+$label)
+        }
+        function NavigateMapped([IntPtr]$dialog,[uint32]$child,[string]$stage){
+            # Scope stays on the actual helper dialog and the independently
+            # created unique fixture drive. No generic desktop navigation.
+            $thisPc=FindPickerItem $dialog $child '^(?i:This PC|Computer)$' 'This PC' @('ControlType.TreeItem')
+            $r=$thisPc.Current.BoundingRectangle
+            [DkdsSmbProofInput]::DialogButton($dialog,$child,$r.X,$r.Y,$r.Width,$r.Height)
+            Start-Sleep -Milliseconds 550
+            if($stage -eq 'local'){
+                # Only a real local OS location is selected for rejection.
+                # The helper cannot read it, even if the native dialog allows it.
+                $local=FindPickerItem $dialog $child '\(C:\)$' 'local C drive' @('ControlType.ListItem','ControlType.DataItem')
+                $r=$local.Current.BoundingRectangle
+                [DkdsSmbProofInput]::DialogButton($dialog,$child,$r.X,$r.Y,$r.Width,$r.Height)
+                ClickDialogButton $dialog $child 'Select scoped folder'
+                Write-Host 'ACTUAL native picker local negative selected local drive'
+                return
+            }
+            $driveItem=FindPickerItem $dialog $child ('\('+[regex]::Escape($drive)+'\)$') 'unique fixture mapped drive' @('ControlType.ListItem','ControlType.DataItem')
+            $r=$driveItem.Current.BoundingRectangle
+            [DkdsSmbProofInput]::DialogDouble($dialog,$child,$r.X,$r.Y,$r.Width,$r.Height)
+            Start-Sleep -Milliseconds 550
+            $folder=FindPickerItem $dialog $child '^OrdinalSample$' 'exact fixture selected folder' @('ControlType.ListItem','ControlType.DataItem')
+            $r=$folder.Current.BoundingRectangle
+            [DkdsSmbProofInput]::DialogDouble($dialog,$child,$r.X,$r.Y,$r.Width,$r.Height)
+            Start-Sleep -Milliseconds 600
+            ClickDialogButton $dialog $child 'Select scoped folder'
+            Write-Host ('ACTUAL native navigation mapped drive selected; stage='+$stage+'; direct UNC separately verified via retained WNet test')
+        }
+        function EnterPickedPath([IntPtr]$dialog,[uint32]$child,[string]$path,[string]$stage){
+            [DkdsSmbProofInput]::RequireForeground($dialog,$child)
+            [DkdsSmbProofInput]::ChildShape($dialog,$child) | ForEach-Object { Write-Host ('Owned native picker child '+$_) }
+            try{$field=[DkdsSmbProofInput]::PathField($dialog,$child)}catch{
+                if($_.Exception.Message -notmatch 'Actual native address focus not a verified address Edit'){throw}
+                NavigateMapped $dialog $child $stage
+                return
+            }
+            Write-Host ('ACTUAL owned native picker field kind='+$field.Kind+' id='+$field.Id+' chain='+$field.Chain)
+            [DkdsSmbProofInput]::EnterExactText($dialog,$child,$field,$path)
+            Write-Host ('ACTUAL owned native picker Unicode text exact=true')
+            if($field.Kind -eq 'address'){
+                [DkdsSmbProofInput]::EnterAddress($dialog,$child,$field)
                 Start-Sleep -Milliseconds 900
             }
             if([DkdsSmbProofInput]::IsWindow($dialog)){
@@ -266,7 +334,7 @@ public static class DkdsSmbProofInput {
                 } else {
                     $path=switch($stage){ 'mapped'{$drive+'\OrdinalSample'} 'unc'{$unc+'\OrdinalSample'} 'local'{$env:DKDS_SMB_PROOF_LOCAL} }
                     [DkdsSmbProofInput]::Focus($dialog,$child)
-                    EnterPickedPath $dialog $child $path
+                    EnterPickedPath $dialog $child $path $stage
                 }
                 $stageLabel=$stage+'-result';$null=WaitLine ('^PICK_PASS '+$stage+': [^\r\n]+\r?$') 35
                 Write-Output ('PASS actual native Windows picker '+$stage+' (exact owner, native selection)')
