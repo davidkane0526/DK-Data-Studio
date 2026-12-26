@@ -166,20 +166,23 @@ html[data-dkds-host="mobile"].react-native-client .plugin-manager-stat{min-heigh
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-stat span{font-size:var(--ui-font-tiny,10px)}
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-stat strong{font-size:16px}
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-toolbar-card{
+  display:grid;
   padding:7px 8px;gap:6px 8px;
   grid-template-columns:minmax(220px,1.6fr) minmax(118px,.72fr) minmax(118px,.72fr) auto auto auto;
   grid-template-areas:"search status type count refresh install";
   align-items:center
 }
+html[data-dkds-host="mobile"].react-native-client .plugin-manager-filter-group,
+html[data-dkds-host="mobile"].react-native-client .plugin-manager-action-group{display:contents}
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-search-wrap{grid-area:search;height:32px;padding:0 8px;border-width:1px;min-width:0}
-html[data-dkds-host="mobile"].react-native-client .plugin-manager-toolbar-card>label:nth-of-type(1){grid-area:status}
-html[data-dkds-host="mobile"].react-native-client .plugin-manager-toolbar-card>label:nth-of-type(2){grid-area:type}
+html[data-dkds-host="mobile"].react-native-client .plugin-manager-filter-group>label:nth-of-type(1){grid-area:status}
+html[data-dkds-host="mobile"].react-native-client .plugin-manager-filter-group>label:nth-of-type(2){grid-area:type}
 html[data-dkds-host="mobile"].react-native-client #pluginManagerVisibleCount{grid-area:count;align-self:center}
 html[data-dkds-host="mobile"].react-native-client #pluginManagerInstallBtn{grid-area:install}
 html[data-dkds-host="mobile"].react-native-client #pluginManagerOpenFolderBtn[hidden]{display:none}
 html[data-dkds-host="mobile"].react-native-client #pluginManagerRefreshBtn{grid-area:refresh;width:auto;min-width:58px}
-html[data-dkds-host="mobile"].react-native-client .plugin-manager-toolbar-card>label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px;align-items:center;min-width:0}
-html[data-dkds-host="mobile"].react-native-client .plugin-manager-toolbar-card>label>select{min-width:0;width:100%;height:30px}
+html[data-dkds-host="mobile"].react-native-client .plugin-manager-filter-group>label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px;align-items:center;min-width:0}
+html[data-dkds-host="mobile"].react-native-client .plugin-manager-filter-group>label>select{min-width:0;width:100%;height:30px}
 @media (max-width:1120px){
   html[data-dkds-host="mobile"].react-native-client .plugin-manager-toolbar-card{
     grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto auto auto;

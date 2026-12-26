@@ -34,3 +34,16 @@ test('no generic Tauri updater permission or child install surface',()=>{
     assert(!(p.permissions||[]).includes('allow-preview-update-request-install'));
   }
 });
+
+test('native desktop can display the generic update menu only after native capability; web/mobile stay hidden',()=>{
+  const css=fs.readFileSync(path.join(root,'src/styles/structure/connectivity-panels.css'),'utf8');
+  const docks=fs.readFileSync(path.join(root,'src/app/modules/floating-docks.js'),'utf8');
+  const html=fs.readFileSync(path.join(root,'src/index.html'),'utf8');
+  assert.match(css,/html\.web-client:not\(\[data-dkds-host="desktop"\]\) #updateBtn\s*\{\s*display:none;/);
+  assert.doesNotMatch(css,/^\s*\.web-client\s+#updateBtn\s*\{/m);
+  assert.match(html,/const host=mobile\?'mobile':\(window\.electronAPI\|\|tauriDesktop\?'desktop':'web'\)/);
+  assert.match(docks,/const info=await tauriUpdateHost\.status\(\);\s*if\(info\?\.enabled!==true\)return false;\s*tauriUpdateEnabled=true;\s*const button=\$\('#updateBtn'\);if\(button\)\{button\.classList\.remove\('hidden'\);button\.disabled=false;\}/);
+  assert.match(docks,/\['#updateBtn'\][\s\S]*?button\.classList\.add\('hidden'\);button\.disabled=true;/);
+  assert.match(docks,/async function openUpdatePanel\(\{check=false\}=\{\}\)\{\s*if\(tauriPreview&&!tauriUpdateEnabled\)return;/);
+  assert.match(docks,/\$\('#updateBtn'\)\.onclick=\(\)=>void openUpdatePanel\(\{check:false\}\);/);
+});
