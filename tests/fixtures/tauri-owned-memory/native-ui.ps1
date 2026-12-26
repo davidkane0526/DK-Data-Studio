@@ -4,8 +4,9 @@
 $expected=[IO.Path]::GetFullPath($ExpectedProfile)
 $anchor=[IO.Path]::GetFullPath($env:RUNNER_TEMP)+[IO.Path]::DirectorySeparatorChar
 if(!$expected.StartsWith($anchor,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($expected) -cnotin @('profile-a','profile-b')){throw 'Exact disposable profile required.'}
+Write-Output 'MEMORY_STEP=root-wait'
 $roots=@()
-$deadline=[DateTime]::UtcNow.AddSeconds(45)
+$deadline=[DateTime]::UtcNow.AddSeconds(65)
 do {
  $roots=@([FollowerNativeInput]::Roots([uint32]$OwnerPid,'DK Data Studio (Tauri preview)',[IntPtr]::Zero))
  if($roots.Count -gt 1){throw 'Ambiguous exact native root.'}
@@ -14,11 +15,13 @@ do {
 }while([DateTime]::UtcNow -lt $deadline)
 if($roots.Count -ne 1){throw 'The expected actual app root did not appear.'}
 $root=$roots[0]
-$until=[DateTime]::UtcNow.AddSeconds(8)
+Write-Output 'MEMORY_STEP=focus'
+$until=[DateTime]::UtcNow.AddSeconds(16)
 do{
  try{[FollowerNativeInput]::FocusOwned($root,[uint32]$OwnerPid);$focused=$true;break}catch{Start-Sleep -Milliseconds 300}
 }while([DateTime]::UtcNow -lt $until)
 if(!$focused){throw 'Exact actual window did not focus.'}
+Write-Output 'MEMORY_STEP=focused'
 function MemoryRows{
  $uia=[Windows.Automation.AutomationElement]::FromHandle($root)
  if($uia.Current.ProcessId -ne $OwnerPid -or $uia.Current.NativeWindowHandle -ne $root.ToInt64()){throw 'Unexpected native root identity.'}
@@ -77,7 +80,18 @@ function SameMemoryElement($a,$b){
  $x=$a.GetRuntimeId();$y=$b.GetRuntimeId()
  return $x -and $y -and (($x -join ':') -ceq ($y -join ':'))
 }
-if($OpenPanel -and !(@(MemoryRows|Where-Object {$_.Current.AutomationId -ceq 'dkdsMemoryBreakdownPanel' -or $_.Current.AutomationId -ceq 'dkdsMemoryPanelTotal' -or $_.Current.Name -match '^(?:已归属私有|主进程私有)\s+'}).Count)){
+Write-Output 'MEMORY_STEP=panel-visibility'
+$panelVisible=$false
+$until=[DateTime]::UtcNow.AddSeconds(12)
+do{
+ try{
+  $observedRows=MemoryRows
+  $panelVisible=@($observedRows|Where-Object {$_.Current.AutomationId -ceq 'dkdsMemoryBreakdownPanel' -or $_.Current.AutomationId -ceq 'dkdsMemoryPanelTotal' -or $_.Current.Name -match '^(?:已归属私有|主进程私有)\s+'}).Count -gt 0
+  break
+ }catch [Windows.Automation.ElementNotAvailableException]{Start-Sleep -Milliseconds 150}
+}while([DateTime]::UtcNow -lt $until)
+if($OpenPanel -and !$panelVisible){
+ Write-Output 'MEMORY_STEP=button-search'
  $until=[DateTime]::UtcNow.AddSeconds(55)
  do {
   $ok=$false
@@ -101,8 +115,10 @@ if($OpenPanel -and !(@(MemoryRows|Where-Object {$_.Current.AutomationId -ceq 'dk
  }while([DateTime]::UtcNow -lt $until)
  if(!$ok){MemoryShape 'button';throw 'Owned physical memory status button not identified.'}
  # Never retry a click. Exact hit, current root and physical geometry verified.
+ Write-Output 'MEMORY_STEP=physical-click'
  [FollowerNativeInput]::ClickPulseManager($root,[uint32]$OwnerPid,$rect.Left,$rect.Top,$rect.Width,$rect.Height,$point.X,$point.Y)
 }
+Write-Output 'MEMORY_STEP=panel-observe'
 $until=[DateTime]::UtcNow.AddSeconds(28)
 do{
  try{

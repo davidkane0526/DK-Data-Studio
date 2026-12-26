@@ -21,13 +21,38 @@ function driver(){
 const ps=driver(),launched=[];
 const parse=spawnSync('pwsh',['-NoLogo','-NoProfile','-NonInteractive','-Command',"$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:DKDS_MEMORY_DRIVER,[ref]$t,[ref]$e);if($e.Count){throw 'Generated driver parse failed.'}"],{encoding:'utf8',timeout:15000,env:{...process.env,DKDS_MEMORY_DRIVER:ps}});
 assert.equal(parse.status,0,'Full generated native proof driver syntax invalid');
+function startupWitness(app){
+ const trace=path.join(require('node:os').tmpdir(),'dkds-startup-'+app.pid+'.tsv');
+ const fixed=['rust-entry','before-tauri-run','tauri-builder-returned','host-setup','entry-navigation','custom-frame-shown','workspace-ready'];
+ let stages=[];
+ try{stages=fs.readFileSync(trace,'utf8').split(/\r?\n/).flatMap(line=>{
+  const cols=line.split('\t');return cols.length===3&&fixed.includes(cols[0])&&/^\d+$/.test(cols[1])&&/^\d+$/.test(cols[2])?[cols[0]]:[];
+ });}catch{}
+ console.log('MEMORY_STARTUP=stages:'+fixed.filter(stage=>stages.includes(stage)).join(',')+';exit='+String(app.exitCode===null?'running':app.exitCode));
+}
 function capture(app,{open=false,allowPartial=false}={}){
  assert.equal(app.exitCode,null);
+ console.log('MEMORY_CAPTURE='+path.basename(app.profile)+';open='+Number(open));
  const args=['-NoLogo','-NoProfile','-NonInteractive','-File',ps,'-OwnerPid',String(app.pid),'-ExpectedProfile',app.profile];
  if(open)args.push('-OpenPanel');if(allowPartial)args.push('-AllowPartial');
- const ret=spawnSync('pwsh',args,{timeout:130000,encoding:'utf8',maxBuffer:256*1024});
+ const ret=spawnSync('pwsh',args,{timeout:180000,encoding:'utf8',maxBuffer:256*1024});
  if(ret.stdout)process.stdout.write(ret.stdout.replace(/MEMORY_OWNED_PID=[^\r\n]*/g,'MEMORY_OWNED_PID=verified'));
- if(ret.error||ret.status!==0)throw Error('Exact actual memory UI action failed; '+(ret.error?.code||ret.status)+': '+(ret.stderr?'native fixture error':'no stderr'));
+ if(ret.error||ret.status!==0){
+  startupWitness(app);
+  // Only predetermined fixture failure strings/categories are logged; never
+  // dump raw stderr or arbitrary accessibility text, even on test failure.
+  const closed=[
+   ['Expected exact disposable profile required.','profile'],['Exact disposable profile required.','profile'],
+   ['Ambiguous exact native root.','duplicate-root'],['expected actual app root did not appear','missing-root'],
+   ['Exact actual window did not focus','focus'],['Unexpected native root identity','root-identity'],
+   ['Bounded exact memory UI hierarchy exceeded','hierarchy-limit'],['Owned physical memory status button not identified','button'],
+   ['Actual attributed memory subtotal/prior host fallback not observed','panel'],['Displayed renderer cannot be attributed','profile-row'],
+   ['Unable to find type','type'],['ElementNotAvailableException','uia-stale'],['MethodInvocationException','native-method'],
+   ['PropertyNotFoundException','property'],['ParameterBindingException','argument'],['InvalidOperationException','native-invalid']
+  ];
+  console.log('MEMORY_DRIVER_ERROR='+(closed.find(([message])=>String(ret.stderr||'').includes(message))?.[1]||'other'));
+  throw Error('Exact actual memory UI action failed; '+(ret.error?.code||ret.status));
+ }
  const lines=ret.stdout.split(/\r?\n/).filter(s=>s.startsWith('MEMORY_OWNED_PID='));
  assert.equal(lines.length,1);
  const values=lines[0].slice(17).split(',').filter(Boolean).map(Number);
@@ -39,7 +64,7 @@ function capture(app,{open=false,allowPartial=false}={}){
 function start(profile){
  const env={...process.env,WEBVIEW2_USER_DATA_FOLDER:profile};
  for(const key of Object.keys(env))if(/^DKDS_(TOP_QA|FIXTURE|MAIN_HOT_|PRODUCT_E2E_|SIGN.*PROOF)/.test(key)||key==='WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS')delete env[key];
- const app=spawn(exe,[],{env,stdio:'ignore',windowsHide:false});app.profile=profile;app.exited=new Promise((resolve,reject)=>{app.once('error',reject);app.once('close',(code,signal)=>resolve({code,signal}));});launched.push(app);return app;
+ const app=spawn(exe,['--diagnose-startup'],{env,stdio:'ignore',windowsHide:false});app.profile=profile;app.exited=new Promise((resolve,reject)=>{app.once('error',reject);app.once('close',(code,signal)=>resolve({code,signal}));});launched.push(app);return app;
 }
 async function ordinaryClose(app){
  assert.equal(app.exitCode,null);

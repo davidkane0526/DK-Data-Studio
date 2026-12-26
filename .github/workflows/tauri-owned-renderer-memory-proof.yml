@@ -37,6 +37,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer
+      - name: Record exact unsigned disposable production binary identity
+        shell: pwsh
+        run: |
+          (Get-FileHash -Algorithm SHA256 'src-tauri/target/release/dkds-tauri-desktop.exe').Hash.ToLowerInvariant()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dkds-owned-memory-exact-release-exe
+          path: src-tauri/target/release/dkds-tauri-desktop.exe
+          if-no-files-found: error
+          retention-days: 1
       - name: Actual physical UI local subtotal, independent live profile, exact renderer ownership and normal exit
         shell: pwsh
         run: |
