@@ -15,3 +15,8 @@ tauri-observe-only = ["dep:tauri", "tauri/custom-protocol"]
 name = "tauri-native-observe"
 path = "src/tauri_main.rs"
 required-features = ["tauri-observe-only"]
+
+[[bin]]
+name = "tauri-resource-card-native-proof"
+path = "src/resource_card_main.rs"
+required-features = ["tauri-observe-only"]
