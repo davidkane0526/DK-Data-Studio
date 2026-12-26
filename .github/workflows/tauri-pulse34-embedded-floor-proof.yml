@@ -1,0 +1,62 @@
+name: Tauri immutable embedded Pulse 1.9.34 floor proof
+on:
+  push:
+    branches: [feat/tauri-pulse34-embedded-floor-proof]
+permissions:
+  contents: read
+jobs:
+  product:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ordinary renderer, exact prior signed archive, SDK and semantic regressions
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency install failed' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary renderer staging failed' }
+          node -e "const fs=require('node:fs'),a=require('node:assert/strict'),r=require('./desktop/plugin-package-reader');const b=fs.readFileSync('src/generated/plugins/com.dkds.tools.pulse-sampler.dkplugin');const old=fs.readFileSync('updates/bundled-pulse/5c6a4f77b14ec7c1c6ca64d8fba554e5672aa37dd5424368fb4461773a321075/Pulse-Sampler-v1.9.34.dkplugin');a.deepEqual(b,old);a.equal(r.readPluginPackageBytes(b).manifest.version,'1.9.34');console.log('PASS actual generated Tauri embedded bytes identical to immutable signed prior archive.');"
+          if ($LASTEXITCODE -ne 0) { throw 'Exact signed ZIP package mismatch' }
+          node --test tests/pulse-sampler-hot-update.test.js
+          if ($LASTEXITCODE -ne 0) { throw 'Waveform/old data semantics failed' }
+          node tests/test-v37142-pulse-sampler-production-unit-cutover.js
+          if ($LASTEXITCODE -ne 0) { throw 'Unit presentation order failed' }
+      - name: Repeat current .50 ordinary shared renderer suite and stock startup guards
+        shell: pwsh
+        run: |
+          node --test tests/plugin-hot-update-transaction.test.js tests/cooperative-algorithm-hot-update.test.cjs tests/plugin-active-theme-hot-update.test.cjs tests/dedicated-hot-update-contract.test.js tests/hot-update-owner.test.js tests/hot-update-candidate.test.js tests/main-hot-update-registry.test.js tests/main-bundled-factory.test.cjs tests/signed-bundled-startup.test.cjs tests/signed-pulse-release.test.cjs tests/signed-pulse-distribution.test.cjs tests/tauri-proof-release-binary.test.cjs tests/main-hot-update-builtins.test.js tests/main-hot-update-additional-providers.test.js tests/pulse-sampler-hot-update.test.js tests/vth-hot-update.test.js tests/pulse-analysis-hot-update.test.js tests/ter-analysis-hot-update.test.js tests/resonance-hot-update.test.js tests/interactive-tcp-hot-adoption.test.cjs tests/hot-update-connection.test.js tests/connectivity-hot-update.test.js tests/tauri-project-host.test.cjs tests/tauri-data-host.test.cjs tests/tauri-diagnostics-host.test.cjs tests/tauri-async-scientific-diagnostics.test.cjs tests/tauri-context-overflow-diagnostics.test.cjs tests/test-project-document-references.js tests/tauri-export-host.test.cjs tests/tauri-close-host.test.cjs tests/tauri-preview-update-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-window-catalog-host.test.cjs tests/tauri-activity-host.test.cjs tests/cooperative-route-tool.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-official-dkts-plugin-host.test.cjs tests/test-recovery-deferred.js tests/test-recovery-project-identity.js tests/test-bundled-script-preload.js tests/tauri-main-window-chrome.test.cjs tests/tauri-tcp-host.test.cjs tests/tauri-agent-host.test.cjs tests/tauri-mcp-host.test.cjs tests/tauri-capture-host.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary current host renderer regression' }
+          node --test tests/lan-owner-projection.test.cjs tests/tauri-lan-web-host.test.cjs tests/lan-project-viewer-exit.test.cjs tests/tauri-top-observation.test.cjs tests/tauri-appearance-host.test.cjs tests/tauri-interface-layout-host.test.cjs tests/test-popover-select-list.js
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary current host renderer regression' }
+          node --test tests/tauri-external-dkts-startup.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary current host renderer regression' }
+          node tests/test-startup-visual-perf.js
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary current host renderer regression' }
+      - name: Native actual old-signature, same-version denial and immutable selector tests
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain failed' }
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features preview-updater -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Exact native selector regression failed' }
+      - name: Build actual Tauri WebView2 proof host, no signing material
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,preview-updater,top-ci
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri proof host failed' }
+      - name: Actual physical Check via current card and unchanged verified historical selected/pending bytes
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          node scripts/prove-tauri-embedded-pulse-floor.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Actual native current-update proof failed' }
