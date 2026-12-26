@@ -23,12 +23,13 @@ fn exact_signed_pulse_34_embedded_transition_preserves_historical_selector(){
     assert!(verify(&wrong,&key,&baseline).is_err());
     for (selected,pending) in [(true,false),(false,true),(true,true)]{
         let dir=tempfile::tempdir().unwrap();
-        let authority=Authority(std::sync::Mutex::new(Some(Provider{root:dir.path().to_owned(),key:key.clone(),baseline:baseline.clone(),product:true,fixture_record:None,startup:Default::default()})));
+        let root=fs::canonicalize(dir.path()).unwrap();
+        let authority=Authority(std::sync::Mutex::new(Some(Provider{root:root.clone(),key:key.clone(),baseline:baseline.clone(),product:true,fixture_record:None,startup:Default::default()})));
         authority.with_provider(|selector|selector.save(&State{
             selected:selected.then(||record.clone()),previous:None,
             pending:pending.then(||Pending{record:record.clone(),ticket:"prior-approved".into(),previous_digest:PULSE_33_SHA.into()})
         })).unwrap();
-        let path=dir.path().join(SELECTOR);
+        let path=root.join(SELECTOR);
         let before=fs::read(&path).unwrap();
         // Ordinary app startup uses its embedded factory exactly once.
         let startup=authority.startup_list().unwrap();
