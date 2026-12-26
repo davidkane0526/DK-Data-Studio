@@ -1,0 +1,39 @@
+name: Tauri native software menu parity private proof
+on:
+  push:
+    branches: [feat/tauri-manage-update-ui-proof]
+permissions:
+  contents: read
+jobs:
+  menu:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Actual browser cascade plus normal native unsupported/official-key menu routes
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($file in @('scripts/tauri-update-menu-proof/MeasureTauriUpdateMenu.ps1','scripts/tauri-update-menu-proof/ProbeTauriUpdateMenu.ps1')){
+            $tokens=$null;$errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file),[ref]$tokens,[ref]$errors)|Out-Null
+            if($errors.Count){$errors|ForEach-Object{Write-Host $_.Message};throw 'UIA proof parser failed'}
+          }
+          node --check scripts/tauri-update-menu-proof/css-computed.cjs
+          ./scripts/tauri-update-menu-proof/MeasureTauriUpdateMenu.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-native-update-menu-parity
+          path: ${{ runner.temp }}/tauri-update-menu-evidence
+          if-no-files-found: warn

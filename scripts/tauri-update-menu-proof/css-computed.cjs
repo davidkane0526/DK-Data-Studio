@@ -1,0 +1,16 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url'),{spawnSync}=require('node:child_process'),assert=require('node:assert/strict');
+if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.GITHUB_REPOSITORY!=='davidkane0526/DK-Data-Studio'||!process.env.RUNNER_TEMP)throw Error('Disposable Windows only');
+const out=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'update-menu-css-'));
+const css=path.resolve('dist/tauri-web/src/core.css');
+assert(fs.statSync(css).isFile(),'Generated actual product CSS unavailable');
+const edge=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles].filter(Boolean).map(p=>path.join(p,'Microsoft','Edge','Application','msedge.exe')).find(p=>fs.existsSync(p));
+if(!edge)throw Error('Hosted Windows Edge missing');
+const html=path.join(out,'css-gate.html');
+fs.writeFileSync(html,'<!doctype html><html class="web-client"><head><link rel="stylesheet" href="'+pathToFileURL(css).href+'"></head><body><button id="updateBtn" class="update-menu-btn">软件更新</button><pre id="witness"></pre><script>addEventListener("load",()=>{const b=document.getElementById("updateBtn"),r=document.documentElement;let rows={};for(const [key,host,hidden] of [["desktop-enabled","desktop",false],["desktop-unsupported","desktop",true],["plain-web","web",false],["mobile-web","mobile",false]]){r.dataset.dkdsHost=host;b.classList.toggle("hidden",hidden);rows[key]=getComputedStyle(b).display;}document.getElementById("witness").textContent=JSON.stringify(rows);});</script></body></html>');
+const p=spawnSync(edge,['--headless=new','--disable-gpu','--no-first-run','--disable-extensions','--user-data-dir='+path.join(out,'profile'),'--dump-dom',pathToFileURL(html).href],{encoding:'utf8',windowsHide:true,timeout:50000,maxBuffer:1024*1024});
+if(p.error||p.status!==0)throw Error('Hosted browser CSS witness failed');
+const m=/<pre id="witness">(\{.*?\})<\/pre>/.exec(p.stdout);
+if(!m)throw Error('Displayed computed style witness missing');
+const rows=JSON.parse(m[1]);assert.notEqual(rows['desktop-enabled'],'none');for(const k of ['desktop-unsupported','plain-web','mobile-web'])assert.equal(rows[k],'none',k+' must remain hidden');
+console.log('PASS computed generated stylesheet in actual Windows Chromium: '+JSON.stringify(rows));
