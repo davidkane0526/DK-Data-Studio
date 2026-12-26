@@ -202,7 +202,7 @@ function Toggle-ExactPage([IntPtr]$h,[string]$from,[string]$to,[string]$stage,[i
  $freshRows=Read-Items $h
  $fresh=@((Label-Rows $freshRows 'dktsPageView')|Where-Object {$_.enabled -and $_.type -eq 'ControlType.Button' -and $_.name -ceq $from})
  if($fresh.Count -ne 1 -or $fresh[0].rect.X -ne $v.rect.X -or $fresh[0].rect.Y -ne $v.rect.Y -or $fresh[0].rect.Width -ne $v.rect.Width -or $fresh[0].rect.Height -ne $v.rect.Height){throw 'Exact presentation action moved'}
- $execution=@(Label-Rows $freshRows 'dktsRun')
+ $execution=Label-Rows $freshRows 'dktsRun'
  foreach($button in $execution){if($x -ge $button.rect.X -and $x -le $button.rect.X+$button.rect.Width -and $y -ge $button.rect.Y -and $y -le $button.rect.Y+$button.rect.Height){throw 'Presentation click may overlap a run/stop entry'}}
  [SignedPhysical]::Click($h,$pidValue,$x,$y)
  $deadline=[DateTime]::UtcNow.AddSeconds(15)
