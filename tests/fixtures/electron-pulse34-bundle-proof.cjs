@@ -42,7 +42,29 @@ app.whenReady().then(async()=>{
    return {version,rows,activation};
  })()`);
  assert.equal(evidence.version,'1.9.34');assert.deepEqual(evidence.rows,[[1,181,9.05,241,7681],[2,181,9.05,241,7681],[3,183,9.15,243,7683],[4,183,9.15,243,7683],[5,25,1.25,33,1025]]);
- await wait('actual Pulse workspace visible',async()=>{for(const win of BrowserWindow.getAllWindows()){if(win.isDestroyed()||!win.isVisible())continue;const ok=await evalWC(win.webContents,`(()=>{const els=[...document.querySelectorAll('button')];return els.some(b=>['生成预览','Preview','Generate Preview'].includes(b.textContent.trim())&&b.getBoundingClientRect().width>0&&b.getBoundingClientRect().height>0&&!b.disabled);})()`).catch(()=>false);if(ok)return true;}return false;});
+ console.log('PASS REAL ORDINARY RENDERER GENERATION',JSON.stringify(evidence));
+ const hit=await wait('actual Pulse workspace visible',async()=>{
+   for(const win of BrowserWindow.getAllWindows()){
+     if(win.isDestroyed()||!win.isVisible())continue;
+     const page=await evalWC(win.webContents,`(()=>{const node=document.querySelector('#pulseSamplerToolPage');if(!node)return null;
+       const r=node.getBoundingClientRect(),style=getComputedStyle(node);
+       return r.width>0&&r.height>0&&style.visibility!=='hidden'&&!node.closest('[hidden],.hidden')&&node.textContent.includes('三路合并波形')?{page:node.id,title:document.title}:null;})()`).catch(()=>null);
+     if(page)return {win,page};
+   }
+   return false;
+ });
+ // Parameters Prime is deliberately collapsed by default; reveal using the
+ // actual ordinary unit's visible button, then observe the Generate surface.
+ const button=await evalWC(hit.win.webContents,`(()=>{const visible=n=>n.getBoundingClientRect().width>0&&n.getBoundingClientRect().height>0&&!n.closest('[hidden],.hidden');
+   const list=[...document.querySelectorAll('button')];
+   const generate=list.find(b=>visible(b)&&!b.disabled&&['生成预览','Preview','Generate Preview'].includes(b.textContent.trim()));
+   if(generate)return true;
+   const params=list.filter(b=>visible(b)&&!b.disabled&&[b.textContent.trim(),b.getAttribute('aria-label'),b.getAttribute('title'),b.getAttribute('data-dkds-tooltip')].some(v=>['参数','Parameters'].includes(v)));
+   if(params.length!==1)return {params:params.length,buttons:list.filter(visible).map(b=>[b.textContent.trim().slice(0,40),b.getAttribute('aria-label'),b.getAttribute('title')]).slice(0,48)};
+   params[0].click();return true;
+ })()`);
+ if(button!==true)throw Error('Ordinary Pulse Parameters anchor '+JSON.stringify(button));
+ await wait('actual Pulse Generate button',()=>evalWC(hit.win.webContents,`(()=>[...document.querySelectorAll('button')].some(b=>['生成预览','Preview','Generate Preview'].includes(b.textContent.trim())&&b.getBoundingClientRect().width>0&&b.getBoundingClientRect().height>0&&!b.disabled))()`));
  assert.equal(fs.readFileSync(sentinel,'utf8'),original);
  console.log('PASS ACTUAL ELECTRON PULSE34 BUNDLE',JSON.stringify(evidence));clearTimeout(timeout);app.exit(0);
 }).catch(fail);
