@@ -33,7 +33,16 @@ function StockSignedStatusBucket([string]$text){
   $phase=if($text.StartsWith('检查插件更新失败：')){'check-error'}else{'install-error'}
   $error=($text -replace '^(检查插件更新失败：|插件更新失败：)','').Trim()
   if($error -ceq '当前主程序缺少安全恢复能力，请先更新 DKTS。'){return $phase+'-recovery'}
-  if($error -cin @('此入口仅用于 DKDS 外部 DKTS 插件。','当前外部插件更新范围不可用。','当前已批准的 DKTS 外部插件版本已变化。','当前已批准的 DKTS 外部插件已变化。','只有当前启用的外部插件可以更新。','当前外部插件版本已变化。','插件更新文档身份无效。','没有可用的 DKDS 主窗口。','DKDS 主窗口已变化，请重新检查插件更新。')){return $phase+'-scope'}
+  # Preserve the precise, finite product failure without printing renderer text or paths.
+  if($error -ceq '此入口仅用于 DKDS 外部 DKTS 插件。'){return $phase+'-scope-app-id'}
+  if($error -ceq '当前外部插件更新范围不可用。'){return $phase+'-scope-native-store'}
+  if($error -ceq '当前已批准的 DKTS 外部插件版本已变化。'){return $phase+'-scope-native-loaded-identity'}
+  if($error -ceq '当前已批准的 DKTS 外部插件已变化。'){return $phase+'-scope-script-grant'}
+  if($error -ceq '只有当前启用的外部插件可以更新。'){return $phase+'-scope-activation'}
+  if($error -ceq '当前外部插件版本已变化。'){return $phase+'-scope-definition'}
+  if($error -ceq '插件更新文档身份无效。'){return $phase+'-scope-token-shape'}
+  if($error -ceq '没有可用的 DKDS 主窗口。'){return $phase+'-scope-document-unready'}
+  if($error -ceq 'DKDS 主窗口已变化，请重新检查插件更新。'){return $phase+'-scope-document-boundary'}
   if($error -cin @('无法联系 DKTS 官方插件通道。','官方插件通道响应无效。','官方插件下载未完成。','官方插件通道响应超过大小限制。','不能连接官方插件通道。')){return $phase+'-network'}
   if($error -ceq '官方插件目录已变更，请重新检查更新。'){return $phase+'-catalog-changed'}
   return $phase+'-other'
@@ -79,9 +88,9 @@ function StockSignedUiState{
  }catch {if(!(StockSignedStale $_)){throw}}
  return $state
 }
-function StockSignedDiagnostic([string]$phase){
+function StockSignedDiagnostic([string]$phase,$observation=$null){
  if($phase -cnotin @('before-check','after-check','wait-consent','consent-timeout')){throw 'Unknown signed proof diagnostic phase.'}
- $e=StockSignedUiState
+ $e=if($null -eq $observation){StockSignedUiState}else{$observation}
  Write-Output ('STOCK_SIGNED_UI='+$phase+':status='+$e.status+';legacy='+[int]$e.legacy+';error='+[int]$e.error+';ack='+[int]$e.ack+';action='+[Math]::Min($e.action,9)+';enabled='+[Math]::Min($e.enabled,9)+';owner='+$e.owner)
 }
 # Run exclusively for the real parented framework confirmation. No invoke,
@@ -164,7 +173,24 @@ if($Action -cin @('StockCancelUpdate','StockApproveUpdate')){
         }
       }
       if([DateTime]::UtcNow -ge $nextDiagnostic){
-        StockSignedDiagnostic 'wait-consent'
+        $visible=StockSignedUiState
+        StockSignedDiagnostic 'wait-consent' $visible
+        if($dialogs.Count -eq 0 -and $visible.status -cmatch '^(check|install)-error-scope-[a-z-]+
+        $nextDiagnostic=[DateTime]::UtcNow.AddSeconds(10)
+      }
+      Start-Sleep -Milliseconds 200
+    }while([DateTime]::UtcNow -lt $deadline)
+    StockSignedDiagnostic 'consent-timeout'
+    Write-Output ('STOCK_SIGNED_NATIVE_SHAPE='+[FollowerNativeInput]::OwnedConfirmShape([uint32]$OwnerPid,$title,$root))
+    throw 'Exact framework confirmation not identifiable.'
+  }catch{
+    Write-Output ('STOCK_SIGNED_CONSENT_FAILURE='+$phase+';'+$shape)
+    exit 1
+  }
+}
+){
+          $phase=$visible.status;throw 'The actual stock owner reported a terminal scope rejection.'
+        }
         $nextDiagnostic=[DateTime]::UtcNow.AddSeconds(10)
       }
       Start-Sleep -Milliseconds 200
