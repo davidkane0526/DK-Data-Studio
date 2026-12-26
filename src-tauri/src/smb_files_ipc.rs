@@ -489,6 +489,48 @@ mod tests {
             );
         }
     }
+    // Test the actual Windows Shell APIs used by rfd 0.18's SetFolder.
+    // The one explicit loopback server is furnished by the guarded caller.
+    fn hosted_shell_server_hint(server:&Path,expected:&Chosen){
+        use std::os::windows::ffi::OsStrExt;
+        use windows::{core::{IUnknown,PCWSTR},
+            Win32::{System::Com::{CoInitializeEx,CoUninitialize,CoCreateInstance,CoTaskMemFree,
+                COINIT_APARTMENTTHREADED,COINIT_DISABLE_OLE1DDE,CLSCTX_INPROC_SERVER,IBindCtx},
+                UI::Shell::{SHCreateItemFromParsingName,FileOpenDialog,IFileDialog,IShellItem,
+                IEnumShellItems,BHID_EnumItems,FOS_PICKFOLDERS,SIGDN_DESKTOPABSOLUTEPARSING}}};
+        assert_eq!(expected.server,"127.0.0.1");
+        let wide=server.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+        struct Apartment;
+        impl Drop for Apartment{fn drop(&mut self){unsafe{CoUninitialize()}}}
+        unsafe{
+            CoInitializeEx(None,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE).ok().expect("isolated Shell STA");
+            let _apartment=Apartment;
+            let folder:IShellItem=SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()),None::<&IBindCtx>).expect("Windows Shell resolves only explicit loopback server");
+            let dialog:IFileDialog=CoCreateInstance(&FileOpenDialog,None::<&IUnknown>,CLSCTX_INPROC_SERVER).expect("native folder chooser");
+            dialog.SetFolder(&folder).expect("rfd's native SetFolder accepts server-only namespace");
+            dialog.SetOptions(FOS_PICKFOLDERS).expect("normal folder options");
+            // Enumerate Shell children of exactly that server, not the LAN,
+            // using its existing authenticated Windows identity.
+            let entries:IEnumShellItems=folder.BindToHandler(None::<&IBindCtx>,&BHID_EnumItems).expect("explicit server shell enumerator");
+            let want=format!(r"\\{}\{}",expected.server,expected.share);
+            let mut matched=false;
+            for _ in 0..2048{
+                let mut child=[None];let mut fetched=0u32;
+                entries.Next(&mut child,Some(&mut fetched)).expect("enumerate exact server Shell directory");
+                if fetched==0{break;}
+                let Some(item)=child[0].take()else{panic!("Shell returned empty item")};
+                if let Ok(display)=item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING){
+                    let name=display.to_string().ok();CoTaskMemFree(Some(display.0.cast()));
+                    if name.as_deref().is_some_and(|v|v.trim_end_matches('\\').eq_ignore_ascii_case(&want)){matched=true;break;}
+                }
+            }
+            assert!(matched,"actual native Shell server browse must expose disposable read-only share");
+            // No dialog selection or native grant was made by constructing
+            // or enumerating this location. The normal picker must return
+            // an actual share before any import path is usable.
+        }
+        println!("PASS actual Windows Shell SetFolder and explicit server-only read-only fixture share enumeration; no grant.");
+    }
     #[test]
     #[ignore = "requires an explicitly disposable Windows hosted loopback SMB fixture"]
     fn hosted_loopback_mapped_smb_proof() {
@@ -518,6 +560,10 @@ mod tests {
         // Synthetic positive picker selection of the exact typed hint: use
         // the actual SMB handle and same scoped read path. Construction alone grants nothing.
         let fresh=SmbFiles::default();
+        let server_hint=typed_hint_path(&SmbFolderHint{server:expected.server.clone(),share:String::new(),folder:String::new()}).unwrap();
+        assert!(fresh.current().is_err()&&unc(&server_hint).is_err());
+        hosted_shell_server_hint(&server_hint,&expected);
+        assert!(fresh.current().is_err(),"Native server browsing did not select or grant any share");
         let typed=typed_hint_path(&SmbFolderHint{server:expected.server.clone(),share:expected.share.clone(),folder:"OrdinalSample".into()}).unwrap();
         assert!(fresh.current().is_err());
         let (scoped,chosen)=open_picked(&typed).expect("Windows SMB/LanMan typed UNC selection");

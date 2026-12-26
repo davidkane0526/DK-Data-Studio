@@ -64,6 +64,8 @@ try {
             throw 'Actual Windows loopback SMB evidence missing.'
         }
         if ($evidence -cnotcontains 'PASS SMB typed UNC loopback: explicit chosen path, verified SMB/LanMan read and no parent access.') { throw 'Actual typed UNC loopback evidence missing.' }
+        if ($evidence -cnotcontains 'PASS actual Windows Shell SetFolder and explicit server-only read-only fixture share enumeration; no grant.') { throw 'Windows Shell explicit-server root witness missing.' }
+        Write-Output 'PASS actual Windows Shell SetFolder and explicit server-only read-only fixture share enumeration; no grant.'
         Write-Output 'PASS SMB typed UNC loopback: explicit chosen path, verified SMB/LanMan read and no parent access.'
         Write-Output 'PASS SMB loopback: Windows reported SMB/LanMan, mapped uppercase/lowercase import and ordinal folder isolation.'
     } finally {

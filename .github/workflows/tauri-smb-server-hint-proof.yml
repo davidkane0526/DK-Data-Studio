@@ -1,0 +1,30 @@
+name: Tauri explicit SMB server native Shell picker proof
+on:
+  push:
+    branches: [feat/tauri-smb-server-hint-proof]
+permissions:
+  contents: read
+jobs:
+  loopback:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Synthetic explicit server, native Shell and previous scoped import
+        shell: pwsh
+        env:
+          DKDS_SMB_PROOF_RUNNER: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Hosted Windows only.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          node --test tests/tauri-smb-host.test.cjs tests/tauri-smb-direct-panel.test.cjs
+          node scripts/prepare-tauri-desktop.cjs
+          rustup toolchain install stable --profile minimal
+          ./scripts/prove-tauri-loopback-smb.ps1
