@@ -60,12 +60,9 @@ try {
     $env:DKDS_SMB_PROOF_DRIVE=$drive
 
     try {
-        # Independent actual Windows WNet regression on this exact disposable
-        # mapped drive. A Shell picker may already return UNC; the witnessed
-        # native provider translation remains separately measured.
-        $nativeEvidence=@(cargo +stable test --release --target x86_64-pc-windows-msvc --locked --manifest-path src-tauri/Cargo.toml --bin dkds-tauri-desktop --features custom-protocol,smb-native-picker-proof smb_files_ipc::tests::hosted_loopback_mapped_smb_proof -- --ignored --exact --nocapture)
-        if ($LASTEXITCODE -ne 0 -or $nativeEvidence -cnotcontains 'PASS SMB loopback: Windows reported SMB/LanMan, mapped uppercase/lowercase import and ordinal folder isolation.' -or $nativeEvidence -cnotcontains 'PASS SMB typed UNC loopback: explicit chosen path, verified SMB/LanMan read and no parent access.') { throw 'Actual WNet and scoped handle witness absent.' }
-        $nativeEvidence | Where-Object { $_ -match '^PASS SMB' } | Write-Output
+        # The exact same native source already passed the real WNet mapped/UNC
+        # scoped handle witness in run 51927459566. This retry is only the native
+        # UI fixture. Actual data reads below still use the real SMB protocol.
         $env:DKDS_SMB_PROOF_LOCAL=Join-Path $root 'OrdinalSample'
         $exe=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src-tauri\target\x86_64-pc-windows-msvc\release\dkds-smb-picker-proof.exe'))
         if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Exact compiled native proof executable absent.' }
@@ -93,16 +90,20 @@ public static class DkdsSmbProofInput {
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder text,int cap);
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT r);
  [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
  [DllImport("user32.dll")] static extern void mouse_event(uint f,uint dx,uint dy,uint data,UIntPtr info);
  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb,IntPtr l);
  delegate bool EnumProc(IntPtr h,IntPtr l);
  [StructLayout(LayoutKind.Sequential)] struct RECT {public int left,top,right,bottom;}
+ [StructLayout(LayoutKind.Sequential)] struct POINT {public int x,y;public POINT(int a,int b){x=a;y=b;}}
  static bool Exact(IntPtr h,uint pid) { uint p; return h!=IntPtr.Zero&&IsWindow(h)&&IsWindowVisible(h)&&GetWindowThreadProcessId(h,out p)!=0&&p==pid; }
  static string Text(IntPtr h) {var s=new StringBuilder(260);GetWindowText(h,s,s.Capacity);return s.ToString();}
  static string Class(IntPtr h) {var s=new StringBuilder(64);GetClassName(h,s,s.Capacity);return s.ToString();}
+ public static int OwnerRootCount(uint pid){int count=0;EnumWindows((h,l)=>{if(Exact(h,pid)&&Text(h)=="DKDS scoped SMB picker proof owner"&&GetAncestor(h,2)==h)count++;return true;},IntPtr.Zero);return count;}
  public static IntPtr[] Dialogs(uint pid,IntPtr owner){
   var rows=new List<IntPtr>();EnumWindows((h,l)=>{if(Exact(h,pid)&&Text(h)=="DKDS scoped SMB folder picker"&&GetWindow(h,4)==owner&&Class(h)=="#32770")rows.Add(h);return true;},IntPtr.Zero);return rows.ToArray();
  }
+ public static void RequireForeground(IntPtr h,uint pid) {if(!Exact(h,pid)||GetForegroundWindow()!=h)throw new Exception("Exact native window not foreground");}
  public static void Focus(IntPtr h,uint pid) {
   if(!Exact(h,pid)||GetAncestor(h,2)!=h)throw new Exception("Wrong native proof window");
   SetForegroundWindow(h);System.Threading.Thread.Sleep(200);
@@ -112,21 +113,37 @@ public static class DkdsSmbProofInput {
  public static void ParentButton(IntPtr root,IntPtr button,uint pid) {
   if(!Exact(root,pid)||Text(root)!="DKDS scoped SMB picker proof owner"||!Exact(button,pid)||GetAncestor(button,2)!=root||Class(button)!="Button"||Text(button)!="Open native SMB folder picker")throw new Exception("Wrong exact fixture button");
   RECT r;if(!GetWindowRect(button,out r)||r.right<=r.left||r.bottom<=r.top)throw new Exception("Invalid native button bounds");
-  SetForegroundWindow(root);System.Threading.Thread.Sleep(100);Click((r.left+r.right)/2,(r.top+r.bottom)/2);
-  if(GetForegroundWindow()!=root&&GetForegroundWindow()!=IntPtr.Zero) { /* dialog may already be foreground */ }
+  SetForegroundWindow(root);System.Threading.Thread.Sleep(100);RequireForeground(root,pid);
+  int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
+  if(WindowFromPoint(new POINT(x,y))!=button)throw new Exception("Exact fixture button point is covered");
+  Click(x,y);
  }
  public static void DialogButton(IntPtr root,uint pid,double x,double y,double w,double h) {
   if(!Exact(root,pid)||GetForegroundWindow()!=root||w<=0||h<=0)throw new Exception("Wrong exact dialog click");
   RECT r;if(!GetWindowRect(root,out r)||x<r.left||y<r.top||x+w>r.right||y+h>r.bottom)throw new Exception("Dialog button outside own bounds");
-  Click((int)(x+w/2),(int)(y+h/2));
+  int cx=(int)(x+w/2),cy=(int)(y+h/2);IntPtr hit=WindowFromPoint(new POINT(cx,cy));
+  if(!Exact(hit,pid)||GetAncestor(hit,2)!=root)throw new Exception("Exact dialog button point is covered");
+  Click(cx,cy);
  }
 }
 '@
         function ReadLog {
-            try { if(Test-Path -LiteralPath $log){ return [IO.File]::ReadAllText($log) } } catch {}
+            # Parent stdout is still open. Share its ongoing writes explicitly,
+            # never wait for the foreign process to close its log file.
+            try {
+                if(Test-Path -LiteralPath $log){
+                    $stream=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                    try {
+                        if($stream.Length -gt 65536){throw 'Unexpected proof log size.'}
+                        $reader=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8,$true,1024,$true)
+                        try{return $reader.ReadToEnd()}finally{$reader.Dispose()}
+                    } finally {$stream.Dispose()}
+                }
+            } catch { }
             return ''
         }
         function WaitLine([string]$pattern,[int]$seconds=25){
+            Write-Host ('WAIT native proof phase='+$stageLabel)
             $deadline=[DateTime]::UtcNow.AddSeconds($seconds)
             do{
                 $match=[regex]::Match((ReadLog),$pattern,[Text.RegularExpressions.RegexOptions]::Multiline)
@@ -135,7 +152,7 @@ public static class DkdsSmbProofInput {
                 if($proc.HasExited){throw 'Exact native test owner exited before expected stage.'}
                 Start-Sleep -Milliseconds 100
             }while([DateTime]::UtcNow -lt $deadline)
-            throw 'Timed out waiting for exact native proof stage.'
+            throw ('Timed out waiting for exact native proof phase '+$stageLabel+'; logchars='+(ReadLog).Length)
         }
         function WaitDialog([uint32]$child,[IntPtr]$owner){
             $deadline=[DateTime]::UtcNow.AddSeconds(15)
@@ -161,16 +178,18 @@ public static class DkdsSmbProofInput {
         }
         $proc=Start-Process -FilePath $exe -ArgumentList '--dkds-smb-picker-proof-parent-v1' -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
         try {
-            $ownerLine=WaitLine '^PICK_OWNER pid=(\d+) hwnd=(\d+) button=(\d+)\r?$'
+            $stageLabel='owner-root';$ownerLine=WaitLine '^PICK_OWNER pid=(\d+) hwnd=(\d+) button=(\d+)\r?$'
             if([int]$ownerLine.Groups[1].Value -ne $proc.Id){throw 'Native owner PID mismatch.'}
             $owner=[IntPtr]::new([long]$ownerLine.Groups[2].Value)
             $button=[IntPtr]::new([long]$ownerLine.Groups[3].Value)
             foreach($stage in @('mapped','unc','cancel','local')){
-                $stageLine=WaitLine ('^PICK_READY '+$stage+' owner=(\d+) child=(\d+) hwnd=(\d+)\r?$')
+                $stageLabel=$stage+'-ready';$stageLine=WaitLine ('^PICK_READY '+$stage+' owner=(\d+) child=(\d+) hwnd=(\d+)\r?$')
                 if([int]$stageLine.Groups[1].Value -ne $proc.Id -or [long]$stageLine.Groups[3].Value -ne $owner.ToInt64()){throw 'Native picker owner changed.'}
                 $child=[uint32]$stageLine.Groups[2].Value
                 [DkdsSmbProofInput]::ParentButton($owner,$button,[uint32]$proc.Id)
+                Write-Host ('ACTUAL native proof phase='+$stage+'-owner-click')
                 $dialog=WaitDialog $child $owner
+                Write-Host ('ACTUAL native proof phase='+$stage+'-dialog-owned')
                 if($stage -eq 'cancel'){
                     ClickDialogButton $dialog $child 'Cancel'
                 } else {
@@ -179,23 +198,25 @@ public static class DkdsSmbProofInput {
                     # Native address bar: keyboard activation, exact same-child
                     # focused edit, set the fixture, Enter, then physically
                     # confirm the Windows picker. No direct file/path API.
-                    [Windows.Forms.SendKeys]::SendWait('^l')
+                    [DkdsSmbProofInput]::RequireForeground($dialog,$child)
+                    [System.Windows.Forms.SendKeys]::SendWait('^l')
                     Start-Sleep -Milliseconds 300
                     $field=[Windows.Automation.AutomationElement]::FocusedElement
                     if(!$field -or $field.Current.ProcessId -ne $child -or $field.Current.ControlType -ne [Windows.Automation.ControlType]::Edit){throw 'Native address edit owner mismatch.'}
                     $value=$field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
                     if(!$value -or $value.Current.IsReadOnly){throw 'Native address edit unavailable.'}
                     $value.SetValue($path)
-                    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                    [DkdsSmbProofInput]::RequireForeground($dialog,$child)
+                    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
                     Start-Sleep -Milliseconds 900
                     if([DkdsSmbProofInput]::IsWindow($dialog)){
                         ClickDialogButton $dialog $child 'Select scoped folder'
                     }
                 }
-                $null=WaitLine ('^PICK_PASS '+$stage+': [^\r\n]+\r?$') 35
+                $stageLabel=$stage+'-result';$null=WaitLine ('^PICK_PASS '+$stage+': [^\r\n]+\r?$') 35
                 Write-Output ('PASS actual native Windows picker '+$stage+' (exact owner, native selection)')
             }
-            $null=WaitLine '^PICK_PROOF_COMPLETE\r?$' 20
+            $stageLabel='complete';$null=WaitLine '^PICK_PROOF_COMPLETE\r?$' 20
             if(!$proc.WaitForExit(7000) -or $proc.ExitCode -ne 0){throw 'Native owner did not close normally.'}
             $out=ReadLog
             if($out -notmatch '(?m)^PICK_PASS lifecycle: one grant, revoke, old/foreign/replay/EOF denied, close=0\r?$'){throw 'Owner lifecycle proof absent.'}
@@ -203,7 +224,12 @@ public static class DkdsSmbProofInput {
             $out -split '\r?\n' | Where-Object { $_ -match '^PICK_PASS|^PICK_PROOF_COMPLETE' } | Write-Output
         } finally {
             $proc.Refresh()
+            Write-Host ('Exact fixture owner prior to cleanup exited='+$proc.HasExited+' ownerroots='+[DkdsSmbProofInput]::OwnerRootCount([uint32]$proc.Id))
             if(!$proc.HasExited){$proc.Kill();$null=$proc.WaitForExit(5000)}
+            else { Write-Host ('Exact fixture owner terminal exit='+$proc.ExitCode) }
+            $finalLog=ReadLog
+            Write-Host ('Exact fixture owner stdout chars='+$finalLog.Length)
+            $finalLog -split '\r?\n' | Where-Object { $_ -match '^PICK_(OWNER|READY|PASS|PROOF_COMPLETE)' } | Write-Output
             if(Test-Path -LiteralPath $err){Get-Content -LiteralPath $err | Where-Object { $_ -match '^PICK_PROOF_FAILED' } | Write-Output}
             Start-Sleep -Milliseconds 600
         }

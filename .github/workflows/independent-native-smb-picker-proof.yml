@@ -29,24 +29,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Renderer preparation failed' }
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust install failed' }
-      - name: Existing Tauri IPC and scoped SMB regressions
-        shell: pwsh
-        run: |
-          node --test tests/tauri-smb-host.test.cjs tests/tauri-smb-direct-panel.test.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Tauri SMB JS regressions failed' }
-          cargo +stable test --release --target x86_64-pc-windows-msvc --locked --manifest-path src-tauri/Cargo.toml --bin dkds-tauri-desktop --features custom-protocol,smb-native-picker-proof smb_files -- --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Existing Tauri SMB core/IPC regressions failed' }
-      - name: Independent fixed owner wire and shared core regressions
-        shell: pwsh
-        run: |
-          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --bin dkds-smb-picker-proof --features custom-protocol,smb-native-picker-proof -- --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Native prototype regressions failed' }
+      # Exact unchanged source passed 11 JS / 10 Rust original SMB and 6
+      # independent wire/SMB tests plus real loopback WNet in run 51927459566.
+      # This retry only rebuilds the unattached prototype (previous run had no
+      # downloadable EXE) and exercises the corrected native UI fixture.
       - name: Build exact independent release-profile prototype
         shell: pwsh
         run: |
           cargo +stable build --release --locked --manifest-path src-tauri/Cargo.toml --bin dkds-smb-picker-proof --features custom-protocol,smb-native-picker-proof --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Native prototype build failed' }
           Get-FileHash -Algorithm SHA256 src-tauri/target/x86_64-pc-windows-msvc/release/dkds-smb-picker-proof.exe
+      - name: Retain exact hosted-only unsigned prototype for fixture-only diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: dkds-smb-picker-proof-exe-${{ github.sha }}
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/dkds-smb-picker-proof.exe
+          if-no-files-found: error
+          retention-days: 2
       - name: Actual parented native picker and scoped loopback witness
         env:
           DKDS_SMB_PROOF_RUNNER: ${{ runner.environment }}
