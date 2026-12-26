@@ -1,0 +1,92 @@
+name: DKDS 3.72.107 ordinary Data Center and plugin resource combined proof (unpublished)
+on:
+  push:
+    branches: [feat/electron-107-combined-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[electron-107-combined-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual ordinary full Windows release registry
+        shell: pwsh
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted'){throw 'Disposable hosted proof only.'}
+          if((git rev-parse 'HEAD^').Trim() -cne 'b7938002924a2f00c499c43d5c719a447e474d47' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne 'd4e5c284b608644d3f85d023b5b86d6c4dc1da00'){throw 'Exact held source required.'}
+          if((Test-Path -LiteralPath 'C:\S4200')){throw 'No instrument host.'}
+          foreach($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')){if([Environment]::GetEnvironmentVariable($name)){throw 'Signing credentials forbidden.'}}
+          git diff --exit-code 956da0dfe13a59fb4636d499d7a7d3ebe287eefe b7938002924a2f00c499c43d5c719a447e474d47 -- desktop/main-modules/plugin-resource-runtime.js sdk/plugin-resource-recipes.json sdk/plugin-resource-kult.ps1 tests/test-dkds-no-product-code.js
+          node -e "const a=require('node:assert/strict'),p=require('node:child_process');a.deepEqual(p.execFileSync('git',['diff','--name-only','HEAD^','HEAD'],{encoding:'utf8'}).trim().split(/\r?\n/).sort(),['.github/workflows/electron-107-combined-proof.yml','tests/fixtures/electron-dc41-presentation-proof.cjs']);"
+          node tools/updates/resolve-build-identity.cjs
+          if(-not(git branch --list main)){git branch main origin/main}
+          npm.cmd install --no-audit --no-fund
+          if(!(Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')){Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD -ErrorAction SilentlyContinue;node node_modules/electron/install.js}
+          if((Get-Content package.json -Raw|ConvertFrom-Json).version -cne '3.72.107'){throw 'Wrong application version'}
+          npm.cmd run check
+      - name: Exact generated Data Center .41 and existing signed Pulse .34 ZIP bytes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          node -e "const fs=require('node:fs'),a=require('node:assert/strict'),c=require('node:crypto'),r=require('./desktop/plugin-package-reader');for(const [id,version,size,sha] of [['builtin.data-center','1.15.41',140438,'b4849144cc58a3f2a7aac1d0fdac6e66e35f986536b444754d67f43dc3bdd8a1'],['com.dkds.tools.pulse-sampler','1.9.34',74369,'f9ff3f58cf96770e3d951d5ede9597a2c0d1dcb5906888927205d8a2393984bf']]){const b=fs.readFileSync('src/generated/plugins/'+id+'.dkplugin');a.equal(b.length,size);a.equal(c.createHash('sha256').update(b).digest('hex'),sha);a.equal(r.readPluginPackageBytes(b).manifest.version,version);console.log('PASS exact generated ZIP '+id+' '+size+' '+sha);}"
+      - name: Native resource cards and actual Data Center ordinary owner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $electron=(Resolve-Path -LiteralPath 'node_modules/electron/dist/electron.exe').Path
+          foreach($fixture in @('tests/fixtures/electron-plugin-resource-card-proof.cjs','tests/fixtures/electron-dc41-presentation-proof.cjs')){
+            $out=[IO.Path]::GetTempFileName();$err=[IO.Path]::GetTempFileName()
+            try{
+              $p=Start-Process -FilePath $electron -ArgumentList @($fixture) -PassThru -Wait -RedirectStandardOutput $out -RedirectStandardError $err
+              $lines=@(Get-Content -LiteralPath $out);$lines|Write-Host
+              Get-Content -LiteralPath $err|Write-Host
+              if($p.ExitCode -ne 0){throw ('Actual UI proof failed: '+$fixture)}
+              if($fixture -like '*plugin-resource-card*'){
+                if(@($lines|Where-Object {$_.StartsWith('PLUGIN RESOURCE CARD PROOF ',[StringComparison]::Ordinal)}).Count -ne 2){throw 'Missing both native status route results.'}
+              }else{
+                if(@($lines|Where-Object {$_.StartsWith('PASS ACTUAL ELECTRON DATA CENTER 1.15.41',[StringComparison]::Ordinal)}).Count -ne 1){throw 'Missing exact Data Center owner result.'}
+              }
+            }finally{Remove-Item -LiteralPath $out,$err -Force}
+          }
+      - name: Actual unsigned Windows distributions and ordinary packaged native boot
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          npm.cmd run dist
+          if(!(Test-Path -LiteralPath 'dist/win-unpacked/resources/app.asar' -PathType Leaf)){throw 'Actual packaged app.asar missing.'}
+          node tests/fixtures/electron-ordinary-packaged-smoke.cjs
+  ordinary:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[electron-107-combined-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unchanged ordinary Linux gate and all tests
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm test
+      - name: Independent ordinary mobile registry
+        if: always()
+        run: npm run mobile:test
