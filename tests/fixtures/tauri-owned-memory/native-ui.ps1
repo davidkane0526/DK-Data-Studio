@@ -22,14 +22,6 @@ do{
 }while([DateTime]::UtcNow -lt $until)
 if(!$focused){throw 'Exact actual window did not focus.'}
 Write-Output 'MEMORY_STEP=focused'
-function MemoryRows{
- $uia=[Windows.Automation.AutomationElement]::FromHandle($root)
- if($uia.Current.ProcessId -ne $OwnerPid -or $uia.Current.NativeWindowHandle -ne $root.ToInt64()){throw 'Unexpected native root identity.'}
- $nodes=@($uia.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition))
- if($nodes.Count -gt 12000){throw 'Bounded exact memory UI hierarchy exceeded.'}
- $visible=@($nodes|Where-Object {!$_.Current.IsOffscreen})
- return ,$visible
-}
 function ExactDisplayedProfile($id){
  # Probe only this exact actual UI PID and its bounded WebView ancestor chain.
  # Do not enumerate by name, and never log command lines or paths.
@@ -56,100 +48,133 @@ function MemoryScope([string]$title){
  if($title -match '^WebView JS 堆约 .+，不含原生进程$'){return 'heap'}
  return 'unknown'
 }
-function MemoryButton($rows){
- $found=@($rows|Where-Object {
-  $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and
-  (MemoryScope ([string]$_.Current.Name)) -cne 'unknown'
- })
+
+# Use a bounded UIA query in the attested main HWND rather than traversing
+# every dynamic control in the scientific workspace on every status poll.
+function MemoryRoot{
+ $uia=[Windows.Automation.AutomationElement]::FromHandle($root)
+ if(!$uia -or $uia.Current.ProcessId -ne $OwnerPid -or $uia.Current.NativeWindowHandle -ne $root.ToInt64()){throw 'Unexpected native root identity.'}
+ return $uia
+}
+function MemoryButton{
+ $uia=MemoryRoot
+ $cond=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+ $items=$uia.FindAll([Windows.Automation.TreeScope]::Descendants,$cond)
+ if($items.Count -gt 1200){throw 'Bounded owner button hierarchy exceeded.'}
+ $found=@()
+ foreach($item in $items){
+  try{
+   $row=$item.Current
+   if(!$row.IsOffscreen -and $row.IsEnabled -and (MemoryScope ([string]$row.Name)) -cne 'unknown'){$found+=,$item}
+  }catch [Windows.Automation.ElementNotAvailableException]{}
+ }
  if($found.Count -ne 1){return $null}
  return $found[0]
 }
-function MemoryShape($stage){
- if($stage -cnotin @('button','panel')){throw 'Unknown fixed memory proof stage.'}
- $rows=MemoryRows;$button=MemoryButton $rows
- $scope=if($button){MemoryScope ([string]$button.Current.Name)}else{'unknown'}
- $captions=@($rows|ForEach-Object {[string]$_.Current.Name})
- $subtotal=@($captions|Where-Object {$_ -match '^已归属私有\s+'}).Count
- $partial=@($captions|Where-Object {$_ -match '^主进程私有\s+'}).Count
- $host=@($captions|Where-Object {$_ -match '^host\s*·\s*PID \d+\s*·\s*工作集'}).Count
- $renderer=@($captions|Where-Object {$_ -match '^renderer\s*·\s*PID \d+\s*·\s*工作集'}).Count
- $hint=@($captions|Where-Object {$_ -eq '仅主进程和已归属的 WebView2 渲染进程；未计入共享浏览器、GPU 等'}).Count
- Write-Output ("MEMORY_UI_SHAPE="+$stage+";scope="+$scope+";subtotal="+[Math]::Min(9,$subtotal)+";partial="+[Math]::Min(9,$partial)+";host="+[Math]::Min(9,$host)+";renderer="+[Math]::Min(9,$renderer)+";hint="+[Math]::Min(9,$hint))
+function MemoryPanel{
+ $uia=MemoryRoot
+ $id=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'dkdsMemoryBreakdownPanel')
+ $name=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'内存占用明细')
+ $cond=[Windows.Automation.OrCondition]::new($id,$name)
+ $hits=$uia.FindAll([Windows.Automation.TreeScope]::Descendants,$cond)
+ if($hits.Count -gt 3){throw 'Unexpected duplicate memory panel.'}
+ $visible=@()
+ foreach($item in $hits){try{if(!$item.Current.IsOffscreen){$visible+=,$item}}catch [Windows.Automation.ElementNotAvailableException]{}}
+ if($visible.Count -ne 1){return $null}
+ return $visible[0]
+}
+function MemoryPanelRows($panel){
+ if(!$panel){return ,@()}
+ $children=$panel.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+ if($children.Count -gt 400){throw 'Bounded memory panel hierarchy exceeded.'}
+ $captions=@()
+ foreach($item in $children){try{$row=$item.Current;if(!$row.IsOffscreen){$captions+=,[string]$row.Name}}catch [Windows.Automation.ElementNotAvailableException]{}}
+ return ,$captions
+}
+function ScopeWitness($stage,$scope){
+ if($stage -cnotin @('button','panel') -or $scope -cnotin @('owned','host','heap','unknown')){throw 'Invalid closed memory diagnostic.'}
+ Write-Output ("MEMORY_UI_SCOPE="+$stage+':'+$scope)
 }
 function SameMemoryElement($a,$b){
+ if(!$a -or !$b){return $false}
  $x=$a.GetRuntimeId();$y=$b.GetRuntimeId()
  return $x -and $y -and (($x -join ':') -ceq ($y -join ':'))
 }
-Write-Output 'MEMORY_STEP=panel-visibility'
-$panelVisible=$false
-$until=[DateTime]::UtcNow.AddSeconds(12)
-do{
- try{
-  $observedRows=MemoryRows
-  $panelVisible=@($observedRows|Where-Object {$_.Current.AutomationId -ceq 'dkdsMemoryBreakdownPanel' -or $_.Current.AutomationId -ceq 'dkdsMemoryPanelTotal' -or $_.Current.Name -match '^(?:已归属私有|主进程私有)\s+'}).Count -gt 0
-  break
- }catch [Windows.Automation.ElementNotAvailableException]{Start-Sleep -Milliseconds 150}
-}while([DateTime]::UtcNow -lt $until)
-if($OpenPanel -and !$panelVisible){
- Write-Output 'MEMORY_STEP=button-search'
- $until=[DateTime]::UtcNow.AddSeconds(55)
- do {
-  $ok=$false
-  try{
-   $button=MemoryButton (MemoryRows)
-   if($button -and ($AllowPartial -or (MemoryScope ([string]$button.Current.Name)) -ceq 'owned')){
-    $rect=$button.Current.BoundingRectangle
-    $point=[FollowerNativeInput]::HoverPulseManager($root,[uint32]$OwnerPid,$rect.Left,$rect.Top,$rect.Width,$rect.Height)
-    $hit=[Windows.Automation.AutomationElement]::FromPoint([Windows.Point]::new($point.X,$point.Y))
-    if(SameMemoryElement $button $hit){$ok=$true;break}
-    $ancestor=$hit
-    for($d=0;$d -lt 7;$d++){
-     $ancestor=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($ancestor)
-     if(!$ancestor){break}
-     if(SameMemoryElement $button $ancestor){$ok=$true;break}
+try{
+ Write-Output 'MEMORY_STEP=panel-visibility'
+ $panelVisible=MemoryPanel
+ if($OpenPanel -and !$panelVisible){
+  Write-Output 'MEMORY_STEP=button-search'
+  $until=[DateTime]::UtcNow.AddSeconds(55);$nextTrace=[DateTime]::MinValue
+  do{
+   $ok=$false
+   try{
+    $button=MemoryButton
+    $scope=if($button){MemoryScope ([string]$button.Current.Name)}else{'unknown'}
+    if([DateTime]::UtcNow -ge $nextTrace){ScopeWitness 'button' $scope;$nextTrace=[DateTime]::UtcNow.AddSeconds(7)}
+    if($button -and ($AllowPartial -or $scope -ceq 'owned')){
+     $rect=$button.Current.BoundingRectangle
+     $point=[FollowerNativeInput]::HoverPulseManager($root,[uint32]$OwnerPid,$rect.Left,$rect.Top,$rect.Width,$rect.Height)
+     $hit=[Windows.Automation.AutomationElement]::FromPoint([Windows.Point]::new($point.X,$point.Y))
+     if(SameMemoryElement $button $hit){$ok=$true;break}
+     $ancestor=$hit
+     for($d=0;$d -lt 7 -and $ancestor;$d++){
+      $ancestor=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($ancestor)
+      if(SameMemoryElement $button $ancestor){$ok=$true;break}
+     }
+     if($ok){break}
     }
-    if($ok){break}
+   }catch [Windows.Automation.ElementNotAvailableException]{}
+   Start-Sleep -Milliseconds 300
+  }while([DateTime]::UtcNow -lt $until)
+  if(!$ok){throw 'Owned physical memory status button not identified.'}
+  Write-Output 'MEMORY_STEP=physical-click'
+  # Exactly one physical click after the current owner/hit geometry check.
+  [FollowerNativeInput]::ClickPulseManager($root,[uint32]$OwnerPid,$rect.Left,$rect.Top,$rect.Width,$rect.Height,$point.X,$point.Y)
+ }
+ Write-Output 'MEMORY_STEP=panel-observe'
+ $until=[DateTime]::UtcNow.AddSeconds(28);$nextTrace=[DateTime]::MinValue
+ do{
+  try{
+   $button=MemoryButton
+   $scope=if($button){MemoryScope ([string]$button.Current.Name)}else{'unknown'}
+   $panel=MemoryPanel
+   $captions=MemoryPanelRows $panel
+   $knownHost=@($captions|Where-Object {$_ -match ('^host\s*·\s*PID '+$OwnerPid+'\s*·\s*工作集')})
+   $pids=@()
+   foreach($caption in $captions){
+    if($caption -match '^renderer\s*·\s*PID (\d+)\s*·\s*工作集'){
+     $id=[int]$Matches[1]
+     if($id -le 0 -or $id -eq $OwnerPid){throw 'Invalid displayed renderer PID.'}
+     if(!(ExactDisplayedProfile $id)){Write-Output 'MEMORY_UI_FAILURE=profile-association';throw 'Displayed renderer cannot be attributed to the exact independent fixture WebView profile.'}
+     $pids+=,$id
+    }
+   }
+   $pids=@($pids|Select-Object -Unique)
+   $subtotal=@($captions|Where-Object {$_ -match '^已归属私有\s+'})
+   $excluded=@($captions|Where-Object {$_ -ceq '仅主进程和已归属的 WebView2 渲染进程；未计入共享浏览器、GPU 等'})
+   $hostOnly=@($captions|Where-Object {$_ -match '^主进程私有\s+'})
+   if([DateTime]::UtcNow -ge $nextTrace){
+    ScopeWitness 'panel' $scope
+    Write-Output ("MEMORY_UI_SHAPE=panel;scope="+$scope+";subtotal="+[Math]::Min(9,$subtotal.Count)+";partial="+[Math]::Min(9,$hostOnly.Count)+";host="+[Math]::Min(9,$knownHost.Count)+";renderer="+[Math]::Min(9,$pids.Count)+";hint="+[Math]::Min(9,$excluded.Count))
+    $nextTrace=[DateTime]::UtcNow.AddSeconds(5)
+   }
+   if($knownHost.Count -ge 1 -and $scope -ceq 'owned' -and $pids.Count -ge 1 -and $subtotal.Count -ge 1 -and $excluded.Count -ge 1){
+    Write-Output ("MEMORY_OWNED_SAMPLE=attributed-subtotal;own-renderers="+$pids.Count+";host=1;shared-excluded=1")
+    Write-Output ("MEMORY_OWNED_PID="+($pids -join ','));exit 0
+   }
+   if($AllowPartial -and $knownHost.Count -ge 1 -and $scope -ceq 'host' -and $pids.Count -eq 0 -and $hostOnly.Count -ge 1){
+    Write-Output 'MEMORY_OWNED_SAMPLE=host-only;own-renderers=0;host=1;shared-excluded=1'
+    Write-Output 'MEMORY_OWNED_PID=';exit 0
    }
   }catch [Windows.Automation.ElementNotAvailableException]{}
-  Start-Sleep -Milliseconds 300
+  Start-Sleep -Milliseconds 350
  }while([DateTime]::UtcNow -lt $until)
- if(!$ok){MemoryShape 'button';throw 'Owned physical memory status button not identified.'}
- # Never retry a click. Exact hit, current root and physical geometry verified.
- Write-Output 'MEMORY_STEP=physical-click'
- [FollowerNativeInput]::ClickPulseManager($root,[uint32]$OwnerPid,$rect.Left,$rect.Top,$rect.Width,$rect.Height,$point.X,$point.Y)
+ throw 'Actual attributed memory subtotal/prior host fallback not observed.'
+}catch{
+ $kind=$_.Exception.GetType().Name
+ $allowed=@('RuntimeException','MethodInvocationException','InvalidOperationException','ElementNotAvailableException','ArgumentException','ParameterBindingException','PropertyNotFoundException','TypeNotFoundException','COMException','AutomationElementNotAvailableException')
+ if($kind -cnotin $allowed){$kind='other'}
+ Write-Output ("MEMORY_EXCEPTION=kind:"+$kind+";line:"+[int]$_.InvocationInfo.ScriptLineNumber+";hresult:"+[int]$_.Exception.HResult)
+ throw
 }
-Write-Output 'MEMORY_STEP=panel-observe'
-$until=[DateTime]::UtcNow.AddSeconds(28)
-do{
- try{
-  $rows=MemoryRows
-  $button=MemoryButton $rows
-  $captions=@($rows|ForEach-Object {[string]$_.Current.Name})
-  $knownHost=@($captions|Where-Object {$_ -match ('^host\s*·\s*PID '+$OwnerPid+'\s*·\s*工作集')})
-  $pids=@()
-  foreach($caption in $captions){
-   if($caption -match '^renderer\s*·\s*PID (\d+)\s*·\s*工作集'){
-    $id=[int]$Matches[1]
-    if($id -le 0 -or $id -eq $OwnerPid){throw 'Invalid displayed renderer PID.'}
-    # Query only the already attested, displayed native row; no global scan.
-    if(!(ExactDisplayedProfile $id)){Write-Output 'MEMORY_UI_FAILURE=profile-association';throw 'Displayed renderer cannot be attributed to the exact independent fixture WebView profile.'}
-    $pids+=,$id
-   }
-  }
-  $pids=@($pids|Select-Object -Unique)
-  $subtotal=@($captions|Where-Object {$_ -match '^已归属私有\s+'})
-  $excluded=@($captions|Where-Object {$_ -ceq '仅主进程和已归属的 WebView2 渲染进程；未计入共享浏览器、GPU 等'})
-  $hostOnly=@($captions|Where-Object {$_ -match '^主进程私有\s+'})
-  if($knownHost.Count -ge 1 -and $button -and $pids.Count -ge 1 -and $subtotal.Count -ge 1 -and $excluded.Count -ge 1 -and (MemoryScope ([string]$button.Current.Name)) -ceq 'owned'){
-   Write-Output ("MEMORY_OWNED_SAMPLE=attributed-subtotal;own-renderers="+$pids.Count+";host=1;shared-excluded=1")
-   Write-Output ("MEMORY_OWNED_PID="+($pids -join ','));exit 0
-  }
-  if($AllowPartial -and $knownHost.Count -ge 1 -and $button -and $pids.Count -eq 0 -and $hostOnly.Count -ge 1 -and (MemoryScope ([string]$button.Current.Name)) -ceq 'host'){
-   Write-Output 'MEMORY_OWNED_SAMPLE=host-only;own-renderers=0;host=1;shared-excluded=1'
-   Write-Output 'MEMORY_OWNED_PID=';exit 0
-  }
- }catch [Windows.Automation.ElementNotAvailableException]{}
- Start-Sleep -Milliseconds 350
-}while([DateTime]::UtcNow -lt $until)
-MemoryShape 'panel'
-throw 'Actual attributed memory subtotal/prior host fallback not observed.'
