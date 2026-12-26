@@ -1,0 +1,54 @@
+name: Exact .52 combined owned memory and plugin resource candidate
+on:
+  push:
+    branches: [feat/tauri-memory-resource-combined-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-memory-resource-combined-proof'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Full combined renderer ownership and resource-manager tests, production Windows Rust
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Disposable hosted Windows only.' }
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm run architecture:hygiene
+          node scripts/prepare-tauri-desktop.cjs
+          node --test tests/tauri-runtime-memory.test.cjs tests/tauri-owned-memory-proof.test.cjs tests/tauri-startup-deadline.test.cjs tests/tauri-plugin-stage-host.test.cjs tests/tauri-official-dkts-plugin-host.test.cjs tests/plugin-manager-responsive-toolbar.test.cjs
+          node tests/test-plugin-manager.js
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build exact production desktop, no QA or signer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer
+      - name: Record and retain exact unsigned fixture production executable
+        shell: pwsh
+        run: (Get-FileHash -Algorithm SHA256 'src-tauri/target/release/dkds-tauri-desktop.exe').Hash.ToLowerInvariant()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dkds-combined-ordinary-production-exe
+          path: src-tauri/target/release/dkds-tauri-desktop.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Physical status bar subtotal and independent live profile read
+        shell: pwsh
+        run: |
+          node scripts/prove-tauri-owned-memory.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Physical owned-renderer subtotal proof failed.' }
