@@ -27,7 +27,9 @@ test('physical memory button uses the real accessibility title, not the short vi
 });
 
 test('physical UI reads only the current exact root button type and the exact memory panel, no whole-tree repeated scan',()=>{
- assert.match(ps,/AutomationElement\]::ControlTypeProperty,\[Windows.Automation.ControlType\]::Button/);
+ assert.match(ps,/AutomationElement\]::AutomationIdProperty,'statusBar'/);
+ assert.match(ps,/AutomationElement\]::NameProperty,'应用状态栏'/);
+ assert.match(ps,/\$zone.FindAll/);
  assert.match(ps,/AutomationElement\]::AutomationIdProperty,'dkdsMemoryBreakdownPanel'/);
  assert.match(ps,/AutomationElement\]::NameProperty,'内存占用明细'/);
  assert.match(ps,/\$panel.FindAll/);

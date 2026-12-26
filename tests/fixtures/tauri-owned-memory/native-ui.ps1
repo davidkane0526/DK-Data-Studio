@@ -58,14 +58,19 @@ function MemoryRoot{
 }
 function MemoryButton{
  $uia=MemoryRoot
- $cond=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
- $items=$uia.FindAll([Windows.Automation.TreeScope]::Descendants,$cond)
- if($items.Count -gt 1200){throw 'Bounded owner button hierarchy exceeded.'}
+ $zoneId=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'statusBar')
+ $zoneName=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'应用状态栏')
+ $zone=$uia.FindFirst([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.OrCondition]::new($zoneId,$zoneName))
+ if(!$zone){return $null}
+ # Follow the same stable statusBar accessibility root used in the existing
+ # successful stock proof. Never scan the desktop or the scientific workspace.
+ $items=$zone.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+ if($items.Count -gt 240){throw 'Bounded owner status hierarchy exceeded.'}
  $found=@()
  foreach($item in $items){
   try{
    $row=$item.Current
-   if(!$row.IsOffscreen -and $row.IsEnabled -and (MemoryScope ([string]$row.Name)) -cne 'unknown'){$found+=,$item}
+   if($row.ControlType -eq [Windows.Automation.ControlType]::Button -and !$row.IsOffscreen -and $row.IsEnabled -and (MemoryScope ([string]$row.Name)) -cne 'unknown'){$found+=,$item}
   }catch [Windows.Automation.ElementNotAvailableException]{}
  }
  if($found.Count -ne 1){return $null}
@@ -106,6 +111,7 @@ try{
  if($OpenPanel -and !$panelVisible){
   Write-Output 'MEMORY_STEP=button-search'
   $until=[DateTime]::UtcNow.AddSeconds(55);$nextTrace=[DateTime]::MinValue
+  ScopeWitness 'button' 'unknown'
   do{
    $ok=$false
    try{
@@ -124,7 +130,9 @@ try{
      }
      if($ok){break}
     }
-   }catch [Windows.Automation.ElementNotAvailableException]{}
+   }catch [Windows.Automation.ElementNotAvailableException]{
+    if([DateTime]::UtcNow -ge $nextTrace){Write-Output 'MEMORY_UI_SCOPE=button:stale-element';$nextTrace=[DateTime]::UtcNow.AddSeconds(7)}
+   }
    Start-Sleep -Milliseconds 300
   }while([DateTime]::UtcNow -lt $until)
   if(!$ok){throw 'Owned physical memory status button not identified.'}
