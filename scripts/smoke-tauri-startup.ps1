@@ -109,6 +109,19 @@ function Read-StartupTrace([string]$TraceFile, [hashtable]$Stages, [hashtable]$W
   }
   return $entryUtcMs
 }
+# Use the process's recorded Rust entry UTC and workspace monotonic offset,
+# not the time PowerShell finally reads that line. Both are from the same
+# newly created process trace. Keep the original 28 s launch-call budget.
+function Assert-StartupDeadline([Nullable[long]]$EntryUtcMs, [long]$LaunchUtcMs, [hashtable]$Stages) {
+  if ($null -eq $EntryUtcMs -or -not $Stages.ContainsKey("workspace-ready")) {
+    throw "Production startup trace is missing workspace-ready."
+  }
+  $readySinceLaunchMs = $EntryUtcMs - $LaunchUtcMs + [long]$Stages["workspace-ready"]
+  if ($readySinceLaunchMs -lt 0 -or $readySinceLaunchMs -gt 28000) {
+    throw "Production workspace readiness exceeded its 28000 ms launch-call budget ($readySinceLaunchMs ms)."
+  }
+  return $readySinceLaunchMs
+}
 $requiredStages = @("rust-entry", "before-tauri-run", "tauri-builder-returned", "host-setup", "entry-navigation", "custom-frame-shown", "workspace-ready")
 $closeTraceStages = @(
   "close-request", "close-request-origin-denied", "close-request-activity-busy",
@@ -180,9 +193,14 @@ try {
         if ($stages.ContainsKey("workspace-ready")) { break }
         Start-Sleep -Milliseconds 25
       }
+      # A trace write just before the deadline may land after the last poll.
+      # Re-read once; a later actual readiness event must still fail, and
+      # the normal process/window requirements are never relaxed.
+      $entryUtcMs = Read-StartupTrace $traceFile $stages $webStages
       foreach ($stage in $requiredStages) {
         if (-not $stages.ContainsKey($stage)) { throw "Production startup trace is missing $stage." }
       }
+      $readySinceLaunchMs = Assert-StartupDeadline $entryUtcMs $launchUtcMs $stages
       $failurePhase = "frame-acceptance"
       if ($stages["custom-frame-shown"] -gt $stages["workspace-ready"]) { throw "Production frame showed after workspace readiness." }
       $process.Refresh()
@@ -232,6 +250,7 @@ try {
         startProcessReturnMs = $returnedMs
         launchCallToFirstHwndMs = $firstHwndMs
         launchCallToObservedFrameMs = $observedMs
+        launchCallToWorkspaceReadyMs = $readySinceLaunchMs
         rustStagesMs = $stages
         webStagesSinceNavigationMs = $webStages
         webStagesNotObserved = @($expectedWebStages | Where-Object { -not $webStages.ContainsKey($_) })
@@ -307,6 +326,7 @@ try {
         rustStagesMs = $stages
         webStagesSinceNavigationMs = $webStages
         webStagesNotObserved = @($expectedWebStages | Where-Object { -not $webStages.ContainsKey($_) })
+        rustEntryToLaunchOffsetMs = if ($null -ne $entryUtcMs) { $entryUtcMs - $launchUtcMs } else { $null }
         missingAtSample = @($requiredStages | Where-Object { -not $stages.ContainsKey($_) })
       }
       Write-Output ("Production startup partial timeline " + ($partial | ConvertTo-Json -Compress -Depth 5))

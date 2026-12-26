@@ -1,0 +1,42 @@
+name: Exact production startup deadline fixture
+on:
+  push:
+    branches: [feat/tauri-startup-deadline-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-startup-deadline-proof'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test actual 28 second inclusive timestamp boundary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')) { throw 'Disposable hosted Windows only.' }
+          node --test tests/tauri-startup-deadline.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Exact readiness deadline contract failed.' }
+      - name: Build ordinary unmodified production executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependencies failed.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Renderer failed.' }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed.' }
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'Ordinary host build failed.' }
+      - name: Real startup four cases, no relaxed threshold or first-frame/exit criteria
+        shell: pwsh
+        run: ./scripts/smoke-tauri-startup.ps1
