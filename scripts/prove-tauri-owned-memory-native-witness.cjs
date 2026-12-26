@@ -65,34 +65,45 @@ function readSpans(app){
  });
  const direct=[],native=[];let partial=null,active=null;
  for(const [phase,t] of rows){
-  if(phase==='owned-memory-proof-native-begin'){partial={start:t};direct.push(partial);}
-  if(phase==='owned-memory-proof-native-done'&&partial){partial.ms=t-partial.start;partial=null;}
-  // This is time to launch the second membership read, a lower bound on each
-  // actual native attribution sample; independent witness polls are excluded
-  // from start-based cold timing and no unrelated UI/data is read.
-  if(phase==='owned-memory-sample-owner-start'){active=t;}
-  if(phase==='owned-memory-sample-second-snapshot'&&active!==null){native.push(t-active);active=null;}
+  if(phase==='owned-memory-proof-native-begin'){partial={start:t,owner:[],second:[],collection:[]};direct.push(partial);}
+  if(phase==='owned-memory-proof-native-done'&&partial){partial.end=t;partial.ms=t-partial.start;partial=null;}
+  if(phase==='owned-memory-sample-owner-start'){active=t;if(partial)partial.owner.push(t);}
+  if(phase==='owned-memory-collection-done'&&partial)partial.collection.push(t);
+  if(phase==='owned-memory-sample-second-snapshot'){
+   if(active!==null)native.push(t-active);active=null;
+   if(partial)partial.second.push(t);
+  }
  }
  return {direct,native};
 }
 function stats(list){const a=list.filter(x=>Number.isFinite(x)&&x>=0).sort((x,y)=>x-y);return {n:a.length,min:a[0]??null,median:a[Math.floor((a.length-1)/2)]??null,p95:a[Math.max(0,Math.ceil(a.length*.95)-1)]??null,max:a.at(-1)??null};}
+async function measure(profile,index){
+ const app=start(profile),first=await wait(app,r=>observed(r)&&r.group.foreignFrames===0);show(first);
+ const until=Date.now()+65000;let rows=[];
+ while(Date.now()<until){
+  rows=receipts(app);
+  if(rows.filter(r=>!r.unavailable&&r.native.memoryScope==='owned-renderers').length>=8||rows.some(r=>r.seq===23))break;
+  await new Promise(r=>setTimeout(r,350));
+ }
+ const spans=readSpans(app),eligible=rows.filter(r=>!r.unavailable&&r.native.memoryScope==='owned-renderers');
+ const pairs=eligible.map(r=>spans.direct[r.seq]).filter(v=>Number.isFinite(v?.ms)&&v.owner.length===1&&v.second.length===1&&v.owner[0]>=v.start&&v.second[0]>=v.owner[0]&&v.end>=v.second[0]).map(v=>({
+  commandMs:v.ms,preSampleMs:v.owner[0]-v.start,toSecondSnapshotMs:v.second[0]-v.owner[0],
+  // Remaining time includes second COM membership read, final owner/handle
+  // recheck and native command return; do not assert a specific subsystem.
+  remainderMs:v.end-v.second[0]}));
+ assert(pairs.length>=2,'Insufficient exact paired attributable command captures.');
+ console.log('MEMORY_MEASURE_PAIRED='+JSON.stringify({index,rows:rows.length,owned:eligible.length,viewOwned:rows.filter(r=>!r.unavailable&&r.view.scope==='owned').length,
+  commandMs:stats(pairs.map(x=>x.commandMs)),preSampleMs:stats(pairs.map(x=>x.preSampleMs)),
+  toSecondSnapshotMs:stats(pairs.map(x=>x.toSecondSnapshotMs)),remainderMs:stats(pairs.map(x=>x.remainderMs)),
+  allAttributionLowerBoundMs:stats(spans.native),longCalls:pairs.filter(x=>x.commandMs>100)}));
+ await close(app);
+ return pairs;
+}
 (async()=>{
  try{
-  const a=start(profileA),startRow=await wait(a,r=>observed(r)&&r.group.foreignFrames===0);show(startRow);
-  const until=Date.now()+65000;
-  let rows=[];
-  while(Date.now()<until){
-   rows=receipts(a);const positive=rows.filter(r=>!r.unavailable&&r.native.memoryScope==='owned-renderers'&&r.view.scope==='owned');
-   if(positive.length>=6||rows.some(r=>r.seq===23))break;
-   await new Promise(r=>setTimeout(r,500));
-  }
-  const spans=readSpans(a),ownedRows=rows.filter(r=>!r.unavailable&&r.native.memoryScope==='owned-renderers');
-  const durations=ownedRows.map(r=>spans.direct[r.seq]?.ms).filter(Number.isFinite);
-  assert(durations.length>=2,'Too few real attributable native samples to characterize');
-  const stableView=rows.filter(r=>!r.unavailable&&r.view.scope==='owned').length;
-  console.log('MEMORY_MEASURE='+JSON.stringify({scope:'isolated-actual-ownership-sample',rows:rows.length,owned:ownedRows.length,viewOwned:stableView,
-   ownNativeCommandMs:stats(durations),sampleToSecondSnapshotMs:stats(spans.native)}));
-  await close(a);
+  const a=await measure(profileA,1),b=await measure(profileB,2),all=[...a,...b];
+  console.log('MEMORY_REPEAT='+JSON.stringify({sameRunner:true,sampleCount:all.length,commandMs:stats(all.map(x=>x.commandMs)),
+   preSampleMs:stats(all.map(x=>x.preSampleMs)),toSecondSnapshotMs:stats(all.map(x=>x.toSecondSnapshotMs)),remainderMs:stats(all.map(x=>x.remainderMs))}));
  }finally{
   for(const app of all)if(app.exitCode===null){app.kill();await Promise.race([app.exited.catch(()=>{}),new Promise(r=>setTimeout(r,3500))]);}
  }
