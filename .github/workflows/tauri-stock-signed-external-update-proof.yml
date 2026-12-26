@@ -53,6 +53,9 @@ jobs:
             }
             $env:DKDS_EXTERNAL_SIGNED_FIXTURE=$dir
             $env:DKDS_EXTERNAL_SIGNED_PROOF='1'
+            $ownerCases = @(& cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features preview-updater native_owner_query_allows_only_the_selected_exact_bundled_route -- --nocapture 2>&1)
+            $ownerCases | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0 -or !($ownerCases -match 'native_owner_query_allows_only_the_selected_exact_bundled_route \.\.\. ok')) { throw 'Exact stock owner query regression did not run and pass.' }
             cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features preview-updater hosted_stock_external_signed_update_revision_and_rollback -- --ignored --nocapture
           } finally {
             Remove-Item Env:DKDS_EXTERNAL_SIGNED_FIXTURE -ErrorAction SilentlyContinue

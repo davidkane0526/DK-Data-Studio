@@ -32,7 +32,11 @@ fn external_document(app:&AppHandle,window:&WebviewWindow,generation:Option<u64>
     if app.config().identifier!=EXTERNAL_HOST{return Err("此入口仅用于 DKDS 外部 DKTS 插件。".into());}
     crate::local_main(window)?;
     let url=window.url().map_err(|_|"无法核对主窗口。")?;
-    if url.port().is_some()||!url.username().is_empty()||url.password().is_some()||url.query().is_some()||url.fragment().is_some()||
+    // The production native-project owner loads the same bundled document with one
+    // fixed marker. Use the branded updater's exact selected-owner rule, not a
+    // query-prefix test; all other URLs, tokens and generations stay denied.
+    if url.port().is_some()||!url.username().is_empty()||url.password().is_some()||
+        !native_owner_query_allowed(&url,crate::lan_project_native::selected())||url.fragment().is_some()||
         generation.is_some_and(|expected|crate::preview_update::host_document_generation(app)!=Some(expected)){
         return Err("DKDS 主窗口已变化，请重新检查插件更新。".into());
     }
