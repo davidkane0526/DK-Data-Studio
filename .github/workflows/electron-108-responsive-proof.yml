@@ -1,0 +1,107 @@
+name: Actual ordinary DKDS 3.72.108 responsive toolbar and signed previous app comparison (unpublished)
+on:
+  push:
+    branches: [feat/electron-108-responsive-proof]
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[electron-108-responsive-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      RUNNER_ENVIRONMENT: ${{ runner.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Actual ordinary Windows full release registry and responsive toolbar contract
+        shell: pwsh
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if((git rev-parse 'HEAD^').Trim() -cne 'dd259032353a4d731bf0739ed589db61b74616e3' -or (git rev-parse 'HEAD^^{tree}').Trim() -cne 'a40159c58d6772cfb60b132c4f0a1422bf77c65e'){throw 'Wrong held product source.'}
+          node -e "const a=require('node:assert/strict'),p=require('node:child_process'),expected=['.github/workflows/electron-108-responsive-proof.yml','tests/fixtures/plugin-toolbar-layout-proof/CompareResponsivePackaged.cjs','tests/fixtures/plugin-toolbar-layout-proof/MatchNativeVisualSize.ps1','tests/fixtures/plugin-toolbar-layout-proof/exact-host-toolbar-fixtures.json','tests/fixtures/plugin-toolbar-layout-proof/verify-layout.cjs'];a.deepEqual(p.execFileSync('git',['diff','--name-only','HEAD^','HEAD'],{encoding:'utf8'}).trim().split(/\r?\n/).sort(),expected.sort());"
+          if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or (Test-Path -LiteralPath 'C:\S4200')){throw 'Disposable no-instrument hosted Windows only.'}
+          foreach($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_LINK','WIN_CSC_KEY_PASSWORD','CSC_KEY_LINK')){if([Environment]::GetEnvironmentVariable($name)){throw 'Signing credentials forbidden.'}}
+          git diff --exit-code c822ece7dce62f30b12d00262e7ff22288c0ddf6 dd259032353a4d731bf0739ed589db61b74616e3 -- tests/test-dkds-no-product-code.js desktop/main-modules/plugin-resource-runtime.js src/core/plugins/manager-ui.js
+          node tools/updates/resolve-build-identity.cjs
+          if(-not(git branch --list main)){git branch main origin/main}
+          npm.cmd install --no-audit --no-fund
+          if(!(Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')){Remove-Item Env:ELECTRON_SKIP_BINARY_DOWNLOAD -ErrorAction SilentlyContinue;node node_modules/electron/install.js}
+          npm.cmd run check
+          node tests/test-v371117-desktop-toolbar-process-shutdown.js
+          node --test tests/plugin-manager-responsive-toolbar.test.cjs
+      - name: Actual Chromium 30 exact responsive layouts with mobile projection and keyboard order
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          node tests/fixtures/plugin-toolbar-layout-proof/verify-layout.cjs
+      - name: Actual unsigned candidate distribution and native baseline authorization regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          npm.cmd run dist
+          if(!(Test-Path -LiteralPath 'dist/win-unpacked/resources/app.asar' -PathType Leaf)){throw 'Actual ordinary candidate missing.'}
+          node tests/fixtures/electron-ordinary-packaged-smoke.cjs
+      - name: Matched actual signed .107 and ordinary .108 desktop client comparison
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $base=Join-Path $env:RUNNER_TEMP ('responsive-prior-and-candidate-'+[Guid]::NewGuid().ToString('N'))
+          $install=Join-Path $base 'prior';$candidate=Join-Path $base 'candidate';$setup=Join-Path $base 'SignedPriorSetup.exe'
+          $roaming=Join-Path $base 'roaming';$local=Join-Path $base 'local'
+          New-Item -ItemType Directory -Path @($base,$roaming,$local)|Out-Null
+          $uri='https://github.com/davidkane0526/DK-Data-Studio/releases/download/dkds-windows-v3.72.107-a1330/DK-Data-Studio-Setup-3.72.107-a1330-x64.exe'
+          Invoke-WebRequest -Uri $uri -OutFile $setup -UseBasicParsing
+          if((Get-Item $setup).Length -ne 110548112 -or (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'f6f970f4312c141985432536500797c916c1b77811e827bfad72e69e2e41c242'){throw 'Prior exact signed release installer bytes mismatch.'}
+          Write-Host 'PASS prior official signed .107-a1330 immutable Setup exact size and hash.'
+          Copy-Item -LiteralPath 'dist/win-unpacked' -Destination $candidate -Recurse
+          $saveA=$env:APPDATA;$saveL=$env:LOCALAPPDATA
+          try{
+            $env:APPDATA=$roaming;$env:LOCALAPPDATA=$local
+            $installed=Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @('/S',"/D=$install")
+            if($installed.ExitCode -ne 0){throw 'Prior exact signed Setup failed in disposable runner.'}
+            $prior=(Get-Item -LiteralPath (Join-Path $install 'DK Data Studio.exe')).FullName
+            $current=(Get-Item -LiteralPath (Join-Path $candidate 'DK Data Studio.exe')).FullName
+            Get-Process | Where-Object {try{$_.Path -ieq $prior}catch{$false}} | ForEach-Object {$_.Kill();$_.WaitForExit()}
+            $out=Join-Path $env:RUNNER_TEMP 'responsive-native-packaged-comparison'
+            node tests/fixtures/plugin-toolbar-layout-proof/CompareResponsivePackaged.cjs $prior $current $out
+          }finally{$env:APPDATA=$saveA;$env:LOCALAPPDATA=$saveL}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-DKDS-108-responsive-layout-and-matched-apps
+          path: |
+            ${{ runner.temp }}/plugin-toolbar-layout-evidence
+            ${{ runner.temp }}/responsive-native-packaged-comparison
+          if-no-files-found: warn
+  ordinary:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[electron-108-responsive-proof]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unchanged ordinary Linux gate and tests
+        env:
+          DKDS_TESTS_COLLECT_FAILURES: '1'
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm test
+      - name: Independent ordinary mobile registry
+        if: always()
+        run: npm run mobile:test
