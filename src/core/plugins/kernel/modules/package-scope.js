@@ -1,5 +1,5 @@
 'use strict';
-const {active,definitions,mobilePackageRecovery}=require('./context');
+const {active,definitions,mobilePackageRecovery,externalPackages}=require('./context');
 const confirming=new WeakMap();
 
 function activeDefinition(definition){
@@ -21,7 +21,11 @@ function noteActivation(definition){
 
 function packagesFor(definition){
   const {id,version}=definition.manifest,layer=definition.packageSource;
-  const original=window.DKDSPackageCheck?.forPlugin(id)||null;
+  const original=window.DKDSPackageCheck?.forPlugin(id,()=>{
+    if(layer!=='external'||!definitions.includes(definition))return null;
+    const pkg=externalPackages.get(id);
+    return pkg?.manifest?.id===id&&pkg.manifest.version===version?{package:pkg,active:activeDefinition(definition)}:null;
+  })||null;
   if(!original||!mobilePackageRecovery)return original;
   async function getRollbackReceipt(...args){
     if(args.length||!activeDefinition(definition))return null;

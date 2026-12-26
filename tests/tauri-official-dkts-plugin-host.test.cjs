@@ -96,3 +96,63 @@ test('trusted native ZIP picker reports official update pending without activati
  const cancelled=setup(bundle,async()=>null);
  assert.equal(await cancelled.adapter.finishInstall(click,core),null);
 });
+
+test('stock signed external route requires the exact native catalog package and active owner, never a supplied URL or bytes',async()=>{
+ const old={manifest:{id:ID,version:'0.8.272'},scriptBase:'http://dkds-plugin.localhost/'+'b'.repeat(48)+'/',files:{'plugin.js':'/* old */'}};
+ const approved={manifest:{id:ID,version:'0.8.273'},scriptBase:'http://dkds-plugin.localhost/'+'c'.repeat(48)+'/',files:{'plugin.js':'/* new */'}};
+ const token='d'.repeat(48);
+ const {window,adapter,calls}=setup([],async(command,args)=>{
+  if(command==='plugin_zip_list')return {packages:[approved],trialIds:[ID]};
+  if(command==='plugin_hot_scope')return token;
+  if(args.request.operation==='externalSettle')return {ok:true,package:old};
+  return {ok:true};
+ });
+ assert.equal(window.DKDSPackageCheck.forPlugin(ID,()=>({package:approved,active:true})).officialDktsUpdate,null);
+ await adapter.list();
+ let current=approved,enabled=true;
+ const sdk=window.DKDSPackageCheck.forPlugin(ID,()=>({package:current,active:enabled}));
+ assert.equal(window.DKDSPackageCheck.forPlugin('example.other',()=>({package:approved,active:true})).officialDktsUpdate,null);
+ assert.equal(window.DKDSPackageCheck.forPlugin(ID,()=>({package:{...approved},active:true})).officialDktsUpdate,null);
+ assert.equal(adapter.signedExternalTrial(approved),true);
+ const external=sdk.officialDktsUpdate;assert.deepEqual(Object.keys(external),['check','install']);
+ await external.check();assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),['official_dkts_plugin',{request:{operation:'externalCheck',scriptBase:approved.scriptBase,loadedVersion:'0.8.273',documentToken:token}}]);
+ enabled=false;assert.throws(()=>external.install({version:'0.8.274',sha256:'a'.repeat(64)}),/当前启用/);
+ enabled=true;await external.install({version:'0.8.274',sha256:'a'.repeat(64),url:'https://example.invalid',package:pkg});
+ assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),['official_dkts_plugin',{request:{operation:'externalInstall',scriptBase:approved.scriptBase,loadedVersion:'0.8.273',documentToken:token,version:'0.8.274',sha256:'a'.repeat(64)}}]);
+ const recovered=await adapter.settleExternalDkts(approved,false);
+ assert.equal(recovered.package,old);assert.equal(adapter.signedExternalTrial(approved),false);
+ await assert.rejects(adapter.settleExternalDkts(approved,false),/记录已变化/);
+ current=old;assert.throws(()=>external.check(),/版本已变化/);
+ assert(sdk.officialDktsUpdate);assert.equal(adapter.signedExternalTrial(old),false);
+});
+
+test('external native updater uses fixed public trust, verified sidecar and selected immutable revision under existing owner locks',()=>{
+ const root=source('src-tauri/src/official_dkts_plugin.rs'),native=source('src-tauri/src/official_dkts_external.rs'),revision=source('src-tauri/src/external_dkts_revision.rs'),store=source('src-tauri/src/plugin_revision.rs'),key=source('src-tauri/src/dkts-external-signing-public-key.pub').trim();
+ assert.equal(require('node:crypto').createHash('sha256').update(key).digest('hex'),'0b934e8cdf5b98d3700a95d0c67aed1d71ab3b4eb6b43e11bcfff7a8b0472a2e');
+ assert.match(root,/Request::ExternalCheck[\s\S]*external_check/);
+ assert.match(native,/EXTERNAL_HOST:&str="com\.dk\.datastudio\.tauripreview"/);
+ assert.match(native,/latest\(&http,external_key\(\)\?\)\.await\?/);
+ assert.match(native,/verify_zip\(&row,&bytes\)\?/);assert.match(native,/\.row\("SHA-256",row\.sha256\.clone\(\)\)/);
+ assert.match(revision,/session\.document_token\.as_deref\(\)!=Some\(document_token\)/);
+ assert.match(revision,/current\.selected_digest!=current\.loaded_digest/);
+ assert.match(revision,/verify_external_receipt\(&record,&next\)\?[\s\S]*plugin_revision::retain\(&dir,&next,builtins\)\?[\s\S]*plugin_revision::write_external_receipt\(&dir,&record\)\?[\s\S]*plugin_revision::select\(&dir,Some\(&next\),builtins\)\?/);
+ assert.match(store,/verify_external_receipt\(&record,&candidate\)\?/);
+ assert.match(revision,/r\.selected_digest==current\.loaded_digest&&\s*r\.selected_digest==current\.selected_digest/);
+ assert.match(revision,/locked_revision\(&dir,id,&receipt\.previous_digest,builtins\)\?[\s\S]*select\(&dir,Some\(&previous\),builtins\)\?/);
+ assert.doesNotMatch(native,/shell|execute_command|run_command|ui_hot_key\(app\)/);
+});
+
+test('stock updater uses the exact selected production main owner route for check, install and restore',()=>{
+ const external=source('src-tauri/src/official_dkts_external.rs');
+ const shared=source('src-tauri/src/official_dkts_plugin.rs'),owner=source('src-tauri/src/lan_project_native.rs');
+ const normal=external.slice(external.indexOf('fn external_document('),external.indexOf('type ExternalSetup'));
+ const guard='native_owner_query_allowed(&url,crate::lan_project_native::selected())';
+ assert.ok(/const TARGET:\s*&str\s*=\s*"http:\/\/tauri\.localhost\/src\/index\.html\?dkdsNativeOwner=1"/.test(owner));
+ assert.ok(normal.includes('app.config().identifier!=EXTERNAL_HOST'));
+ assert.ok(normal.includes('crate::local_main(window)?'));
+ assert.ok(normal.includes('!'+guard));assert.ok(shared.includes('!'+guard));
+ assert.ok(normal.includes('url.fragment().is_some()'));
+ assert.ok(normal.includes('host_document_generation(app)!=Some(expected)'));
+ assert.match(shared,/url\.query\(\)\.is_none\(\) \|\| \(owner_selected && url\.as_str\(\)==crate::lan_project_native::TARGET\)/);
+ assert.doesNotMatch(normal,/query_pairs|starts_with\(|contains\("dkdsNativeOwner/);
+});

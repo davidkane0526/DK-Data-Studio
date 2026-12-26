@@ -5,6 +5,23 @@ use tempfile::NamedTempFile;
 
 const SELECTOR: &str = ".next-start";
 const REVISIONS: &str = ".revisions";
+const EXTERNAL_RECEIPT:&str=".official-external-v1.json";
+const EXTERNAL_RECEIPT_MAX:u64=32*1024;
+pub(crate) fn external_receipt(dir:&Path)->Result<Option<crate::official_dkts_plugin::ExternalReceipt>,String>{
+    plugin_stage::ordinary_dir(dir)?;
+    let file=dir.join(EXTERNAL_RECEIPT);
+    if !exists(&file)?{return Ok(None);}
+    let record:crate::official_dkts_plugin::ExternalReceipt=serde_json::from_slice(&read_local_bounded(&file,EXTERNAL_RECEIPT_MAX)?).map_err(|_|"官方外部插件更新记录异常。")?;
+    record.validate()?;Ok(Some(record))
+}
+pub(crate) fn write_external_receipt(dir:&Path,record:&crate::official_dkts_plugin::ExternalReceipt)->Result<(),String>{
+    plugin_stage::ordinary_dir(dir)?;record.validate()?;
+    // Refuse links and malformed existing records; never edit an unrelated file.
+    external_receipt(dir)?;
+    let bytes=serde_json::to_vec(record).map_err(|e|e.to_string())?;
+    if bytes.len() as u64>EXTERNAL_RECEIPT_MAX{return Err("官方外部插件更新记录过大。".into());}
+    stage(dir,&bytes)?.persist(dir.join(EXTERNAL_RECEIPT)).map_err(|e|e.error.to_string())?;Ok(())
+}
 
 fn exists(path: &Path) -> Result<bool, String> {
     match fs::symlink_metadata(path) {
@@ -58,7 +75,11 @@ pub fn read(dir: &Path, id: &str, builtins: &BTreeSet<String>) -> Result<Option<
         if !digest(selection) { return Err("插件启动记录异常。".into()); }
         let revisions = dir.join(REVISIONS);
         plugin_stage::ordinary_dir(&revisions)?;
-        return verified(&revisions.join(format!("{selection}.dkplugin")), id, builtins).map(Some);
+        let candidate=verified(&revisions.join(format!("{selection}.dkplugin")), id, builtins)?;
+        if id==crate::official_dkts_plugin::EXTERNAL_ID{
+            if let Some(record)=external_receipt(dir)?{crate::official_dkts_plugin::verify_external_receipt(&record,&candidate)?;}
+        }
+        return Ok(Some(candidate));
     }
     original(dir,id,builtins).map(Some)
 }
@@ -132,4 +153,24 @@ pub fn select(dir: &Path, package: Option<&Candidate>, builtins: &BTreeSet<Strin
     } else { "removed" };
     stage(dir,next.as_bytes())?.persist(dir.join(SELECTOR)).map_err(|e|e.error.to_string())?;
     Ok(())
+}
+
+// Cold-start recovery only, and only for the still-selected, signature-verified
+// external DKTS trial. This never removes an archive or rolls back a newer
+// manually approved selector. A malformed/unsigned receipt cannot authorize recovery.
+pub(crate) fn recover_failed_external_trial(root:&Path,builtins:&BTreeSet<String>)->Result<Option<String>,String>{
+    let id=crate::official_dkts_plugin::EXTERNAL_ID;
+    if builtins.contains(id){return Ok(None);}
+    plugin_stage::ordinary_dir(root)?;
+    let _lock=lock(root)?;let dir=root.join(id);
+    let Some(receipt)=external_receipt(&dir)?.filter(|r|r.trial)else{return Ok(None);};
+    if !exists(&dir.join(SELECTOR))?{return Ok(None);}
+    let selected=read_local_bounded(&dir.join(SELECTOR),64)?;
+    if selected.as_slice()!=receipt.selected_digest.as_bytes(){return Ok(None);}
+    // Recheck under the lock; a stale first scan cannot trigger rollback.
+    if read(&dir,id,builtins).is_ok(){return Ok(None);}
+    crate::official_dkts_plugin::verify_external_record_identity(&receipt)?;
+    let previous=locked_revision(&dir,id,&receipt.previous_digest,builtins)?;
+    select(&dir,Some(&previous),builtins)?;
+    Ok(Some(format!("官方 DKTS 外部更新校验失败，已恢复之前的 v{}。",previous.summary().version)))
 }

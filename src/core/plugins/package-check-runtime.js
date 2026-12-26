@@ -47,11 +47,17 @@
   }};
  }
  // A plugin may install a new package of itself and of nothing else.
- function forPlugin(pluginId){
+ function forPlugin(pluginId,externalScope=()=>null){
   return Object.freeze({newerVersion,sha256Hex,...readerFor(pluginId),get officialDktsUpdate(){
    if(pluginId!=='com.dkts.keithley-4200')return null;
-   const native=window.DKDSTauriPluginStageHost?.officialDkts;
-   return native?Object.freeze({check:native.check,install:native.install}):null;
+   const host=window.DKDSTauriPluginStageHost,native=host?.officialDkts;
+   if(native)return Object.freeze({check:native.check,install:native.install});
+   const scope=externalScope(),pkg=scope?.package,external=host?.externalDktsFor?.(pkg);
+   if(!external)return null;
+   const current=()=>{const next=externalScope();if(next?.package!==pkg)throw Error('当前外部插件版本已变化。');return next;};
+   return Object.freeze({check:()=>{current();return external.check();},install:(args)=>{
+    if(current().active!==true)throw Error('只有当前启用的外部插件可以更新。');return external.install(args);
+   }});
   },get install(){
    const run=window.DKDSPlugins?.external?.installPackage;
    if(typeof run!=='function')return null;

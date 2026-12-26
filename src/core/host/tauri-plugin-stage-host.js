@@ -5,12 +5,41 @@
   const basePattern=/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/;
   const segment=/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
   const dkts='com.dkts.keithley-4200',pulse=win.DKDSNativeProductPolicy?.signedBundledTool?.pluginId||null,officialPackages=new WeakSet(),pulsePackages=new WeakMap();
+  const externalDktsPackages=new WeakMap(),externalDktsTrials=new WeakSet();
   let pulseReceipt=null,pulseProductAvailable=false;
   const supportsDkts=()=>win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===dkts)===true;
   const officialInvoke=(operation,args={})=>invoke('official_dkts_plugin',{request:{operation,...args}});
   const officialHotHost=()=>win.DKDSTauriMainHotUpdateHost?.officialProduct===true?win.DKDSTauriMainHotUpdateHost:null;
   const stagedOfficialHost=()=>{const h=officialHotHost(),c=h?.currentMainHotUpdateCandidate?.();return h&&['restore','rollback'].includes(c?.phase)&&!h.isMainHotUpdatePublished()?h:null;};
-  const listExternal=()=>{const h=stagedOfficialHost();return h?h.readStagedExternalCatalog():invoke('plugin_zip_list');};
+  function rememberExternal(result){
+    if(!supportsDkts())for(const pkg of result?.packages||[result?.package].filter(Boolean)){
+      if(pkg?.manifest?.id!==dkts)continue;
+      const version=pkg.manifest.version,scriptBase=pkg.scriptBase;
+      if(!basePattern.test(scriptBase)||typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version))throw Error('官方外部插件身份不符。');
+      externalDktsPackages.set(pkg,Object.freeze({scriptBase,loadedVersion:version}));
+      if(result.trialIds?.includes(dkts))externalDktsTrials.add(pkg);
+    }
+    return result;
+  }
+  const listExternal=async()=>{const h=stagedOfficialHost();return rememberExternal(await (h?h.readStagedExternalCatalog():invoke('plugin_zip_list')));};
+  async function externalDktsInvoke(pkg,operation,args={}){
+    const scope=externalDktsPackages.get(pkg);
+    if(supportsDkts()||!scope||pkg.manifest?.id!==dkts||pkg.manifest.version!==scope.loadedVersion||pkg.scriptBase!==scope.scriptBase)
+      throw Error('当前已批准的 DKTS 外部插件已变化。');
+    const documentToken=await invoke('plugin_hot_scope');
+    if(typeof documentToken!=='string'||!/^[a-f0-9]{48}$/.test(documentToken))throw Error('插件更新文档身份无效。');
+    return officialInvoke(operation,{...scope,documentToken,...args});
+  }
+  function externalDktsFor(pkg){
+    if(supportsDkts()||!externalDktsPackages.has(pkg))return null;
+    return Object.freeze({check:()=>externalDktsInvoke(pkg,'externalCheck'),install:({version,sha256})=>externalDktsInvoke(pkg,'externalInstall',{version,sha256})});
+  }
+  async function settleExternalDkts(pkg,keep){
+    if(!externalDktsTrials.has(pkg))throw Error('官方外部插件启动记录已变化。');
+    const result=await externalDktsInvoke(pkg,'externalSettle',{keep:keep===true});
+    if(result?.ok===true){externalDktsTrials.delete(pkg);rememberExternal(result);}
+    return result;
+  }
   const queryOfficialSupport=async()=>{const h=officialHotHost();if(h)await h.signedCapability();};
   function rememberOfficial(result){
     if(!result||typeof result!=='object')throw Error('官方插件回复无效。');
@@ -161,6 +190,7 @@
     if(pkg.restartRequired===true&&pkg.id&&typeof core.stagePendingHotUpdate==='function')return /^[a-f0-9]{64}$/.test(pkg.packageDigest||'')?core.stagePendingHotUpdate(pkg.id,pkg.pendingVersion,pkg.packageDigest):core.stagePendingHotUpdate(pkg.id,pkg.pendingVersion);
     if(pkg.restartRequired===true)return {pendingVersion:pkg.pendingVersion,requiresRestart:true,installationKind:'external'};
     const id=pkg.manifest?.id;
+    rememberExternal({packages:[pkg]});
     try{
       await core.loadExternalEntries();
       const def=core.externalPackages.has(id)?core.definitionById(id):await core.loadPackagedPlugin(pkg,'external',bridge);
@@ -192,6 +222,6 @@
     if(result===true)hotTokens.delete(ticket);
     return result;
   }
-  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},get signedPulse(){return pulse&&win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===pulse)?signedPulse:null;},signedPulsePackageDigest:pkg=>pulsePackages.get(pkg)||null,resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
+  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},externalDktsFor,signedExternalTrial:pkg=>externalDktsTrials.has(pkg),settleExternalDkts,get signedPulse(){return pulse&&win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===pulse)?signedPulse:null;},signedPulsePackageDigest:pkg=>pulsePackages.get(pkg)||null,resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();

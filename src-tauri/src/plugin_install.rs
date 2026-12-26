@@ -24,6 +24,8 @@ pub struct Package {
 pub struct Catalog {
     pub packages: Vec<Package>,
     pub errors: Vec<EntryError>,
+    #[serde(rename="trialIds",skip_serializing_if="Vec::is_empty")]
+    pub trial_ids:Vec<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -148,6 +150,8 @@ pub(crate) fn hot_eligible(m: &Value) -> bool {
 #[derive(Default)]
 pub struct InstalledPlugins(Mutex<Session>);
 
+include!("external_dkts_revision.rs");
+
 impl InstalledPlugins {
     fn lock(&self) -> Result<MutexGuard<'_, Session>, String> {
         self.0.lock().map_err(|_| "插件加载状态不可用。".into())
@@ -193,7 +197,17 @@ impl InstalledPlugins {
     fn catalog_session(&self, app_dir: &Path, builtins: &BTreeSet<String>) -> Result<MutexGuard<'_,Session>,String> {
         let mut session = self.lock()?;
         if session.errors.is_none() {
-            let (candidates, mut errors) = scan(app_dir, builtins)?;
+            let (mut candidates, mut errors) = scan(app_dir, builtins)?;
+            // A signed external trial may fail immutable ZIP verification at
+            // cold startup. Recover only its exact previous approved revision
+            // under the store lock; other failed packages are untouched.
+            if errors.iter().any(|row|row.file==crate::official_dkts_plugin::EXTERNAL_ID){
+                let root=app_dir.join(STORE);
+                if let Ok(Some(message))=plugin_revision::recover_failed_external_trial(&root,builtins){
+                    (candidates,errors)=scan(app_dir,builtins)?;
+                    errors.push(EntryError{file:crate::official_dkts_plugin::EXTERNAL_ID.into(),error:message});
+                }
+            }
             let usable = candidates.iter().map(|p| p.summary.id.to_ascii_lowercase()).collect::<BTreeSet<_>>();
             for c in candidates {
                 let id = c.summary.id.to_ascii_lowercase();
@@ -220,7 +234,8 @@ impl InstalledPlugins {
             let row=packages.iter_mut().find(|p|p.manifest["id"]=="org.dkds.fixture.mainhot").ok_or("Missing previous main fixture package")?;
             *row=trial.candidate.package.clone();
         }
-        Ok(Catalog { packages,errors:session.errors.clone().unwrap_or_default() })
+        let trial_ids=external_trial_ids(app_dir,&session);
+        Ok(Catalog { packages,errors:session.errors.clone().unwrap_or_default(),trial_ids })
     }
 
     // Host-owned recipe lookup only, not a renderer command or general asset path.
