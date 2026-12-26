@@ -43,7 +43,7 @@ fn regular(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(windows)]
-fn verify_handle(file: &fs::File, root: &Path) -> Result<()> {
+fn handle_path(file: &fs::File) -> Result<PathBuf> {
     use std::{
         ffi::OsString,
         os::windows::{ffi::OsStringExt, io::AsRawHandle},
@@ -56,7 +56,11 @@ fn verify_handle(file: &fs::File, root: &Path) -> Result<()> {
     if n == 0 || n >= buf.len() {
         return Err("无法确认 SMB 文件仍在选取的目录内。".into());
     }
-    let actual = PathBuf::from(OsString::from_wide(&buf[..n]));
+    Ok(PathBuf::from(OsString::from_wide(&buf[..n])))
+}
+#[cfg(windows)]
+fn verify_handle(file: &fs::File, root: &Path) -> Result<()> {
+    let actual = handle_path(file)?;
     if !actual.starts_with(root) {
         return Err("SMB 文件已移出选取的目录。".into());
     }
@@ -187,6 +191,22 @@ impl Share {
         hold_directory(&self.0, &self.0, &mut Vec::new(), true)?;
         self.1 = true;
         Ok(self)
+    }
+    // The independent picker broker retains this exact root handle only for
+    // its in-memory grant lifetime. Production Tauri's existing list/read
+    // path and per-operation directory guards remain unchanged.
+    #[cfg(windows)]
+    pub(super) fn hold_selected_root(&self) -> Result<fs::File> {
+        if !self.1 {
+            return Err("The selected root has not been verified as SMB.".into());
+        }
+        let mut guards = Vec::new();
+        hold_directory(&self.0, &self.0, &mut guards, true)?;
+        let handle = guards.pop().ok_or("Missing selected root handle.")?;
+        if handle_path(&handle)? != self.0 {
+            return Err("The selected SMB root handle changed identity.".into());
+        }
+        Ok(handle)
     }
     pub fn open(path: &Path) -> Result<Self> {
         let meta = fs::symlink_metadata(path).map_err(|_| "无法访问所选共享目录。")?;

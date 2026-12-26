@@ -40,6 +40,7 @@ mod screenshot_file;
 mod screenshot_ipc;
 mod smb_files;
 mod smb_files_ipc;
+mod smb_selection;
 mod close_guard;
 mod close_ipc;
 mod preview_update;

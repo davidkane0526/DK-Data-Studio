@@ -1,0 +1,107 @@
+name: Standalone sealed SMB picker production-source proof
+on:
+  push:
+    branches: [feat/smb-picker-native-host-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/smb-picker-native-host-proof'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      DKDS_SMB_PICKER_PROOF: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Derive and verify standalone lock from the exact Core locked identities
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Disposable hosted runner only' }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain failed' }
+          if (Test-Path -LiteralPath 'smb-picker-core/Cargo.lock') { throw 'Expected one-time lock derivation branch' }
+          Copy-Item -LiteralPath 'src-tauri/Cargo.lock' -Destination 'smb-picker-core/Cargo.lock'
+          cargo +stable metadata --manifest-path smb-picker-core/Cargo.toml --features hosted-picker-fixture --format-version 1 --filter-platform x86_64-pc-windows-msvc | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'smb-picker-metadata.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone lock derivation failed' }
+          python smb-picker-core/verify-core-lock.py src-tauri/Cargo.lock smb-picker-core/Cargo.lock (Join-Path $env:RUNNER_TEMP 'smb-picker-metadata.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone lock cannot add dependencies outside exact Core lock' }
+          $lock=Get-Item -LiteralPath 'smb-picker-core/Cargo.lock'
+          $packed=[Convert]::ToBase64String([IO.File]::ReadAllBytes($lock.FullName))
+          for($i=0;$i -lt $packed.Length;$i+=1800) { Write-Host ('SMB_LOCK_B64 '+($i/1800)+':'+$packed.Substring($i,[Math]::Min(1800,$packed.Length-$i))) }
+          Write-Host ('SMB_LOCK_SHA256 '+(Get-FileHash -LiteralPath $lock.FullName -Algorithm SHA256).Hash.ToLowerInvariant())
+      - name: Retain generated lock for exact immutable source pin
+        uses: actions/upload-artifact@v4
+        with:
+          name: smb-picker-standalone-lock-${{ github.sha }}
+          path: smb-picker-core/Cargo.lock
+          if-no-files-found: error
+          retention-days: 2
+      - name: Native standalone tests (no package/credentials/features)
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --manifest-path smb-picker-core/Cargo.toml --target x86_64-pc-windows-msvc --release --bin dkds-smb-picker-host -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone fixed owner/SMB tests failed' }
+      - name: Exact independent packaged synthetic owner, actual native picker and immutable role seal
+        env:
+          DKDS_SMB_PROOF_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          # Fixture binary is hosted-only, production binary has NO fixture feature.
+          cargo +stable build --locked --manifest-path smb-picker-core/Cargo.toml --target x86_64-pc-windows-msvc --release --features hosted-picker-fixture --bin dkds-smb-picker-owner-fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture owner build failed' }
+          $root=Join-Path $env:RUNNER_TEMP ('dkds-smb-seal-proof-'+[Guid]::NewGuid().ToString('N'))
+          if(Test-Path -LiteralPath $root){throw 'Fresh synthetic package required'}
+          $native=Join-Path $root 'resources\dkds-native'
+          New-Item -ItemType Directory -Path $native -Force | Out-Null
+          $parent=Join-Path $root 'DK Data Studio.exe'
+          $asar=Join-Path $root 'resources\app.asar'
+          $parentSource='smb-picker-core/target/x86_64-pc-windows-msvc/release/dkds-smb-picker-owner-fixture.exe'
+          $asarBytes=[Text.Encoding]::UTF8.GetBytes('Disposable exact sealed native SMB owner fixture, not a real app archive.')
+          Copy-Item -LiteralPath $parentSource -Destination $parent
+          [IO.File]::WriteAllBytes($asar,$asarBytes)
+          $env:DKDS_ELECTRON_PRODUCT_FAMILY='dkds'
+          $env:DKDS_ELECTRON_PACKAGE_VERSION='0.0.1'
+          $env:DKDS_ELECTRON_PARENT_SHA256=(Get-FileHash -LiteralPath $parent -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:DKDS_ELECTRON_ASAR_SHA256=(Get-FileHash -LiteralPath $asar -Algorithm SHA256).Hash.ToLowerInvariant()
+          try{
+            cargo +stable build --locked --manifest-path smb-picker-core/Cargo.toml --target x86_64-pc-windows-msvc --release --bin dkds-smb-picker-host
+            if ($LASTEXITCODE -ne 0) { throw 'Production sealed SMB native build failed' }
+            $helper=Join-Path $native 'dkds-smb-picker-host.exe'
+            Copy-Item -LiteralPath 'smb-picker-core/target/x86_64-pc-windows-msvc/release/dkds-smb-picker-host.exe' -Destination $helper
+            $helperSha=(Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
+            function VerifyReceipt {
+              $raw=(& $helper '--verify-package-seal' | Out-String)
+              if($LASTEXITCODE -ne 0){throw 'Exact embedded production role receipt denied'}
+              $r=$raw|ConvertFrom-Json
+              if((($r.PSObject.Properties.Name|Sort-Object) -join ',') -cne 'appId,asarSha256,parentSha256,productFamily,productVersion,role,schema' -or
+                 $r.schema -ne 1 -or $r.role -cne 'smb-picker-host-v1' -or $r.productFamily -cne 'dkds' -or $r.appId -cne 'com.dk.datastudio' -or $r.productVersion -cne '0.0.1' -or
+                 $r.parentSha256 -cne $env:DKDS_ELECTRON_PARENT_SHA256 -or $r.asarSha256 -cne $env:DKDS_ELECTRON_ASAR_SHA256){throw 'Exact independent role receipt mismatch'}
+            }
+            VerifyReceipt
+            $PSNativeCommandUseErrorActionPreference=$false
+            & $helper '--dkds-smb-picker-owner-v1'
+            if($LASTEXITCODE -ne 1){throw 'A nonsealed parent was admitted'}
+            $wrong=Join-Path $native 'dkds-paired-project-host.exe'
+            Copy-Item -LiteralPath $helper -Destination $wrong
+            & $wrong '--verify-package-seal'
+            if($LASTEXITCODE -ne 1){throw 'A sibling helper role passed seal'}
+            Remove-Item -LiteralPath $wrong
+            [IO.File]::WriteAllBytes($asar,[Text.Encoding]::UTF8.GetBytes('different disposable synthetic archive'))
+            & $helper '--verify-package-seal'
+            if($LASTEXITCODE -ne 1){throw 'Tampered synthetic archive passed embedded seal'}
+            [IO.File]::WriteAllBytes($asar,$asarBytes)
+            VerifyReceipt
+            Write-Host 'PASS exact production native role seal, wrong parent, sibling role and tampered synthetic archive denied.'
+            $env:DKDS_SMB_FIXTURE_PARENT=$parent
+            $env:DKDS_SMB_FIXTURE_PARENT_SHA=$env:DKDS_ELECTRON_PARENT_SHA256
+            ./scripts/prove-sealed-smb-picker.ps1
+            if($LASTEXITCODE -ne 0){throw 'Actual sealed native parent picker proof failed'}
+            if((Get-FileHash -LiteralPath $parent -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DKDS_ELECTRON_PARENT_SHA256 -or (Get-FileHash -LiteralPath $asar -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:DKDS_ELECTRON_ASAR_SHA256 -or (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant() -cne $helperSha){throw 'Synthetic sealed package bytes changed'}
+            VerifyReceipt
+            Write-Host 'PASS actual independent production-code packaged native owner and physical scoped SMB picker; exact synthetic package unchanged.'
+          }finally{
+            Remove-Item Env:DKDS_ELECTRON_PRODUCT_FAMILY,Env:DKDS_ELECTRON_PACKAGE_VERSION,Env:DKDS_ELECTRON_PARENT_SHA256,Env:DKDS_ELECTRON_ASAR_SHA256,Env:DKDS_SMB_FIXTURE_PARENT,Env:DKDS_SMB_FIXTURE_PARENT_SHA -ErrorAction SilentlyContinue
+            if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
+          }
