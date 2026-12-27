@@ -23,6 +23,7 @@ jobs:
       - name: Prove actual owned-window product start, 30 FPS MP4, cancellation and padded geometry
         env:
           DKDS_NATIVE_CAPTURE_PROOF: '1'
+          DKDS_PROOF_READBACK_ORDER: 'sample-first'
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh
         run: |
@@ -39,7 +40,11 @@ jobs:
           if (@($lines | Where-Object { $_ -ceq 'PRODUCT NATIVE START ORDER LIFECYCLE PASS: even=true odd=true cancel=true reset-during-start=true noOverwrite=true' }).Count -ne 1) { throw 'Product lifecycle receipt missing' }
           $rates | Add-Content -Path $env:GITHUB_STEP_SUMMARY
           $gaps | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-          foreach ($case in @('actual_product_native_recording_resize','actual_product_recording_deadline_and_paused_media','actual_product_native_recording_controller','actual_product_native_recording_geometry_preflight','actual_owned_odd_hwnd_wgc_padded_mp4')) {
+          foreach ($case in @('actual_product_readback_ab','actual_product_native_recording_resize','actual_product_recording_deadline_and_paused_media','actual_product_native_recording_controller','actual_product_native_recording_geometry_preflight','actual_owned_odd_hwnd_wgc_padded_mp4')) {
             & cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $features ($prefix+$case) -- --exact --nocapture --test-threads=1
             if ($LASTEXITCODE -ne 0) { throw "Existing native recording regression failed: $case" }
           }
+
+          $streamCase='screenshot_ipc::native_recording_engine::encoder::handle_stream::tests::delayed_stream_release_is_bounded_without_publishing_partial_files'
+          & cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $features $streamCase -- --exact --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Native MP4 writer drain regression failed' }

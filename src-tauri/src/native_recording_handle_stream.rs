@@ -25,6 +25,7 @@ use windows_sys::Win32::{Foundation::HANDLE,
 type R<T>=Result<T,String>;
 const CAP:u64=256*1024*1024;
 const AGE:Duration=Duration::from_secs(5*60);
+const STREAM_DRAIN_LIMIT:Duration=Duration::from_secs(2);
 const OK:HRESULT=HRESULT(0);
 const END:HRESULT=HRESULT(1);
 const FAIL:HRESULT=HRESULT(0x80004005u32 as i32);
@@ -310,8 +311,21 @@ impl HandleOutput {
         }
     }
     pub(super) fn prepare_private(self)->R<Self>{
-        // Encoder and byte-stream object must be released before publication.
-        if Arc::strong_count(&self.inner)!=1{return Err("native byte stream still running".into());}
+        // Finalize and drop of the MF writer precede this call. COM may
+        // release its last custom stream reference asynchronously. Allow a
+        // small bounded drain, but never flush/publish while a stream owner
+        // remains. Once the strong count is one there are no other holders
+        // capable of cloning it; the regular age/size and lease checks still
+        // apply below and at atomic publication.
+        let began=Instant::now();
+        #[cfg(test)]
+        let delayed=Arc::strong_count(&self.inner)!=1;
+        while Arc::strong_count(&self.inner)!=1{
+            if began.elapsed()>=STREAM_DRAIN_LIMIT{return Err("native byte stream still running after bounded drain".into());}
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        #[cfg(test)]
+        if delayed{println!("NATIVE MF STREAM DRAINED: waitMs={}",began.elapsed().as_millis());}
         let mut data=self.inner.lock().map_err(|_|"file lock")?;
         if !data.live()||data.file.metadata().map_err(|e|format!("publication size query: {e}"))?.len()>CAP{return Err("recording limit exceeded".into());}
         let mut header=[0u8;12];
@@ -458,6 +472,39 @@ mod tests{
         assert!(failed.finish().is_err());
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(),2);
         println!("WGC HANDLE PUBLICATION PROOF PASS: sameIdentity=true noOverwrite=true noPartial=true");
+    }
+
+    #[test]
+    fn delayed_stream_release_is_bounded_without_publishing_partial_files(){
+        let directory=tempfile::tempdir().unwrap();
+        let sentinel=directory.path().join("existing.mp4");
+        std::fs::write(&sentinel,b"original clip").unwrap();
+        let setup=||{
+            let output=HandleOutput::create(directory.path()).unwrap();
+            let mut header=vec![0u8;32];header[..4].copy_from_slice(&16u32.to_be_bytes());header[4..8].copy_from_slice(b"ftyp");
+            output.inner.lock().unwrap().file.write_all(&header).unwrap();
+            output
+        };
+        let output=setup();let held=output.inner.clone();
+        let began=Instant::now();
+        let release=std::thread::spawn(move||{std::thread::sleep(Duration::from_millis(80));drop(held);});
+        let prepared=output.prepare_private().unwrap();
+        release.join().unwrap();
+        assert!(began.elapsed()>=Duration::from_millis(50));
+        assert_eq!(Arc::strong_count(&prepared.inner),1);
+        assert_eq!(std::fs::read(&sentinel).unwrap(),b"original clip");
+        // prepare_private is still private; it does not itself publish.
+        assert!(!directory.path().join("synthetic-own-window.mp4").exists());
+        drop(prepared);
+        let output=setup();let held=output.inner.clone();
+        let began=Instant::now();
+        let result=output.prepare_private();
+        assert!(matches!(result,Err(error) if error.contains("bounded drain")));
+        assert!(began.elapsed()>=STREAM_DRAIN_LIMIT);
+        drop(held); // permit deletion of only the uncommitted owned handle
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(),1);
+        assert_eq!(std::fs::read(&sentinel).unwrap(),b"original clip");
+        println!("NATIVE STREAM DRAIN PASS: delayedRelease=true boundedTimeout=true noPartial=true noOverwrite=true");
     }
 
     #[test]
