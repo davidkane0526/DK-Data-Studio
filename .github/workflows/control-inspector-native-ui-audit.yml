@@ -1,7 +1,7 @@
-name: Exact Control Inspector theme current signed Windows visual audit (disposable)
+name: Post-release Control Inspector repair verification (disposable)
 on:
   push:
-    branches: [feat/control-inspector-native-ui-audit]
+    branches: [feat/control-inspector-post-release-proof]
 permissions:
   contents: read
 jobs:
@@ -9,9 +9,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [dkds-electron, dkds-tauri, dkts-electron, dkts-tauri]
+        variant: [dkds-electron, dkts-tauri]
     runs-on: windows-latest
-    timeout-minutes: 24
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +32,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: control-inspector-native-ui-${{ matrix.variant }}
+          name: control-inspector-post-release-${{ matrix.variant }}
           path: ${{ runner.temp }}/control-inspector-native-audit-evidence
           if-no-files-found: warn

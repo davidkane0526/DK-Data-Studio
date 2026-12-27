@@ -108,6 +108,8 @@ public static class SignedPhysical {
  public static bool Hit(IntPtr h,uint pid,int x,int y){return Owned(h,pid)&&GetForegroundWindow()==h&&GetAncestor(WindowFromPoint(new POINT{X=x,Y=y}),2)==h;}
  public static void Click(IntPtr h,uint pid,int x,int y){Require(Hit(h,pid,x,y),"UIA control is not inside unobstructed exact host client");Require(SetCursorPos(x,y)&&Hit(h,pid,x,y),"UIA screen location changed");mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);}
  public static void RightClick(IntPtr h,uint pid,int x,int y){Require(Hit(h,pid,x,y),"Exact right-click target unavailable");Require(SetCursorPos(x,y)&&Hit(h,pid,x,y),"Exact right-click position moved");mouse_event(8,0,0,0,UIntPtr.Zero);mouse_event(16,0,0,0,UIntPtr.Zero);}
+ public static void Wheel(IntPtr h,uint pid,int x,int y,int delta){Require(Hit(h,pid,x,y)&&SetCursorPos(x,y)&&Hit(h,pid,x,y),"Exact gallery wheel owner unavailable");mouse_event(0x0800,0,0,unchecked((uint)delta),UIntPtr.Zero);Thread.Sleep(250);}
+ public static void Tab(IntPtr h,uint pid){Require(Owned(h,pid)&&GetForegroundWindow()==h,"Exact gallery keyboard owner needed");keybd_event(9,0,0,UIntPtr.Zero);keybd_event(9,0,2,UIntPtr.Zero);Thread.Sleep(180);}
  public static void Escape(IntPtr h,uint pid){Require(Owned(h,pid)&&GetForegroundWindow()==h,"Exact foreground owner needed");keybd_event(27,0,0,UIntPtr.Zero);keybd_event(27,0,2,UIntPtr.Zero);}
  public static bool ClearClient(IntPtr h,uint pid,int[] g){var now=Geometry(h,pid);for(int i=0;i<5;i++)if(now[i]!=g[i])return false;int x=g[0],y=g[1],w=g[2],t=g[3];for(int i=0;i<=4;i++)for(int j=0;j<=4;j++)if(!Hit(h,pid,x+Math.Max(12,Math.Min(w-13,w*i/4)),y+Math.Max(12,Math.Min(t-13,t*j/4))))return false;return true;}
 }
@@ -117,6 +119,7 @@ $pidValue=[uint32]$OwnerPid
 $root=[IntPtr]::Zero
 $records=[System.Collections.Generic.List[object]]::new()
 $skips=[System.Collections.Generic.List[object]]::new()
+$paintRecords=[System.Collections.Generic.List[object]]::new()
 $variant="$Product-$Kind"
 $names=[ordered]@{
  manage=@('软件管理 ▾','软件管理','软件管理 ▼')
@@ -127,6 +130,8 @@ $names=[ordered]@{
  scale125=@('125%')
  scale100=@('100%')
  theme=@('主题：DK Data Studio · 亮色','主题：DK Data Studio · 暗色','主题：Control Inspector · 控件诊断 · 亮色','主题：Control Inspector · 控件诊断 · 暗色')
+ defaultLight=@('主题：DK Data Studio · 亮色')
+ defaultDark=@('主题：DK Data Studio · 暗色')
  diagnosticLight=@('主题：Control Inspector · 控件诊断 · 亮色')
  diagnosticDark=@('主题：Control Inspector · 控件诊断 · 暗色')
  confirmInstall=@('安装插件')
@@ -134,7 +139,8 @@ $names=[ordered]@{
  cancel=@('取消')
  applyTheme=@('应用主题')
  activeTheme=@('当前主题')
- themeTest=@('主题测试','Theme Test')
+ themeTest=@('主题测试','Theme Test','Theme test')
+ galleryTitle=@('Theme Component Gallery')
  dark=@('深色','暗色','深色模式','暗色模式','Dark','Dark mode')
  light=@('浅色','亮色','浅色模式','亮色模式','Light','Light mode')
  flow=@('⁠ 测试流程 1','测试流程 1','测试流程1')
@@ -322,34 +328,9 @@ function Choose-ExactPluginFile([IntPtr]$h,[int[]]$target){
  $deadline=[DateTime]::UtcNow.AddSeconds(18);$dialog=[IntPtr]::Zero
  do{$dialog=[SignedPhysical]::FileDialog($h,$pidValue);if($dialog -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 160}while([DateTime]::UtcNow -lt $deadline)
  if($dialog -eq [IntPtr]::Zero){throw 'Exact app-owned standard native file chooser not observed'}
- $edits=@();$buttons=@();$summary=@()
- $uiaDeadline=[DateTime]::UtcNow.AddSeconds(8)
- do{
-  if([SignedPhysical]::FileDialog($h,$pidValue) -ne $dialog){throw 'Exact native file chooser foreground changed'}
-  $base=[System.Windows.Automation.AutomationElement]::FromHandle($dialog)
-  if(!$base -or $base.Current.NativeWindowHandle -ne $dialog.ToInt64()){throw 'Native file chooser accessibility root mismatch'}
-  try{$all=$base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)}catch{Write-Host 'Native chooser UIA provider unavailable; use exact Win32 control witness.';break}
-  if($all.Count -gt 500){throw 'Unexpected native file chooser hierarchy'}
-  $edits=@();$buttons=@();$summary=@()
-  foreach($item in $all){
-   try{$c=$item.Current;if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit -or $c.ControlType -eq [System.Windows.Automation.ControlType]::Button){$summary+= @("$($c.ControlType.ProgrammaticName):$($c.AutomationId):$($c.Name):off=$($c.IsOffscreen)")};if($c.IsOffscreen -or !$c.IsEnabled){continue};if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and ($c.AutomationId -eq '1148' -or $c.Name -in @('File name:','File name','文件名:','文件名：','文件名'))){$edits+= $item};if($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $c.Name -in @('Open','打开','打开(O)')){$buttons+= $item}}catch [System.Windows.Automation.ElementNotAvailableException]{}
-  }
-  if($edits.Count -eq 1 -and $buttons.Count -eq 1){break}
-  Start-Sleep -Milliseconds 400
- }while([DateTime]::UtcNow -lt $uiaDeadline)
- if($edits.Count -eq 1 -and $buttons.Count -eq 1){
-  $value=$null;$invoke=$null
-  if(!$edits[0].TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly -or !$buttons[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)){throw 'Exact file chooser UIA actions unavailable'}
-  if([SignedPhysical]::FileDialog($h,$pidValue) -ne $dialog){throw 'File chooser foreground changed'}
-  $value.SetValue($ThemePlugin)
-  if($value.Current.Value -cne $ThemePlugin -or [SignedPhysical]::FileDialog($h,$pidValue) -ne $dialog){throw 'Exact selected diagnostic path or owner changed'}
-  Write-Host "PASS actual native file chooser selected reviewed 86437-byte diagnostic ZIP via UIA, title=$([SignedPhysical]::Title($dialog))"
-  $invoke.Invoke()
- }else{
-  Write-Host ('Actual native file chooser UIA limited; diagnostic bounded shape: '+(@($summary|Select-Object -First 24)-join ';'))
-  $witness=[SignedPhysical]::NativeFileSelect($h,$pidValue,$dialog,$ThemePlugin)
-  Write-Host "PASS actual native file chooser selected reviewed diagnostic ZIP by exact owned Win32 filename edit, $witness"
- }
+ # Reuse the observed actual ID 1148 filename control route from the signed CSV import proof.
+ $witness=[SignedPhysical]::NativeFileSelect($h,$pidValue,$dialog,$ThemePlugin)
+ Write-Host "PASS actual native file chooser selected reviewed diagnostic ZIP by exact owned Win32 filename edit, $witness"
  $deadline=[DateTime]::UtcNow.AddSeconds(25)
  do{
   $confirmation=if($Kind -eq 'tauri'){[SignedPhysical]::ConfirmChild($h,$pidValue)}elseif([SignedPhysical]::Foreground() -eq $h){$h}else{[IntPtr]::Zero}
@@ -413,10 +394,128 @@ function Apply-ExactDiagnostic([IntPtr]$h,[int[]]$target){
  $null=Wait-Label $h 'diagnosticLight'
  $null=Wait-Label $h 'activeTheme'
  Capture $h 'diagnostic-plugins' $target
+ $active=@((Label-Rows (Read-Items $h) 'activeTheme')|Where-Object {$_.type -eq 'ControlType.Button' -and !$_.enabled})
+ if($active.Count -eq 1){Record-Paint $h 'diagnostic-plugins' $active[0] 'actual installed card disabled action' 'light' '#B6AEBF' -2}else{Note-Skip 'actual disabled theme card button' 'Exact disabled current-theme button not uniquely exposed by native UIA'}
  Write-Host 'PASS actual installed Control Inspector 1.0.0 and active diagnostic light profile via normal plugin manager'
- Set-PluginSearch $h ''
- Capture $h 'diagnostic-plugins-all' $target
- Click-Label $h 'home'
+ # Keep the actual filtered installed card visible. Its Theme Test action is the normal Gallery entry.
+}
+function Save-Paint(){
+ @{host=$variant;paint=$paintRecords;skips=$skips}|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $Out "$variant-paint.json") -Encoding utf8
+}
+function Exact-PixelCount([System.Drawing.Bitmap]$bitmap,$row,[int[]]$geom,[string]$expected,[int]$margin){
+ $left=[Math]::Max(0,[Math]::Floor($row.rect.X-$geom[0]-$margin));$top=[Math]::Max(0,[Math]::Floor($row.rect.Y-$geom[1]-$margin))
+ $right=[Math]::Min($bitmap.Width,[Math]::Ceiling($row.rect.X+$row.rect.Width-$geom[0]+$margin));$bottom=[Math]::Min($bitmap.Height,[Math]::Ceiling($row.rect.Y+$row.rect.Height-$geom[1]+$margin))
+ if($right-$left -lt 5 -or $bottom-$top -lt 5){return @{status='NOT_OBSERVED';pixels=0;sampled=0;reason='Control not inside measured client'}}
+ $rgb=[Convert]::ToInt32($expected.TrimStart('#'),16);$count=0;$total=0
+ for($y=$top;$y -lt $bottom;$y++){for($x=$left;$x -lt $right;$x++){if(($bitmap.GetPixel($x,$y).ToArgb() -band 0xFFFFFF) -eq $rgb){$count++};$total++}}
+ return @{status=if($count -ge 10){'EXACT_SENTINEL_OBSERVED'}else{'SENTINEL_NOT_OBSERVED'};pixels=$count;sampled=$total;box=@($left,$top,$right-$left,$bottom-$top)}
+}
+function Record-Paint([IntPtr]$h,[string]$stage,$row,[string]$semantic,[string]$mode,[string]$color,[int]$margin=0){
+ $geom=[SignedPhysical]::Geometry($h,$pidValue)
+ $bmp=[System.Drawing.Bitmap]::new($geom[2],$geom[3]);try{
+  $g=[System.Drawing.Graphics]::FromImage($bmp);try{$g.CopyFromScreen($geom[0],$geom[1],0,0,$bmp.Size,[System.Drawing.CopyPixelOperation]::SourceCopy)}finally{$g.Dispose()}
+  if(![SignedPhysical]::ClearClient($h,$pidValue,$geom)){throw 'Gallery foreground changed during paint sampling'}
+  $sample=Exact-PixelCount $bmp $row $geom $color $margin
+ }finally{$bmp.Dispose()}
+ $paintRecords.Add([ordered]@{stage=$stage;semantic=$semantic;mode=$mode;expected=$color;actual=$sample;label=$row.name;type=$row.type;enabled=$row.enabled})
+ Save-Paint
+ Write-Host "Native exact paint $mode/$semantic expected=$color observed=$($sample.pixels)/$($sample.sampled) $($sample.status)"
+}
+function Paint-VisibleGallery([IntPtr]$h,[string]$stage,[string]$mode){
+ $geom=[SignedPhysical]::Geometry($h,$pidValue);$rows=Read-Items $h
+ $lightHead=@($rows|Where-Object {$_.name -ceq '亮色' -and $_.type -eq 'ControlType.Text'})
+ $darkHead=@($rows|Where-Object {$_.name -ceq '暗色' -and $_.type -eq 'ControlType.Text'})
+ # Attribute only to a visible exact pane heading / mode, rather than guessing
+ # when the viewport shows part of the other pane.
+ $sideBySide=$lightHead.Count -eq 1 -and $darkHead.Count -eq 1 -and [Math]::Abs($lightHead[0].rect.X-$darkHead[0].rect.X) -gt 180 -and [Math]::Abs($lightHead[0].rect.Y-$darkHead[0].rect.Y) -lt 60
+ if($sideBySide){
+  $mid=($lightHead[0].rect.X+$darkHead[0].rect.X)/2
+  $rows=@($rows|Where-Object { if($mode -eq 'light'){ $_.rect.X -lt $mid }else{ $_.rect.X -ge $mid } })
+ }elseif($darkHead.Count -eq 1){
+  $dy=$darkHead[0].rect.Y
+  $rows=@($rows|Where-Object { if($mode -eq 'light'){ $_.rect.Y+$_.rect.Height -lt $dy }else{ $_.rect.Y -gt $dy } })
+ }elseif($mode -eq 'dark'){
+  Note-Skip "$stage mode" 'Exact dark pane not visible for mode attribution';return
+ }
+ # Only exact controls with UIA rectangles inside the foreground gallery are sampled.
+ $colors=if($mode -eq 'light'){@{Default='#FF96D1';Disabled='#B6AEBF';'Menu item'='#61E6D2';'Floating Chrome'='#7EDFFF';Field='#FDFDFF'}}else{@{Default='#6D1451';Disabled='#383345';'Menu item'='#004B48';'Floating Chrome'='#00425C';Field='#282D58'}}
+ foreach($name in @('Default','Disabled','Menu item','Floating Chrome','Field')){
+  $type=if($name -eq 'Field'){@('ControlType.Edit')}elseif($name -eq 'Floating Chrome'){@('ControlType.Text')}elseif($name -eq 'Menu item'){@('ControlType.MenuItem','ControlType.Button')}else{@('ControlType.Button')}
+  $matched=@($rows|Where-Object {$_.name -ceq $name -and $_.type -in $type -and $_.rect.X -ge $geom[0] -and $_.rect.Y -ge ($geom[1]+40) -and $_.rect.X+$_.rect.Width -le ($geom[0]+$geom[2]) -and $_.rect.Y+$_.rect.Height -le ($geom[1]+$geom[3]) -and ($name -ne 'Disabled' -or !$_.enabled)})
+  if(!$matched.Count){$paintRecords.Add(@{stage=$stage;semantic=$name;mode=$mode;expected=$colors[$name];actual=@{status='NOT_OBSERVED';reason='No exact visible UIA control'}});continue}
+  # Floating Chrome has a card heading and a nested label. Both exact text rectangles are
+  # recorded individually; no arbitrary label is interpreted as the actual floating parent.
+  foreach($row in $matched){Record-Paint $h $stage $row $name $mode $colors[$name] $(if($name -eq 'Floating Chrome'){3}else{-2})}
+ }
+ Save-Paint
+}
+function Close-Gallery([IntPtr]$h){
+ $heading=@((Read-Items $h)|Where-Object {$_.name -ceq 'Theme Component Gallery' -and $_.type -eq 'ControlType.Text'})
+ if($heading.Count -ne 1){throw 'Exact Gallery heading not unique'}
+ $r=$heading[0].rect
+ $close=@((Read-Items $h)|Where-Object {$_.name -ceq '关闭' -and $_.type -eq 'ControlType.Button' -and $_.enabled -and $_.rect.X -gt $r.X+$r.Width -and [Math]::Abs(($_.rect.Y+$_.rect.Height/2)-($r.Y+$r.Height/2)) -lt 35})
+ if($close.Count -ne 1){throw 'Exact Gallery close beside heading not unique'}
+ $c=$close[0].rect
+ [SignedPhysical]::Click($h,$pidValue,[int]($c.X+$c.Width/2),[int]($c.Y+$c.Height/2))
+ Start-Sleep -Milliseconds 350
+ if(@((Read-Items $h)|Where-Object {$_.name -ceq 'Theme Component Gallery'}).Count){throw 'Gallery still visible after close'}
+}
+function Gallery-Proof([IntPtr]$h,[int[]]$target){
+ Click-Label $h 'themeTest';$null=Wait-Label $h 'galleryTitle'
+ Capture $h 'diagnostic-gallery-light' $target
+ Paint-VisibleGallery $h 'diagnostic-gallery-light' 'light'
+ # Wheel only inside the observed Gallery heading range. Narrow hosted client lays
+ # the two panes vertically; larger clients show both. Do not click samples.
+ $darkReady=$false;$lightLower=$false
+ for($i=0;$i -lt 7;$i++){
+  $rows=Read-Items $h
+  $dark=@($rows|Where-Object {$_.name -ceq '暗色' -and $_.type -eq 'ControlType.Text'})
+  $idle=@($rows|Where-Object {$_.name -ceq 'Default' -and $_.type -eq 'ControlType.Button' -and $_.enabled})
+  if($dark.Count -eq 1 -and @($idle|Where-Object {$_.rect.Y -gt $dark[0].rect.Y -and $_.rect.Y-$dark[0].rect.Y -lt 480}).Count -eq 1){$darkReady=$true;break}
+  if($i -le 2 -and !$lightLower -and !$dark.Count -and @($rows|Where-Object {$_.name -ceq 'Floating Chrome' -and $_.type -eq 'ControlType.Text'}).Count){Capture $h 'diagnostic-gallery-light-lower' $target;Paint-VisibleGallery $h 'diagnostic-gallery-light-lower' 'light';$lightLower=$true}
+  $head=@($rows|Where-Object {$_.name -ceq 'Theme Component Gallery' -and $_.type -eq 'ControlType.Text'})
+  if($head.Count -ne 1){break}
+  $r=$head[0].rect
+  [SignedPhysical]::Wheel($h,$pidValue,[int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2),-360)
+  Start-Sleep -Milliseconds 250
+ }
+ if($darkReady){
+  Capture $h 'diagnostic-gallery-dark' $target
+  Paint-VisibleGallery $h 'diagnostic-gallery-dark' 'dark'
+  # Focus is measured by a real Tab from the unique dark gallery Default button. The
+  # next control must be the actual visible Active gallery Button, not a product action.
+  try{
+   $row=@($idle|Where-Object {$_.rect.Y -gt $dark[0].rect.Y -and $_.rect.Y-$dark[0].rect.Y -lt 480})[0]
+   $row.element.SetFocus()
+   $actual=[System.Windows.Automation.AutomationElement]::FocusedElement
+   if($actual.Current.Name -cne 'Default'){throw 'Exact default gallery focus unavailable'}
+   [SignedPhysical]::Tab($h,$pidValue)
+   $focus=[System.Windows.Automation.AutomationElement]::FocusedElement;$f=$focus.Current
+   if($f.Name -cne 'Active' -or $f.ControlType.ProgrammaticName -cne 'ControlType.Button' -or !$f.HasKeyboardFocus -or $f.IsOffscreen -or $f.BoundingRectangle.Y -lt $dark[0].rect.Y -or [Math]::Abs($f.BoundingRectangle.Y-$row.rect.Y) -gt 100){throw 'Exact keyboard focused gallery Active button not observed'}
+   $fr=[pscustomobject]@{name=$f.Name;type=$f.ControlType.ProgrammaticName;enabled=$f.IsEnabled;rect=$f.BoundingRectangle}
+   Capture $h 'diagnostic-gallery-dark-focus' $target
+   Record-Paint $h 'diagnostic-gallery-dark-focus' $fr 'keyboard focus' 'dark' '#8DFF26' 5
+  }catch{Note-Skip 'gallery dark keyboard focus' $_.Exception.Message}
+ }else{Note-Skip 'gallery dark' 'Exact dark panel heading and its visible sample not jointly observable by hosted UIA/scroll'}
+ Capture $h 'diagnostic-gallery-last' $target
+ Close-Gallery $h
+}
+function Restore-Default([IntPtr]$h,[int[]]$target){
+ Click-Label $h 'theme'
+ $null=Wait-Label $h 'light';$null=Wait-Label $h 'dark'
+ $rows=Read-Items $h
+ $matches=@($rows|Where-Object {$_.name -ceq 'DK Data Studio' -and $_.enabled -and $_.type -in @('ControlType.ListItem','ControlType.Button')})
+ if($matches.Count -ne 1){throw 'Exact default profile option not unique'}
+ $r=$matches[0].rect
+ [SignedPhysical]::Click($h,$pidValue,[int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2))
+ Start-Sleep -Milliseconds 500
+ $rows=Read-Items $h
+ if(!((Label-Rows $rows 'defaultDark').Count -or (Label-Rows $rows 'defaultLight').Count)){throw 'Default theme option did not apply'}
+ if((Label-Rows $rows 'defaultDark').Count){Click-Label $h 'light'}
+ $null=Wait-Label $h 'defaultLight'
+ Click-Label $h 'theme'
+ Capture $h 'restored-default-light' $target
+ Write-Host 'PASS actual normal theme selection restored exact builtin default light profile'
 }
 try{
  $end=[DateTime]::UtcNow.AddSeconds(45)
@@ -426,41 +525,20 @@ try{
  $observed=[SignedPhysical]::Fit($root,$pidValue,$requested[0],$requested[1],$true)
  $target=@([int]$observed[2],[int]$observed[3])
  $null=Wait-Label $root 'manage' -Action
+ $null=Wait-Label $root 'defaultLight'
  Capture $root 'default-light' $target
- if($Product -eq 'dkts'){Attempt 'default-flow-context' {Exact-RightClickFlow $root $target 'default-flow-context'}}
- Attempt 'default-dark' {
-  Click-Label $root 'theme';Capture $root 'default-theme-menu' $target;Click-Label $root 'dark';Capture $root 'default-dark' $target
-  Click-Label $root 'light';Click-Label $root 'theme';Capture $root 'default-restored-light' $target
- }
  Apply-ExactDiagnostic $root $target
+ # Exact native install/application is mandatory. Gallery controls are actual named
+ # samples from the installed theme's own card; incomplete observations remain explicit.
+ Attempt 'diagnostic-gallery' {Gallery-Proof $root $target}
+ if((Label-Rows (Read-Items $root) 'galleryTitle').Count){Close-Gallery $root}
+ Set-PluginSearch $root ''
+ Click-Label $root 'home'
  Capture $root 'diagnostic-light-shell' $target
- if($Product -eq 'dkts'){
-  Attempt 'diagnostic-flow-context' {Exact-RightClickFlow $root $target 'diagnostic-flow-context'}
-  Attempt 'diagnostic-dc-settings' {Toggle-ExactPage $root '设置 · DC 测试' '数据图 · DC 测试' 'diagnostic-dc-settings' $target}
-  Attempt 'diagnostic-dc-plots' {Toggle-ExactPage $root '数据图 · DC 测试' '设置 · DC 测试' 'diagnostic-dc-plots' $target}
-  Attempt 'diagnostic-time-settings' {Toggle-ExactPage $root '设置 · 时间扫描' '数据图 · 时间扫描' 'diagnostic-time-settings' $target}
-  Attempt 'diagnostic-time-plots' {Toggle-ExactPage $root '数据图 · 时间扫描' '设置 · 时间扫描' 'diagnostic-time-plots' $target}
- }
- Attempt 'diagnostic-settings' {Click-Label $root 'manage';Capture $root 'diagnostic-manage' $target;Click-Label $root 'interface';Capture $root 'diagnostic-interface' $target;Click-Label $root 'settingClose'}
- Attempt 'diagnostic-dark' {
-  Click-Label $root 'theme';Capture $root 'diagnostic-theme-menu' $target;Click-Label $root 'dark';$null=Wait-Label $root 'diagnosticDark';Click-Label $root 'theme'
-  Capture $root 'diagnostic-dark-shell' $target
-  if($Product -eq 'dkts'){Attempt 'diagnostic-dark-dc-settings' {Toggle-ExactPage $root '设置 · DC 测试' '数据图 · DC 测试' 'diagnostic-dark-dc-settings' $target}}
-  Click-Label $root 'manage';Click-Label $root 'pluginManager';$null=Wait-Label $root 'pluginSearch';Capture $root 'diagnostic-dark-plugins' $target;Click-Label $root 'home'
- }
- Attempt 'diagnostic-theme-test' {
-  Click-Label $root 'manage'
-  $rows=Read-Items $root
-  if(!@((Label-Rows $rows 'themeTest')|Where-Object {$_.enabled -and $_.type -in @('ControlType.Button','ControlType.MenuItem')}).Count){Safe-Escape $root;throw 'No exact Theme Test menu in this official app profile'}
-  Click-Label $root 'themeTest';Capture $root 'diagnostic-theme-test' $target
- }
- Attempt 'diagnostic-data-center' {
-  Click-Label $root 'dataCenter'
-  $deadline=[DateTime]::UtcNow.AddSeconds(20);$child=[IntPtr]::Zero
-  do{$front=[SignedPhysical]::Foreground();if($front -ne $root -and [SignedPhysical]::Owned($front,$pidValue) -and [SignedPhysical]::Title($front).Contains('数据中心')){$child=$front;break};if($front -eq $root){$rows=Read-Items $root;if((Label-Rows $rows 'dataCenterTitle').Count -gt 0){$child=$root;break}};Start-Sleep -Milliseconds 160}while([DateTime]::UtcNow -lt $deadline)
-  if($child -eq [IntPtr]::Zero){throw 'Data Center actual opened view unavailable'}
-  $g=[SignedPhysical]::Fit($child,$pidValue,$target[0],$target[1],$true);$ct=@([int]$g[2],[int]$g[3]);Capture $child 'diagnostic-data-center' $ct
- }
+ Click-Label $root 'theme';Click-Label $root 'dark';$null=Wait-Label $root 'diagnosticDark';Click-Label $root 'theme'
+ Capture $root 'diagnostic-dark-shell' $target
+ Restore-Default $root $target
+ Save-Paint
  Save-Audit
- Write-Host "PASS actual signed $variant installed exact diagnostic theme control audit; optional steps recorded."
-}finally{[SignedPhysical]::RestoreDpi($old)}
+ Write-Host "PASS actual signed $variant exact diagnostic installed/applied/dark/restored. Gallery optional observation results separately reported."
+}finally{Save-Paint;[SignedPhysical]::RestoreDpi($old)}
