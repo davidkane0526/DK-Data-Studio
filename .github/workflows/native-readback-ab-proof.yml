@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,8 +30,8 @@ jobs:
           $case='screenshot_ipc::native_recording_engine::proof::actual_product_readback_ab'
           $worker='src-tauri/src/native_recording_host_worker.rs'
           $base='5f91ecb05237275b5dfc49ebc47c14bf855a331b'
-          $parent=(git rev-parse HEAD^).Trim()
-          if($parent -cne $base){throw 'Unexpected exact public .58 source parent'}
+          git merge-base --is-ancestor $base HEAD
+          if($LASTEXITCODE -ne 0){throw 'Exact public .58 source is not an ancestor'}
           function Compare-One([string]$mode){
             $env:DKDS_PROOF_READBACK_ORDER=$mode
             $rows=@(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal $case -- --exact --nocapture --test-threads=1)
@@ -59,9 +59,14 @@ jobs:
             $prior=($a|Measure-Object reads -Sum).Sum/($a|Measure-Object decoded -Sum).Sum
             $current=($b|Measure-Object reads -Sum).Sum/($b|Measure-Object decoded -Sum).Sum
             if($prior -le 1.05 -or $current -ne 1){throw 'Expected reduction in actual frame readbacks missing'}
+            $oldRate=($a|Measure-Object rate -Average).Average
+            $newRate=($b|Measure-Object rate -Average).Average
+            $quality=if($fps -eq 15){13500}else{27000}
+            if($newRate -lt $quality -or $newRate -lt (0.95*$oldRate)){throw "Candidate decoded FPS too low: $oldRate/$newRate"}
+
             $oldRatio=($a|Measure-Object nanos -Sum).Sum/($a|Measure-Object media -Sum).Sum/100
             $newRatio=($b|Measure-Object nanos -Sum).Sum/($b|Measure-Object media -Sum).Sum/100
-            Write-Host "PRODUCT READBACK MATCHED PASS: fps=$fps oldReadbacksPerFrame=$prior newReadbacksPerFrame=$current readbackWallFractionBefore=$oldRatio readbackWallFractionAfter=$newRatio"
+            Write-Host "PRODUCT READBACK MATCHED PASS: fps=$fps oldReadbacksPerFrame=$prior newReadbacksPerFrame=$current readbackWallFractionBefore=$oldRatio readbackWallFractionAfter=$newRatio oldDecodeMilliFps=$oldRate newDecodeMilliFps=$newRate"
           }
           # Keep the resize/explicit pause and revoke controls that protect
           # old media and the exact owner after the early sample filter.
