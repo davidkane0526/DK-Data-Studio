@@ -50,7 +50,7 @@ const theme=read('src/styles/theme/contract.css');
 const componentAppearance=read('src/styles/theme/component-appearance.css');
 const dialogs=read('src/styles/presentation/dialogs.css');
 const connectivity=read('src/styles/presentation/connectivity.css');
-assert(theme.includes('--dkui-primary-shadow:')&&componentAppearance.includes('outline:2px solid color-mix(in srgb,var(--dkui-accent) 42%,transparent)')&&!componentAppearance.includes('outline:2px solid var(--dkui-focus)')&&!componentAppearance.includes('--dkds-ca-action-focus-shadow'),'Core accessibility focus must use a valid color outline; the box-shadow focus token must never be misused as outline-color.');
+assert(theme.includes('--dkui-primary-shadow:')&&componentAppearance.includes('outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkui-accent)))')&&read('src/styles/presentation/shell.css').includes('--dkui-focus:var(--dkui-accent);')&&!componentAppearance.includes('--dkds-ca-action-focus-shadow'),'Core accessibility focus uses the color-valued Theme focus slot and an accessible ring, never a shadow-valued outline-color.');
 assert(!dialogs.includes('.dkds-dialog-action.primary{')&&!dialogs.includes('footer button.primary{'),'Dialog presentation must not re-own primary button paint.');
 assert(!connectivity.includes('.lan-web-panel button.primary'),'Connectivity presentation must consume the shared primary Theme contract.');
 

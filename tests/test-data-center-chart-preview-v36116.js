@@ -124,6 +124,7 @@ const views={pageHtml:()=>'',attach:()=>({
   artifactRows=[];changed({type:'replace'});await Promise.resolve();await Promise.resolve();
   assert(purgeCalls>0,'Removing the last DataTable must purge the stale chart renderer.');
   assert(String(page.querySelector('#dcChart').innerHTML).includes('选择 DataTable'),'Empty Data Center must replace the old chart with an empty-state message.');
+  assert(!String(page.querySelector('#dcChartParams').innerHTML).includes('选择 DataTable'),'Empty state belongs only to the preview, not a second parameter row.');
   mounted.deactivate();
   console.log('v3.61.18 Data Center automatic chart preview + stale parameter repair passed.');
 })().catch(err=>{console.error(err?.stack||err);process.exit(2);});

@@ -45,10 +45,9 @@ assert(!pluginChrome.includes('.dkds-plugin-header-actions button {')&&!pluginCh
 assert(!shellCss.includes('body.dkds-modern-ui button:not(.primary):not(.strong):not(.danger):not(.dkds-split-caret),'),'Legacy global action-border clearing must stay removed.');
 assert(!shellCss.includes(':where(button,input,select,textarea):disabled{background:var(--dkui-disabled-surface)'),'Generic disabled paint must have one Theme/Component Appearance owner, not a Presentation duplicate.');
 
-// Disabled actions keep the same component shape/material instead of turning
-// into a differently filled capsule. Pulse supplies spacing only; no private
-// visual state is introduced for Remove.
-assert(componentCss.includes('[data-dkds-component-identity="toolbarAction"]:disabled{background:var(--dkds-ca-action-surface)'),'Disabled ToolbarAction must retain its canonical surface.');
+// Disabled controls retain canonical ownership and geometry but consume the
+// dedicated semantic disabled fill/text, with no enabled-looking relief.
+assert(componentCss.includes('[data-dkds-component-identity="toolbarAction"]:is(:disabled,[aria-disabled="true"],.disabled)')&&componentCss.includes('background:var(--dkui-disabled-surface);color:var(--dkui-disabled-text)'),'Disabled ToolbarAction must consume canonical semantic disabled state.');
 assert(unitLayoutSpec.includes("'file-toolbar':Object.freeze({display:'flex',gapPx:7,marginTopPx:9")&&!pulseCss.includes('margin-top:9px;'),'Pulse file action row spacing must be preserved by the canonical file-toolbar Unit recipe, not duplicated by plugin CSS.');
 
 // Resonance PRIME panels are already PortableView surfaces; the plugin must not

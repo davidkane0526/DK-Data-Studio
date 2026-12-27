@@ -38,7 +38,7 @@ html[data-dkds-host="mobile"].react-native-client body.dkds-modern-ui .dkds-spli
   line-height:1;
   border-radius:7px 7px 0 0;
 }
-:root{
+:root,.dkds-theme-gallery-mode{
   --dkui-canvas:#eef4fb;
   --dkui-surface:#fbfcfe;
   --dkui-surface-soft:#f6f9fd;
@@ -84,7 +84,7 @@ html[data-dkds-host="mobile"].react-native-client body.dkds-modern-ui .dkds-spli
   --dkui-selection-bg:var(--dkui-selection-surface);
   --dkui-marker-selected-stroke:#172033;
   --dkui-marker-selected-halo:rgba(23,32,51,.34);
-  --dkui-focus:0 0 0 3px rgba(9,107,250,.14);
+  --dkui-focus:var(--dkui-accent);
   --dkui-shadow-1:0 1px 0 rgba(255,255,255,.96) inset,0 -1px 0 rgba(180,202,230,.20) inset,0 3px 8px rgba(91,119,159,.055),0 9px 20px rgba(91,119,159,.065);
   --dkui-shadow-2:0 1px 0 rgba(255,255,255,.98) inset,0 -1px 0 rgba(180,202,230,.24) inset,0 5px 12px rgba(91,119,159,.075),0 15px 32px rgba(91,119,159,.11);
   --dkui-shadow-float:0 1px 0 rgba(255,255,255,.98) inset,0 8px 20px rgba(70,99,139,.10),0 24px 54px rgba(70,99,139,.16);
@@ -184,7 +184,7 @@ body.dkds-modern-ui .workspace-commandbar,
 body.dkds-modern-ui .context-commandbar,
 body.dkds-modern-ui .plugin-context-toolbar{color:var(--text-primary)}
 body.dkds-modern-ui *{scrollbar-color:var(--dkui-scrollbar) transparent}
-html[data-dkds-theme="dark"]{
+html[data-dkds-theme="dark"],.dkds-theme-gallery-mode[data-gallery-mode="dark"]{
     --dkui-canvas:#151922;
     --dkui-surface:#1d232e;
     --dkui-surface-soft:#202733;

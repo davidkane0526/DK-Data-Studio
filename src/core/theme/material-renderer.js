@@ -26,10 +26,10 @@
   });
   const recipePolicy=()=>Object.freeze({...(globalThis.DKDSTheme?.recipePolicy?.()||{})});
   const materialContextOf=el=>Semantic.materialContextOf?.(el)||'';
-  const resolvedMaterialTokens=(role,context)=>{const profile=globalThis.DKDSTheme?.preview?.()||{},contract=globalThis.DKDSThemeContract;return contract?.resolveMaterialContext?.(profile.material||{},role,context)||Object.freeze({});};
-  function applyMaterialContextTokens(el,role,context){if(!el?.style)return;for(const cssVar of Object.values(MATERIAL_CONTEXT_VAR_MAP))removeMaterialToken(el,cssVar);const values=resolvedMaterialTokens(role,context);for(const [key,cssVar] of Object.entries(MATERIAL_CONTEXT_VAR_MAP)){const value=values?.[key];if(value!==undefined&&value!=='')materialToken(el,cssVar,String(value));}if(context){setData(el,'dkdsMaterialContext',context);if(!el.dataset.dkdsMaterialContextOwner)setData(el,'dkdsMaterialContextOwner','core-runtime');}else if(el.dataset.dkdsMaterialContextOwner==='core-runtime'){delete el.dataset.dkdsMaterialContext;delete el.dataset.dkdsMaterialContextOwner;}return values;}
+  const resolvedMaterialTokens=(el,role,context)=>{const profile=globalThis.DKDSTheme?.previewForElement?.(el)||globalThis.DKDSTheme?.preview?.()||{},contract=globalThis.DKDSThemeContract;return contract?.resolveMaterialContext?.(profile.material||{},role,context)||Object.freeze({});};
+  function applyMaterialContextTokens(el,role,context){if(!el?.style)return;for(const cssVar of Object.values(MATERIAL_CONTEXT_VAR_MAP))removeMaterialToken(el,cssVar);const values=resolvedMaterialTokens(el,role,context);for(const [key,cssVar] of Object.entries(MATERIAL_CONTEXT_VAR_MAP)){const value=values?.[key];if(value!==undefined&&value!=='')materialToken(el,cssVar,String(value));}if(context){setData(el,'dkdsMaterialContext',context);if(!el.dataset.dkdsMaterialContextOwner)setData(el,'dkdsMaterialContextOwner','core-runtime');}else if(el.dataset.dkdsMaterialContextOwner==='core-runtime'){delete el.dataset.dkdsMaterialContext;delete el.dataset.dkdsMaterialContextOwner;}return values;}
   const LIQUID_ROLES=new Set(['popover','floating']);
-  const recipeOf=el=>{const role=roleOf(el);if(!role)return '';const explicit=String(el?.dataset?.dkdsMaterialRecipe||'').trim();if(explicit&&el?.dataset?.dkdsMaterialRecipeOwner!=='core-runtime')return explicit;const context=materialContextOf(el);return String(globalThis.DKDSTheme?.recipeFor?.(role,context)||recipePolicy()[role]||explicit||'').trim();};
+  const recipeOf=el=>{const role=roleOf(el);if(!role)return '';const explicit=String(el?.dataset?.dkdsMaterialRecipe||'').trim();if(explicit&&el?.dataset?.dkdsMaterialRecipeOwner!=='core-runtime')return explicit;const context=materialContextOf(el);return String((globalThis.DKDSTheme?.recipeForElement?.(el,role,context)??(globalThis.DKDSTheme?.recipeFor?.(role,context)||recipePolicy()[role]))||explicit||'').trim();};
   const roleOf=el=>String(getComputedStyle(el).getPropertyValue('--dkds-material-role')||'').trim().replace(/["']/g,'');
   const prop=(style,name)=>String(style?.getPropertyValue?.(name)||'').trim();
   const backdropOf=style=>String(style?.backdropFilter||style?.webkitBackdropFilter||prop(style,'backdrop-filter')||prop(style,'-webkit-backdrop-filter')||'').trim();
@@ -60,7 +60,7 @@
   function inferRecipe(el,role){
     if(!role)return '';
     if(role==='control'&&el.matches?.(INTEGRATED_CHILD_SELECTOR))return '';
-    const context=materialContextOf(el);return globalThis.DKDSTheme?.recipeFor?.(role,context)||recipePolicy()[role]||'';
+    const context=materialContextOf(el);return (globalThis.DKDSTheme?.recipeForElement?.(el,role,context)??(globalThis.DKDSTheme?.recipeFor?.(role,context)||recipePolicy()[role]))||'';
   }
   const hasClass=(el,cls)=>!!el?.classList?.contains?.(cls);
   const addClass=(el,cls)=>{if(!hasClass(el,cls)){el.classList.add(cls);return true;}return false;};

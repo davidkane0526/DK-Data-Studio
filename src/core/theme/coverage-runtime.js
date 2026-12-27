@@ -4,6 +4,7 @@
   const Contract=window.DKDSThemeCoverageContract;
   const Semantic=window.DKDSSemanticUI;
   if(!Contract||!Semantic)throw new Error('Theme Coverage requires ThemeCoverageContract and DKDSSemanticUI.');
+  let latestReport=null;
   const ROLE_AREAS=Object.freeze(Semantic.materialAreas().map(row=>Object.freeze(row)));
   const roleOf=el=>String(getComputedStyle(el).getPropertyValue('--dkds-material-role')||'').trim().replace(/["']/g,'');
   const OK_RENDER=new Set(['REAL_MATERIAL','MATERIAL_DISABLED','MATERIAL_SEMANTIC_OVERRIDE','MATERIAL_CHROME_OWNED','MATERIAL_PARENT_OWNED']);
@@ -44,9 +45,9 @@
   function appearanceCoverage(){
     const runtime=window.DKDSThemeComponentAppearance;
     const report=runtime?.scan?.()||{version:'0.0.0',rows:[],authored:[],summary:{components:0,present:0,managed:0,identityErrors:0,authoredUnused:0,ok:false}};
-    const consumption=runtime?.consumption?.()||{components:{},semantic:{},scientific:{mode:'fallback-only',precedence:[]}};
-    const semantic=Object.freeze(Object.entries(consumption.semantic||{}).map(([name,token])=>Object.freeze({name,token,status:token?'MANAGED':'UNMANAGED'})));
-    const interaction=Object.freeze(['idle','hover','active','selected','disabled'].map(state=>Object.freeze({state,status:'MANAGED'})));
+    const consumption=report.consumption||runtime?.consumption?.()||{components:{},semantic:{},scientific:{mode:'fallback-only',precedence:[]}};
+    const semantic=consumption.semanticEvidence||Object.freeze([]);
+    const interaction=report.interaction||Object.freeze([]);
     return Object.freeze({...report,consumption,semantic,interaction});
   }
   function scan(){
@@ -55,11 +56,13 @@
     const brokenMaterial=present.reduce((n,x)=>n+x.brokenMaterial,0),recipeMissing=present.reduce((n,x)=>n+x.recipeMissing,0),occludedMaterial=present.reduce((n,x)=>n+x.occludedMaterial,0),realMaterial=present.reduce((n,x)=>n+x.realMaterial,0);
     const rendererCapabilities=window.DKDSTheme?.rendererCapabilities?.()||null,appearanceOk=appearance.summary?.ok===true,authoredUnused=Number(appearance.summary?.authoredUnused||0),identityErrors=Number(appearance.summary?.identityErrors||0);
     const materialSummary=Object.freeze({total:core.length,present:present.length,notPresent,managed,partial,unmanaged,roleMismatch,recipeMissing,status:partial||unmanaged||roleMismatch||recipeMissing?'PARTIAL':'MANAGED'});
-    const componentSummary=Object.freeze({total:Number(appearance.summary?.components||0),present:Number(appearance.summary?.present||0),managed:Number(appearance.summary?.managed||0),wrongIdentity:identityErrors,authoredUnused,status:appearanceOk?'MANAGED':'PARTIAL'});
-    const stateSummary=Object.freeze({total:appearance.interaction?.length||0,managed:(appearance.interaction||[]).filter(x=>x.status==='MANAGED').length,status:'MANAGED'});
-    const semanticColorSummary=Object.freeze({total:appearance.semantic?.length||0,managed:(appearance.semantic||[]).filter(x=>x.status==='MANAGED').length,status:(appearance.semantic||[]).every(x=>x.status==='MANAGED')?'MANAGED':'PARTIAL'});
+    const componentSummary=Object.freeze({total:Number(appearance.summary?.components||0),present:Number(appearance.summary?.present||0),managed:Number(appearance.summary?.managed||0),wrongIdentity:identityErrors,authoredUnused,tokenDisconnected:Number(appearance.summary?.tokenDisconnected||0),status:appearanceOk?'MANAGED':'PARTIAL'});
+    const stateSummary=Object.freeze({total:appearance.interaction?.length||0,managed:(appearance.interaction||[]).filter(x=>x.status==='MANAGED').length,notObserved:(appearance.interaction||[]).filter(x=>x.status==='NOT_OBSERVED').length,status:(appearance.interaction||[]).some(x=>x.status==='TOKEN_NOT_CONSUMED')?'PARTIAL':(appearance.interaction||[]).every(x=>x.status==='MANAGED')?'MANAGED':'NOT_OBSERVED'});
+    const semanticColorSummary=Object.freeze({total:appearance.semantic?.length||0,managed:(appearance.semantic||[]).filter(x=>x.status==='MANAGED').length,status:(appearance.semantic||[]).some(x=>x.status==='AUTHORED_BUT_UNUSED')?'PARTIAL':'MAPPED_NOT_OBSERVED'});
     const ok=partial===0&&unmanaged===0&&roleMismatch===0&&brokenMaterial===0&&occludedMaterial===0&&appearanceOk&&authoredUnused===0&&identityErrors===0&&contrast.issues.length===0&&issues.length===0;
-    return Object.freeze({version:VERSION,contractVersion:window.DKDSTheme?.contractVersion||'0.0.0',profile:window.DKDSTheme?.profile?.()||'builtin.default',mode:window.DKDSTheme?.current?.()||'light',rendererCapabilities,core:Object.freeze(core),appearance,contrast,plugins:Object.freeze({issues:Object.freeze(issues),summary:Contract.summarize(issues)}),coverage:Object.freeze({material:materialSummary,appearance:componentSummary,components:componentSummary,state:stateSummary,semanticColor:semanticColorSummary}),summary:Object.freeze({areas:present.length,totalAreas:core.length,notPresentAreas:notPresent,managed,partial,unmanaged,roleMismatch,recipeMissing,realMaterial,brokenMaterial,occludedMaterial,componentTypes:componentSummary.total,presentComponentTypes:componentSummary.present,managedComponents:componentSummary.managed,wrongComponentIdentity:identityErrors,authoredUnused,appearanceOk,lowContrastControls:contrast.issues.length,pluginIssues:issues.length,rendererOk:brokenMaterial===0&&occludedMaterial===0,ok})});
+    const report=Object.freeze({version:VERSION,themeRevision:window.DKDSTheme?.revision?.()??null,contractVersion:window.DKDSTheme?.contractVersion||'0.0.0',profile:window.DKDSTheme?.profile?.()||'builtin.default',mode:window.DKDSTheme?.current?.()||'light',rendererCapabilities,core:Object.freeze(core),appearance,contrast,plugins:Object.freeze({issues:Object.freeze(issues),summary:Contract.summarize(issues)}),coverage:Object.freeze({material:materialSummary,appearance:componentSummary,components:componentSummary,state:stateSummary,semanticColor:semanticColorSummary}),summary:Object.freeze({areas:present.length,totalAreas:core.length,notPresentAreas:notPresent,managed,partial,unmanaged,roleMismatch,recipeMissing,realMaterial,brokenMaterial,occludedMaterial,componentTypes:componentSummary.total,presentComponentTypes:componentSummary.present,managedComponents:componentSummary.managed,wrongComponentIdentity:identityErrors,authoredUnused,tokenDisconnected:componentSummary.tokenDisconnected,appearanceOk,lowContrastControls:contrast.issues.length,pluginIssues:issues.length,rendererOk:brokenMaterial===0&&occludedMaterial===0,ok})});
+    latestReport=report;return report;
   }
-  window.DKDSThemeCoverage=Object.freeze({version:VERSION,areas:()=>ROLE_AREAS.map(x=>({...x})),scan,contrast:controlContrast,appearance:appearanceCoverage,auditPluginStyles:pluginStyleIssues});
+  function latest(){const theme=window.DKDSTheme,row=latestReport;return row&&row.profile===theme?.profile?.()&&row.mode===theme?.current?.()&&row.themeRevision===(theme?.revision?.()??null)?row:null;}
+  window.DKDSThemeCoverage=Object.freeze({version:VERSION,areas:()=>ROLE_AREAS.map(x=>({...x})),scan,latest,contrast:controlContrast,appearance:appearanceCoverage,auditPluginStyles:pluginStyleIssues});
 })();

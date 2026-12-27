@@ -49,12 +49,17 @@
   function themeProfileControls(plugin,titleId){
     if(pluginTypeMeta(plugin).id!=='theme')return '';
     if(!plugin.active)return '<div class="plugin-theme-profile-block is-disabled"><strong>主题配置</strong><span>启用插件后可选择主题。</span></div>';
-    const profiles=themeProfilesFor(plugin.id),current=String(window.DKDSTheme?.profile?.()||'builtin.default'),coverage=window.DKDSTheme?.coverage?.()?.summary||null;
+    const theme=window.DKDSTheme,profiles=themeProfilesFor(plugin.id),current=String(theme?.profile?.()||'builtin.default');
     if(!profiles.length)return '<div class="plugin-theme-profile-block is-empty"><strong>主题配置</strong><span>插件已启用，但尚未注册 Theme Profile。</span></div>';
-    const selected=profiles.some(row=>row.id===current)?current:profiles[0].id;
+    const currentOwned=profiles.some(row=>row.id===current),selected=currentOwned?current:profiles[0].id;
     const options=profiles.map(row=>`<option value="${escapeHtml(row.id)}" ${row.id===selected?'selected':''}>${escapeHtml(row.label||row.id)}${row.id===current?' · 当前':''}</option>`).join('');
-    const coverageText=coverage?` · Coverage ${coverage.managed}/${coverage.areas}${coverage.pluginIssues?` · 警告 ${coverage.pluginIssues}`:''}`:'';
-    return `<div class="plugin-theme-profile-block"><div><strong id="${titleId}-theme">主题配置</strong><span>${profiles.length} 个 Profile · ${current.startsWith(plugin.id+':')?'当前由此插件提供':'当前未使用'}${coverageText}</span></div><div class="plugin-theme-profile-actions"><select class="plugin-theme-profile-select" aria-labelledby="${titleId}-theme ${titleId}">${options}</select><button class="plugin-theme-activate-btn" type="button" ${selected===current?'disabled':''}>${selected===current?'当前主题':'应用主题'}</button><button class="plugin-theme-settings-btn" type="button" ${profiles.find(row=>row.id===selected)?.settings?'':'disabled'}>参数</button><button class="plugin-theme-gallery-btn" type="button">主题测试</button></div></div>`;
+    // Show a real recent diagnostic report only for the active profile and mode.
+    // Drawing plugin cards never runs another whole-page coverage scan.
+    const report=currentOwned?window.DKDSThemeCoverage?.latest?.():null;
+    const coverage=report?.profile===current&&report?.mode===theme.current?.()?report.summary:null;
+    const measured=coverage&&Number.isSafeInteger(coverage.managed)&&Number.isSafeInteger(coverage.areas)&&coverage.managed>=0&&coverage.areas>0&&coverage.managed<=coverage.areas;
+    const coverageText=measured?` · 覆盖 ${coverage.managed}/${coverage.areas}${Number.isSafeInteger(coverage.pluginIssues)&&coverage.pluginIssues>0?` · 警告 ${coverage.pluginIssues}`:''}${Number.isSafeInteger(coverage.tokenDisconnected)&&coverage.tokenDisconnected>0?` · 样式未生效 ${coverage.tokenDisconnected}`:''}`:'';
+    return `<div class="plugin-theme-profile-block"><div><strong id="${titleId}-theme">主题配置</strong><span>${profiles.length} 个 Profile · ${currentOwned?'当前由此插件提供':'当前未使用'}${coverageText}</span></div><div class="plugin-theme-profile-actions"><select class="plugin-theme-profile-select" aria-labelledby="${titleId}-theme ${titleId}">${options}</select><button class="plugin-theme-activate-btn" type="button" ${selected===current?'disabled':''}>${selected===current?'当前主题':'应用主题'}</button><button class="plugin-theme-settings-btn" type="button" ${profiles.find(row=>row.id===selected)?.settings?'':'disabled'}>参数</button><button class="plugin-theme-gallery-btn" type="button">主题测试</button></div></div>`;
   }
 
   function algorithmVersionControls(plugin){
@@ -299,7 +304,7 @@
     const rows=[['全部插件',total,'all'],['显示',`${visible.length} / ${total}`,'visible'],['已启用',active],['已停用',disabled],['主题',themes],['本地插件',local],['内置更新',overrides],['错误',errors]];
     const host=$('#pluginManagerSummary');
     if(!host)return;
-    host.innerHTML=rows.map(([label,value,kind])=>{const error=label==='错误'&&value;const refresh=kind==='all'?'<button id="pluginManagerSummaryRefreshBtn" class="plugin-manager-summary-refresh" type="button" aria-label="刷新插件目录" data-dkds-tooltip="刷新插件目录">↻</button>':'';return `<div class="plugin-manager-stat ${error?'has-error':''}"${error?' data-dkds-material-state="error"':''}><div class="plugin-manager-stat-head"><span>${escapeHtml(label)}</span>${refresh}</div><strong>${escapeHtml(value)}</strong></div>`;}).join('');
+    host.innerHTML=rows.map(([label,value,kind])=>{const error=label==='错误'&&value;const refresh=kind==='all'?'<button id="pluginManagerSummaryRefreshBtn" class="plugin-manager-summary-refresh" type="button" aria-label="刷新插件目录" data-dkds-tooltip="刷新插件目录"><svg class="plugin-manager-summary-refresh-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.25 7.25A5.25 5.25 0 1 0 12.2 11.6M13.25 3.5v3.75H9.5"></path></svg></button>':'';return `<div class="plugin-manager-stat ${error?'has-error':''}"${error?' data-dkds-material-state="error"':''}><div class="plugin-manager-stat-head"><span>${escapeHtml(label)}</span>${refresh}</div><strong>${escapeHtml(value)}</strong></div>`;}).join('');
     const refresh=$('#pluginManagerSummaryRefreshBtn');if(refresh)refresh.onclick=()=>void refreshManager();
   }
 

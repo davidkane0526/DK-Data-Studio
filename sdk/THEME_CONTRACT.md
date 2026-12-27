@@ -92,6 +92,8 @@ borderActive
 indicator
 ```
 
+Momentary pointer press uses the existing `surfaceActive`, `textActive`, `borderActive` and `shadowActive` slots (subject to the selected/latched state priority and fused composition rules). It is reported separately as `pressed` in diagnostics; no new slot or package migration is required. Native/ARIA-disabled controls use `disabledSurface` and `disabledText`; keyboard focus uses the color-valued `focus` token and remains visible on the actual or shared in-bounds owner. Core strengthens translucent focus colors or picks a contrasting neutral when the authored focus hue cannot provide 3:1 contrast against the resolved role backdrop; readable authored colors are retained. A disabled state intentionally carries no ordinary component relief.
+
 Theme Gallery and real application UI use the same Core resolver. For example, the real Curve Inspector header and the Gallery Inspector Header both resolve to `appearance.components.inspectorHeader.*`.
 
 
@@ -221,6 +223,8 @@ Representative error states include `UNMANAGED_COMPONENT_APPEARANCE`, `WRONG_COM
 - Component / Appearance
 - State
 - Semantic Color
+
+Theme Component Coverage distinguishes a declared slot from an actual read. `MAPPED_NOT_OBSERVED` means a Core stylesheet references the token but its state/role/context has not been observed; it is not a pass. `CONSUMED` is a matching observed computed paint, `RECIPE_INPUT_MATCH` a matching optical renderer input, and `COMPOSITION_OWNED` an explicit nested/semantic composition rule with a reason. `TOKEN_NOT_CONSUMED` identifies an observed mismatching paint; `AUTHORED_BUT_UNUSED` identifies a declaration without a Core CSS read path. Unseen, unsupported or unresolvable paints are not reported as consumed. Coverage records the observed state; the inspector does not rewrite the user's theme or artificially simulate a state in production. A Gallery preview binds to its own profile/mode and only compares like-for-like semantic contexts with actual UI.
 
 Material areas use explicit states such as `NOT_PRESENT`, `MANAGED`, `PARTIAL`, `UNMANAGED`, and `ROLE_MISMATCH`. A role that is genuinely absent from the current page does not count as a failure. Existing UI that is present but unmanaged does.
 

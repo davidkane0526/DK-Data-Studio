@@ -52,11 +52,8 @@ function installInterfaceIndex(){
     const title=en?'Interface settings':'界面管理';
     const mobile=globalThis.__DKDS_HOST_KIND__==='mobile';
     const supported=appearance?.canEdit;
-    const options={title,description:supported?
-      (mobile&&appearance.supportsScale===false
-        ?(en?'Control density on this device. Scale stays at 100%.':'控件密度只在本机生效。缩放固定为 100%。')
-        :(en?'Adjust how the app looks on this device.':'调整此设备上的软件界面。'))
-      :(en?'Customize the layout and toolbars for this app.':'调整当前软件的布局、工具栏和状态栏。')};
+    const options={title,description:supported&&mobile&&appearance.supportsScale===false
+      ?(en?'Control density on this device. Scale stays at 100%.':'控件密度只在本机生效。缩放固定为 100%。'):''};
     const overlay=supported?appearance.open(options):directory.open({...options,form:{profile:true,fields:[],submit(){}}});
     active=overlay;
     overlay.addEventListener('dkds:settings-closed',()=>{if(active===overlay)active=null;},{once:true});

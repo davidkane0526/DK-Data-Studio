@@ -25,6 +25,9 @@ assert(runtime.includes('spec.themeProviders')&&runtime.includes("'theme-provide
 assert(runtime.includes('spec.styleSources')&&runtime.includes('loadInlineStyle(row.css'), 'dedicated built-in TOPs must load manifest.styles through the Core plugin style layer');
 
 const material=read('src/styles/theme/material-renderer.css');
+const topWindowStyle=read('src/plugin-window/style.css');
+assert(!/\.analysis-page-body\s*\{[^}]*background(?:-color|-image)?\s*:/m.test(topWindowStyle),'Dedicated TOP body is layout only: do not mask its semantic MaterialSurface with a second opaque theme sheet.');
+assert(/\.analysis-page-body[^}]*\)\s*\{\s*background-color:transparent;background-image:none/.test(material),'Shared Material Renderer owns layout-only background transparency.');
 const semantic=read('src/core/theme/semantic-registry.js');
 const componentAppearance=read('src/styles/theme/component-appearance.css');
 assert(semantic.includes('.dkds-context-item')&&componentAppearance.includes('[data-dkds-component-identity="menuItem"]'),'Core context-menu rows must use canonical MenuItem Component Appearance while the menu surface alone owns popover material.');

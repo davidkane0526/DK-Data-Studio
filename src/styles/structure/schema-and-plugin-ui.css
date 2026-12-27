@@ -512,23 +512,34 @@ textarea:not(.dkds-field-control):not(.dkds-analysis-workbench *):not(.schema-pa
   flex-direction:column;
   gap:12px;
   padding:0 12px 34px;
+  container-type:inline-size;
+  container-name:dkds-plugin-manager;
 }
+/* The eight summary metrics are a fixed group. Use complete rows at the
+   actual available width rather than auto-fit's orphaned last card. */
 .plugin-manager-summary{
   display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(130px,1fr));
-  gap:10px;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+}
+@container dkds-plugin-manager (min-width:468px){
+  .plugin-manager-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@container dkds-plugin-manager (min-width:936px){
+  .plugin-manager-summary{grid-template-columns:repeat(8,minmax(0,1fr))}
 }
 .plugin-manager-stat{
-  min-height:74px;
+  min-height:62px;
   display:flex;
   flex-direction:column;
   justify-content:center;
   gap:4px;
-  padding:12px 14px;
+  padding:9px 10px;
 }
 .plugin-manager-stat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .plugin-manager-stat span{font-size:var(--plugin-font-meta,11px)}
-.plugin-manager-summary-refresh{width:24px;min-width:24px;height:24px;min-height:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:15px;line-height:1}
+.plugin-manager-summary-refresh{width:24px;min-width:24px;height:24px;min-height:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;line-height:1}
+.plugin-manager-summary-refresh-icon{width:15px;height:15px;flex-shrink:0}
 .plugin-manager-stat strong{font-size:22px;line-height:1;font-variant-numeric:tabular-nums}
 .plugin-manager-toolbar-card{
   --dkds-plugin-manager-toolbar-action-height:34px;
@@ -757,7 +768,6 @@ textarea:not(.dkds-field-control):not(.dkds-analysis-workbench *):not(.schema-pa
   .plugin-manager-action-group>button{flex:1 1 auto}
   }
 @media(max-width:760px){
-  .plugin-manager-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
   .plugin-manager-filter-group{grid-template-columns:repeat(2,minmax(0,1fr))}
   .plugin-manager-search-wrap{grid-column:1/-1}
   .plugin-manager-filter-group>label{display:grid;grid-template-columns:auto minmax(0,1fr);min-width:0}

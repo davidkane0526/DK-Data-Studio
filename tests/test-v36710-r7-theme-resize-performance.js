@@ -32,7 +32,7 @@ assert(themeRuntime.includes('function commitProfile(key,{emit=true,detail={}}={
 assert(themeRuntime.includes("commitProfile(profile.id,{detail:{restored:true}})")&&!themeRuntime.includes("activeProfile=profile.id;applyProfileTokens(current);try{globalThis.dispatchEvent(new CustomEvent('dkds:theme-profile-changed'"),
   'R7I saved Theme-provider restoration must not retain the old unsynchronized token/event path that produced startup overlap.');
 
-assert(appearance.includes("function variantDelta(baseRow={},resolvedRow={},variant='')")&&appearance.includes('const variantRow=variantDelta(baseRow,row,variant)')&&appearance.includes('resolved.baseRow?.[slot]')&&appearance.includes('resolved.variantRow?.[slot]'),
+assert(appearance.includes("function variantDelta(baseRow={},resolvedRow={},variant='',globalVariant={})")&&appearance.includes('const variantRow=variantDelta(baseRow,row,variant,appearance.components?.[id]?.variants?.[variant])')&&appearance.includes('resolved.baseRow?.[slot]')&&appearance.includes('resolved.variantRow?.[slot]'),
   'R7 Component Appearance must derive variant CSS variables from the final Theme Contract composition delta so role/context precedence is preserved without copying the base row into every variant.');
 assert(!appearance.includes('function variantOverrides(profile,id,variant,context,role)'),
   'R7 must not manually reconstruct Theme variant precedence outside ThemeContract.resolveComponentAppearance.');

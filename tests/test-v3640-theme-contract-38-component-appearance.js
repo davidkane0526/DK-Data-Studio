@@ -122,7 +122,7 @@ assert(componentCss.includes('var(--dkui-component-tree-row-variant-selected-sha
 assert(componentCss.includes(':has(>.dkds-list>.dkds-list-item:focus-visible)'));
 assert(read('src/core/ui/parts-runtime.js').includes("className:'dkds-tree-leaf dkds-tree-row'"));
 assert(dts.includes("'treeRow'"));
-assert(gallery.includes('Tree Row')&&gallery.includes('treeAppearance'));
+assert(gallery.includes('Tree Row')&&gallery.includes('DKDSThemeComponentAppearance?.assign?.(root')&&gallery.includes('data-gallery-profile'));
 console.log('Optional TreeRow explicit light/dark paint, cleanup, direct-state and legacy fallback contract: passed');
 
 // Optional independent role depth and existing chrome/chip slots are
@@ -215,3 +215,43 @@ contrastMode='light';applyContrast();assert(!action.values.has('--dkui-component
 assert(componentCss.includes('--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-idle,#fff)'));
 assert(componentCss.includes('--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-selected,#fff)'));
 console.log('Dark adaptive contrast preserves authored readable text; literal alpha and black/white fallback passed');
+
+// Diagnostic sentinels deliberately separate authored, CSS-mapped and
+// actually rendered values. A schema-valid slot must not be declared consumed
+// merely because assignment produced an inline CSS custom property.
+const inspectorProfile=Theme.validateProfile({modes:{light:{tokens:{focus:'rgba(20,30,40,.05)',canvas:'#ffffff'},appearance:{components:{toolbarAction:{surface:'#FF96D1',surfaceHover:'#5ACDDD',text:'#29102A',textSoft:'#778899',border:'#C5007E',radius:7,shadow:'none',variants:{primary:{surface:'#AA77CC',shadow:'2px 2px 0 #304ED4'}},contexts:{grouped:{surface:'#FF96D1'}}}}}},dark:{tokens:{focus:'#8DFF26',canvas:'#21162D'},appearance:{components:{toolbarAction:{surface:'#6D1451',surfaceHover:'#00566A',surfaceActive:'#773700',text:'#FFE3F6',textActive:'#FFF2CD',border:'#FF77CA',radius:7,shadow:'none'}}}}}});
+const resolvedInspector=Theme.resolveProfile(inspectorProfile,'light').appearance;
+const tracing=Theme.resolveComponentAppearanceTrace(resolvedInspector,'toolbarAction',{variant:'primary',context:'grouped',role:'surface'});
+assert.equal(tracing.values.surface,'#FF96D1');
+assert.equal(tracing.paths.surface,'appearance.components.toolbarAction.contexts.grouped.surface');
+assert.equal(tracing.paths.shadow,'appearance.components.toolbarAction.variants.primary.shadow');
+assert.deepEqual(tracing.values,Theme.resolveComponentAppearance(resolvedInspector,'toolbarAction',{variant:'primary',context:'grouped',role:'surface'}));
+const tokenValues=new Map(),computedValues=new Map([['background-color','rgb(109, 20, 81)'],['color','rgb(255, 227, 246)'],['border-top-color','rgb(255, 119, 202)'],['border-top-left-radius','7px'],['box-shadow','none']]);
+const probe={id:'fixture-inspector-action',dataset:{dkdsComponentIdentity:'toolbarAction'},style:{get length(){return tokenValues.size;},item:i=>[...tokenValues.keys()][i],getPropertyValue:k=>tokenValues.get(k)||''},matches:selector=>selector==='[data-dkds-component-identity]',closest:()=>null,getClientRects:()=>[{}],querySelectorAll:()=>[]};
+const styleRule={selectorText:'[data-dkds-component-identity="toolbarAction"]',style:{length:1,item:()=> 'background',getPropertyValue:()=> 'var(--dkui-component-toolbar-action-surface)',cssText:'background:var(--dkui-component-toolbar-action-surface); border-radius:var(--dkui-component-toolbar-action-radius);'}};
+const coreImport={href:'https://fixture.local/src/styles/theme/component-appearance.css',cssRules:[styleRule]};
+const coreSheet={href:'https://fixture.local/src/core.css',cssRules:[{styleSheet:coreImport}]};
+let diagnosticMode='dark',fixtureState='idle',fixtureVariant='';
+const diagnosticSandbox={...sandbox,document:{readyState:'loading',addEventListener(){},styleSheets:[coreSheet],querySelectorAll(){return [probe];}},getComputedStyle:()=>({getPropertyValue:key=>computedValues.get(key)||tokenValues.get(key)||''}),DKDSTheme:{preview:()=>({...Theme.resolveProfile(inspectorProfile,diagnosticMode),id:'fixture.inspector',mode:diagnosticMode}),previewForElement:()=>({...Theme.resolveProfile(inspectorProfile,diagnosticMode),id:'fixture.inspector',mode:diagnosticMode})},DKDSSemanticUI:{components:()=>[{id:'toolbarAction',label:'Toolbar Action',selector:'button',expectedRole:''}],resolveComponent:el=>el===probe?{id:'toolbarAction',target:probe,definition:{label:'Toolbar Action',expectedRole:''}}:null,selectorDefinition:()=>({id:'toolbarAction'}),stateOf:()=>fixtureState,variantOf:()=>fixtureVariant,componentContextOf:()=> 'grouped',nearestMaterialRole:()=> 'surface',nearestMaterialContext:()=> 'panel',assign(){}},DKDSStyleGate:{KINDS:{CONFIG_TOKEN:'token'},setToken:(_el,k,v)=>tokenValues.set(k,v),remove:(_el,k)=>tokenValues.delete(k)}};
+diagnosticSandbox.window=diagnosticSandbox;
+vm.runInNewContext(components,diagnosticSandbox);
+const inspector=diagnosticSandbox.DKDSThemeComponentAppearance;
+inspector.assign(probe,{syncSemantic:false});
+const observed=()=>inspector.inspect(probe).paint;
+assert(observed().some(row=>row.kind==='surface'&&row.status==='CONSUMED'));
+assert.equal(inspector.consumption().components.toolbarAction.slots.radius.status,'MAPPED','CSSOM shorthand is a real read path');
+const scan=inspector.scan();
+assert(scan.authored.some(row=>row.slot==='surfaceHover'&&row.status==='AUTHORED_BUT_UNUSED'),'valid but unwired slot is not automatically consumed');
+assert(scan.interaction.some(row=>row.state==='pressed'&&row.status==='NOT_OBSERVED'));
+computedValues.set('background-color','rgb(18, 52, 86)');
+const disconnected=inspector.inspect(probe).paint.find(row=>row.kind==='surface');
+assert.equal(disconnected.status,'TOKEN_NOT_CONSUMED');assert.equal(disconnected.expected,'#6D1451');assert.equal(disconnected.sourcePath,'appearance.components.toolbarAction.surface');
+assert.equal(inspector.scan().summary.tokenDisconnected,1);
+diagnosticMode='light';fixtureVariant='primary';inspector.assign(probe,{syncSemantic:false});
+assert.equal(tokenValues.get('--dkui-component-toolbar-action-variant-primary-surface'),'#FF96D1','global primary token is replaced by final grouped override even when it equals base');
+assert.equal(tokenValues.get('--dkui-component-toolbar-action-variant-primary-shadow'),'2px 2px 0 #304ED4');
+assert.notEqual(tokenValues.get('--dkui-component-focus-ring'),'rgba(20,30,40,.05)','old nearly invisible focus halo becomes an accessible ring');
+diagnosticMode='dark';fixtureVariant='';inspector.assign(probe,{syncSemantic:false});
+assert.equal(tokenValues.get('--dkui-component-focus-ring'),'#8DFF26','readable authored diagnostic focus token remains exact');
+assert(!tokenValues.has('--dkui-component-toolbar-action-variant-primary-shadow'),'variant cleanup is exact after mode/profile switch');
+console.log('Control Inspector sentinels: actual paint evidence, CSSOM import/shorthand mapping, unobserved state, mismatch, contextual variant and focus regression passed.');
