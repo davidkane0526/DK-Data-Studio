@@ -766,6 +766,8 @@ Declare `io` to use `ctx.io.capture`. Call `support()` for screenshot and record
 - `startRecording(onEnd, {frameRate?, videoBitsPerSecond?, directory?})` defaults to 30 fps and 4 Mbps. Start from a user action so browsers can display the source picker. It resolves to `false` when a recording is starting, active, or saving. The optional callback receives `(result, error)` when the recording ends, including when a browser ends screen sharing.
 - `recording()` reports the current `state` and `elapsedMs`, excluding paused time. `pauseRecording()` and `resumeRecording()` return whether the operation was applied. `stopRecording()` saves the file. `stopRecording({discard:true})` ends without writing a file and returns `null`.
 
+On Windows, Tauri native MP4 uses the initial window size. A change of capture dimensions ends the clip and saves any frames already recorded. The completion callback receives a normal committed result with `stopReason: "window-resized"`. Start a new recording to capture the new size. A window resize does not grant access to a different target.
+
 Electron captures the calling application window. Web browsers offer their own source picker. Android saves screenshots through the native host and reports that recording is available through the operating system.
 
 ### Core Dialog Runtime

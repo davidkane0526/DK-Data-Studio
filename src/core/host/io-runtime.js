@@ -517,7 +517,8 @@
       // A committed file remains saved even if querying its full display
       // path failed. Never invent a path or treat this as an unsaved file.
       session.resolve({committed:true,path:typeof reply.path==='string'?reply.path:null,
-        name:typeof reply.name==='string'?reply.name:null,cleanupError:reply.cleanupError||null});
+        name:typeof reply.name==='string'?reply.name:null,cleanupError:reply.cleanupError||null,
+        ...(reply.stopReason==='window-resized'?{stopReason:'window-resized'}:{})});
     }else session.resolve(null);
   }
   function applyNativeStatus(session,reply){
