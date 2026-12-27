@@ -24,7 +24,8 @@ impl Session{
             Ok(HostReply::Started(s)|HostReply::Active(s)) if s.id==self.id =>
                 NativeReply::stats(if s.phase==Phase::Paused{"paused"}else{"recording"},&s),
             Ok(HostReply::Finished(s,p,written)) if s.id==self.id&&s.accepted==written=>{
-                let mut r=NativeReply::stats("saved",&s);r.path=p.path.map(|p|p.to_string_lossy().into_owned());r.name=Some(p.name);r.cleanup_error=p.cleanup_error;r
+                let mut r=NativeReply::stats("saved",&s);r.path=p.path.map(|p|p.to_string_lossy().into_owned());r.name=Some(p.name);r.cleanup_error=p.cleanup_error;
+                if p.window_resized{r.stop_reason=Some("window-resized");}r
             }
             Ok(HostReply::Cancelled(id)) if id==self.id=>NativeReply::state("cancelled",Some(id)),
             Ok(HostReply::Failed(id,e)) if id==self.id=>NativeReply::failed(id,e),

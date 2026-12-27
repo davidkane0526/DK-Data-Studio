@@ -25,6 +25,7 @@ pub(in crate::screenshot_ipc) struct PublishedPath{
     // Rename happened; even if the exact gate's cleanup ACK fails, never
     // represent this as an uncommitted/cancelled file.
     pub cleanup_error:Option<String>,
+    pub window_resized:bool,
 }
 #[derive(Debug,Clone)]
 pub(in crate::screenshot_ipc) enum HostReply{
@@ -80,6 +81,7 @@ impl Owner{
 }
 impl Drop for Owner{fn drop(&mut self){let _=self.ack();}}
 
+enum Geometry<T>{Unchanged(T),Resized}
 struct Session{
     capture:Option<Capture>,writer:Option<encoder::Encoder>,owner:Owner,
     clock:frames::FrameClock,stats:Stats,name:String,began:Instant,paused_at:Option<Instant>,
@@ -116,13 +118,13 @@ impl Session{
             stats:Stats{id,phase:Phase::Recording,accepted:0,last_qpc:0,dropped:0,
                 thread:unsafe{GetCurrentThreadId()},width,height,source_width,source_height},began:Instant::now(),paused_at:None})
     }
-    fn tick(&mut self)->R<()>{
+    fn tick(&mut self)->R<Geometry<()>>{
         self.owner.target()?;
-        let Some(capture)=self.capture.as_ref() else{return Ok(())};
+        let Some(capture)=self.capture.as_ref() else{return Ok(Geometry::Unchanged(()))};
         if let Some(frame)=capture.frame()?{
             let sample=(||->R<_>{
                 let stamp=frame.SystemRelativeTime().map_err(super::err)?.Duration;
-                let data=capture.read_nv12(&frame)?;
+                let data=capture.read_current_nv12(&frame)?;
                 Ok((stamp,data))
             })();
             let close=frame.Close().map_err(super::err);
@@ -130,6 +132,7 @@ impl Session{
             // Recheck native ownership after asynchronous readback. Do not
             // apply synthetic fixture pixel patterns to genuine user frames.
             self.owner.target()?;
+            let Some(data)=data else{return Ok(Geometry::Resized)};
             if let Some(time)=self.clock.offer(stamp)?{
                 self.writer.as_mut().ok_or("recording writer missing")?.push(time,data)?;
                 #[cfg(test)]
@@ -141,7 +144,7 @@ impl Session{
             }
             self.stats.dropped=self.clock.dropped;
         }
-        Ok(())
+        Ok(Geometry::Unchanged(()))
     }
     fn pause(&mut self)->R<Stats>{
         self.owner.target()?;
@@ -150,20 +153,34 @@ impl Session{
         self.capture.take(); // no WGC while paused
         self.stats.phase=Phase::Paused;Ok(self.stats.clone())
     }
-    fn resume(&mut self)->R<Stats>{
+    fn resume(&mut self)->R<Geometry<Stats>>{
         if self.stats.phase!=Phase::Paused{return Err("录屏未暂停。".into());}
         // WGC timestamps and Instant are monotonic. Keep real capture jitter,
         // but remove deliberate pauses from the exported media timeline.
         let restart=Instant::now();
-        let capture=Capture::start(self.owner.target()?)?;
+        let original=(self.stats.source_width,self.stats.source_height);
+        let target=self.owner.target()?;
+        let (w,h,_)=target_preflight(&target)?;
+        if (w,h)!=original{return Ok(Geometry::Resized);}
+        let capture=match Capture::start(target){
+            Ok(capture)=>capture,
+            Err(e)=>{
+                // Catch a real resize while the native start was in flight
+                // (including beyond supported bounds). Never reclassify a
+                // revoke, invalid target, encoder failure or pipeline fault.
+                let (w,h,_)=target_preflight(&self.owner.target()?)?;
+                if (w,h)!=original{return Ok(Geometry::Resized);}
+                return Err(e);
+            }
+        };
         if (capture.size.Width as usize,capture.size.Height as usize)!=(self.stats.source_width,self.stats.source_height)||
            capture.encoded_size!=(self.stats.width,self.stats.height){
-            return Err("录屏窗口尺寸已变化。".into());
+            return Ok(Geometry::Resized);
         }
         let paused=self.paused_at.take().ok_or("missing recording pause timestamp")?;
         self.clock.exclude_pause(restart.duration_since(paused))?;
         self.capture=Some(capture);
-        self.stats.phase=Phase::Recording;Ok(self.stats.clone())
+        self.stats.phase=Phase::Recording;Ok(Geometry::Unchanged(self.stats.clone()))
     }
     fn cleanup(&mut self)->R<()>{
         self.capture.take();
@@ -195,7 +212,7 @@ impl Session{
         let path=private.published_path();
         drop(private); // close committed file before actual completion ACK
         let cleanup_error=self.cleanup().err();
-        Ok(HostReply::Finished(stats,PublishedPath{name:self.name.clone(),path,cleanup_error},written))
+        Ok(HostReply::Finished(stats,PublishedPath{name:self.name.clone(),path,cleanup_error,window_resized:false},written))
     }
 }
 impl Drop for Session{fn drop(&mut self){let _=self.cleanup();}}
@@ -206,6 +223,12 @@ impl Drop for Session{fn drop(&mut self){let _=self.cleanup();}}
 fn finish(session:Session)->HostReply{
     let id=session.stats.id;
     session.stop().unwrap_or_else(|e|HostReply::Failed(id,e))
+}
+
+fn finish_resized(session:Session)->HostReply{
+    let mut receipt=finish(session); // same owner, no-replace and flush checks
+    if let HostReply::Finished(_,path,_)=&mut receipt{path.window_resized=true;}
+    receipt
 }
 
 fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
@@ -255,9 +278,10 @@ fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
                             }
                             match command{
                                 HostCommand::Pause(_)|HostCommand::Resume(_)=>{
-                                    let outcome=if matches!(command,HostCommand::Pause(_)){active.as_mut().unwrap().pause()}else{active.as_mut().unwrap().resume()};
+                                    let outcome=if matches!(command,HostCommand::Pause(_)){active.as_mut().unwrap().pause().map(Geometry::Unchanged)}else{active.as_mut().unwrap().resume()};
                                     match outcome{
-                                        Ok(s)=>Ok(HostReply::Active(s)),
+                                        Ok(Geometry::Unchanged(s))=>Ok(HostReply::Active(s)),
+                                        Ok(Geometry::Resized)=>Ok(finish_resized(active.take().unwrap())),
                                         Err(e)=>{
                                             let cleanup=active.take().unwrap().cleanup();
                                             let reason=match cleanup{Ok(())=>e,Err(cleanup)=>format!("{e}; 录屏清理确认失败：{cleanup}")};
@@ -288,10 +312,14 @@ fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
         if active.as_ref().is_some_and(|s|s.began.elapsed()>=LIMIT){
             terminal=Some(finish(active.take().unwrap()));
         }else if let Some(session)=active.as_mut(){
-            if let Err(e)=session.tick(){
-                let id=session.stats.id;
-                let cleanup=active.take().unwrap().cleanup();
-                terminal=Some(HostReply::Failed(id,match cleanup{Ok(())=>e,Err(cleanup)=>format!("{e}; 录屏清理确认失败：{cleanup}")}));
+            match session.tick(){
+                Ok(Geometry::Unchanged(()))=>{},
+                Ok(Geometry::Resized)=>{terminal=Some(finish_resized(active.take().unwrap()));},
+                Err(e)=>{
+                    let id=session.stats.id;
+                    let cleanup=active.take().unwrap().cleanup();
+                    terminal=Some(HostReply::Failed(id,match cleanup{Ok(())=>e,Err(cleanup)=>format!("{e}; 录屏清理确认失败：{cleanup}")}));
+                }
             }
         }
     }

@@ -499,6 +499,80 @@ fn actual_product_native_recording_controller(){
 }
 
 
+// Diagnostic control against a real resized Windows fixture; no user HWND,
+// existing file, desktop enumeration or external instrument is ever touched.
+#[test]
+fn actual_product_native_recording_resize(){
+    use super::super::{CaptureState,FolderGrant,AttestedMainWindow,NativeTarget,NativeAction,native_recording_controller::Controller,native_recording_directory::NativeDirectoryLease};
+    use super::HostCommand;
+    use std::sync::Arc;
+    fn paint_for(window:&FixtureWindow,d:Duration){
+        let t=Instant::now();let mut prev=u128::MAX;
+        while t.elapsed()<d{
+            let slot=t.elapsed().as_millis()/16;
+            if prev!=slot{prev=slot;window.paint(if slot/8%2==0{30+slot as u32%8}else{216+slot as u32%8});}
+            FixtureWindow::pump();thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let output=tempfile::tempdir_in(require_hosted_fixture()).unwrap();
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let target=FixtureWindow::create(instance,&w!("DKDS resize fixture"),40,40,640,360).unwrap();
+    paint_for(&target,Duration::from_millis(200));
+    let capture=CaptureState::default();let folder="d".repeat(32);
+    capture.install_folder(FolderGrant{id:folder.clone(),path:output.path().to_owned(),page:0,
+        native:Some(Arc::new(NativeDirectoryLease::open(output.path(),0).unwrap()))}).unwrap();
+    let mut c=Controller::default();
+    let begin=|c:&mut Controller|{
+        let r=capture.reserve_selected_native(0,&folder,NativeTarget::OwnMain(AttestedMainWindow::observe(target.hwnd.0 as usize).unwrap())).unwrap();
+        let id=r.session_id();c.begin(HostCommand::start(r,"synthetic-resize.mp4".into(),15),id,0).unwrap();id
+    };
+    let wait=|c:&mut Controller,id:u64,state:&str|{
+        let until=Instant::now()+Duration::from_secs(20);
+        loop{
+            let r=c.control(0,id,NativeAction::Status).unwrap();
+            if r.state==state{return r;}
+            assert!(r.state!="failed"&&Instant::now()<until,"expected {state}, got {r:?}");
+            paint_for(&target,Duration::from_millis(15));
+        }
+    };
+    let resize=|w:i32,h:i32|{
+        unsafe{SetWindowPos(target.hwnd,None,0,0,w,h,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)}.unwrap();
+        let mut rect=RECT::default();unsafe{GetClientRect(target.hwnd,&mut rect)}.unwrap();
+        assert_eq!((rect.right-rect.left,rect.bottom-rect.top),(w,h));
+    };
+    let mut files=Vec::new();
+    for (paused,(old_w,old_h),(w,h)) in [(false,(640,360),(799,451)),(true,(799,451),(720,480))]{
+        let id=begin(&mut c);wait(&mut c,id,"recording");paint_for(&target,Duration::from_millis(1700));
+        let until=Instant::now()+Duration::from_secs(10);
+        let before=loop{let r=c.control(0,id,NativeAction::Status).unwrap();
+            if r.accepted.unwrap_or(0)>=15{break r.accepted.unwrap();}
+            assert!(Instant::now()<until);paint_for(&target,Duration::from_millis(20));
+        };
+        if paused{c.control(0,id,NativeAction::Pause).unwrap();wait(&mut c,id,"paused");}
+        resize(w,h);paint_for(&target,Duration::from_millis(300));
+        if paused{c.control(0,id,NativeAction::Resume).unwrap();}
+        let saved=wait(&mut c,id,"saved");
+        assert_eq!(saved.stop_reason,Some("window-resized"));assert!(saved.cleanup_error.is_none());
+        assert!(capture.native.idle());assert!(saved.accepted.unwrap()>=before);
+        assert_eq!((saved.source_width.unwrap(),saved.source_height.unwrap()),(old_w,old_h));
+        assert_eq!((saved.width.unwrap(),saved.height.unwrap()),frames::encoded_dimensions(old_w,old_h).unwrap());
+        assert_eq!(c.control(0,id,NativeAction::Cancel).unwrap().state,"saved");
+        let path=PathBuf::from(saved.path.unwrap());let bytes=fs::read(&path).unwrap();
+        for (previous,contents) in &files{assert_eq!(&fs::read(previous).unwrap(),contents);}
+        files.push((path.clone(),bytes));
+        assert_eq!(fs::read_dir(output.path()).unwrap().count(),files.len());
+        let _apartment=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
+        let(n,min,max,_last,end)=encoder::decode_luma_clock(&path,saved.width.unwrap(),saved.height.unwrap()).unwrap();
+        let duration=end.unwrap();assert_eq!(n,saved.accepted.unwrap());
+        assert!(min<65&&max>180&&duration>10_000_000);
+        println!("PRODUCT NATIVE RESIZE SAVED: paused={paused} {old_w}x{old_h}->{w}x{h} before={before} decoded={n} duration100ns={duration} previousUnchanged=true reason=window-resized");
+    }
+    c.shutdown().unwrap();
+
+}
+
 // Run the real 270-second product clock, with no test override. Use only a
 // runner-owned moving fixture and a temporary exact folder grant. The long
 // final pause also exercises automatic commit when no new frame arrives.

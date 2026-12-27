@@ -10,6 +10,8 @@ const STYLE_OWNER='core.plugin-command-menu';
 const STYLE_SOURCE='src/core/plugins/kernel/modules/shortcuts/menu.js';
 const menuSet=(el,prop,value)=>StyleGate.set(el,prop,value,{owner:STYLE_OWNER,component:'command-menu',kind:'runtime-inline',source:STYLE_SOURCE});
 const menuRemove=(el,prop)=>StyleGate.remove(el,prop,{owner:STYLE_OWNER,component:'command-menu',kind:'runtime-inline',source:STYLE_SOURCE});
+// Each showing is distinct: an old command cannot dismiss a newly reopened menu.
+const menuOpenings=new WeakMap(),clickOpenings=new WeakMap();
   function isTypingTarget(target){
     if(!target)return false;
     const tag=String(target.tagName||'').toLowerCase();
@@ -116,6 +118,7 @@ const menuRemove=(el,prop)=>StyleGate.remove(el,prop,{owner:STYLE_OWNER,componen
   function closeCommandMenu(menu){
     if(!menu)return false;
     const button=commandMenuAnchorButton(menu);
+    menuOpenings.delete(menu);
     menu.classList.add('hidden');
     button?.setAttribute?.('aria-expanded','false');
     restoreCommandMenu(menu);
@@ -142,6 +145,7 @@ const menuRemove=(el,prop)=>StyleGate.remove(el,prop,{owner:STYLE_OWNER,componen
         closeOtherCommandMenus(menu);
         document.querySelectorAll('[aria-expanded="true"]').forEach(b=>{if(b!==button)b.setAttribute('aria-expanded','false');});
         if(willOpen){
+          menuOpenings.set(menu,{});
           menu.dispatchEvent(new CustomEvent('dkds:menu-will-open',{bubbles:false}));
           if(commandMenuPortalEnabled())portalCommandMenu(button,menu);
           else{
@@ -162,9 +166,20 @@ const menuRemove=(el,prop)=>StyleGate.remove(el,prop,{owner:STYLE_OWNER,componen
     }
     toggle(activityMoreBtn,activityMoreMenu);
     document.querySelectorAll('.menu-anchor .command-menu').forEach(menu=>{
+      // Ordinary leaf clicks dismiss immediately on bubbling. A lazy command may
+      // consume its trusted event at the target; finish that same opening after
+      // dispatch without removing the button before its real handler runs.
+      const leaf=event=>{
+        const button=event.target?.closest?.('button');
+        return button&&button.closest('.command-menu')===menu&&!button.matches(':disabled,[aria-disabled="true"]')&&!button.closest('[data-menu-target]');
+      };
       menu.addEventListener('click',event=>{
-        if(event.target.closest('button')&&!event.target.closest('[data-menu-target]'))closeCommandMenu(menu);
-      });
+        const opening=menuOpenings.get(menu);
+        if(!opening||!leaf(event))return;
+        clickOpenings.set(event,opening);
+        setTimeout(()=>{if(menuOpenings.get(menu)===opening)closeCommandMenu(menu);},0);
+      },true);
+      menu.addEventListener('click',event=>{const opening=clickOpenings.get(event);if(opening&&menuOpenings.get(menu)===opening)closeCommandMenu(menu);});
     });
     window.addEventListener?.('keydown',dispatchPluginShortcut,{capture:true});
     document.addEventListener?.('click',event=>{

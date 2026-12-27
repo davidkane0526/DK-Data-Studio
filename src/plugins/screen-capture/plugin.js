@@ -1,6 +1,6 @@
 (() => {
   const title='截屏和录屏';
-  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.3","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
+  const manifest={"id":"builtin.screen-capture","name":"截屏和录屏","version":"1.1.4","apiVersion":"1.19.0","entry":"plugin.js","enabled":true,"order":380,"description":"通过框架采集当前窗口，并设置保存文件夹、文件名前缀、录制帧率和画质。","pluginType":"extension","requiresCore":["runtime","io","status","ui.dom","ui.menus","ui.status-bar","ui.unit-templates"],"capabilities":["ui.status-bar","ui.unit-templates"],"platformPresentation":{"desktop":{"mode":"adaptive"},"mobile":{"mode":"adaptive"}}};
   DKDSPlugins.define(manifest, ctx => {
     if(ctx.runtime.isAuxiliaryWindow)return;
     const capture=ctx.io.capture,supportAtActivation=capture.support();
@@ -44,7 +44,7 @@
       if(disposed)return;
       renderControls();
       if(error)ctx.status.set(`录屏保存失败：${error.message}`);
-      else if(result)report('录屏',result);
+      else if(result)report(result.stopReason==='window-resized'?'窗口大小已改变，原尺寸录屏':'录屏',result);
       else ctx.status.set('录屏已中止，未保存');
       showPanel(true);
     }

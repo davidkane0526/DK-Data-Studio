@@ -372,10 +372,11 @@ pub struct NativeReply{
     #[serde(skip_serializing_if="Option::is_none")] name:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] error:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] cleanup_error:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] stop_reason:Option<&'static str>,
 }
 impl NativeReply{
     fn state(state:&'static str,id:Option<u64>)->Self{
-        Self{state,id:id.map(|id|id.to_string()),accepted:None,dropped:None,width:None,height:None,source_width:None,source_height:None,path:None,name:None,error:None,cleanup_error:None}
+        Self{state,id:id.map(|id|id.to_string()),accepted:None,dropped:None,width:None,height:None,source_width:None,source_height:None,path:None,name:None,error:None,cleanup_error:None,stop_reason:None}
     }
     fn failed(id:u64,error:String)->Self{let mut r=Self::state("failed",Some(id));r.error=Some(error);r}
 }
