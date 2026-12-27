@@ -1,4 +1,9 @@
 'use strict';
+// Disposable top-ci proof only. These marks will not enter a release.
+const deferredProofMarks=[];
+window.__DKDSDeferredProofMarks=deferredProofMarks;
+const deferredProof=(stage,id='')=>deferredProofMarks.push({stage,id,ms:Math.round(performance.now())});
+
 const locateAlgorithmPackage=require('./algorithm-package-host');
 const pluginInstallRendererError=require('./package-install-error');
 const {state, definitions, bundledDefinitions, active, disabled, registries, externalPackages, overridePackages, overrideLoadErrors, externalLoadErrors, builtinLoadErrors, removeDefinition}=require('./context');
@@ -176,12 +181,18 @@ purgeRetiredPluginPreferences();
       eventEmit('plugins:ready',{active:[...active.keys()],deferred:false,reason});
       return [...active.keys()];
     }
+    deferredProof('deferred-begin',reason);
     const freshBuiltinIds=new Set(reason==='post-first-paint'?deferredBuiltinRows.map(startupRowId):[]);
     deferredActivationPromise=(async()=>{
       await loadDeferredEntries({includeExternal});
+      deferredProof('all-deferred-loaded');
       for(const def of activationOrder()){
         if(!isDefinitionEnabled(def)||active.has(def.manifest.id))continue;
+        deferredProof('activate-start',def.manifest.id);
         await overrides.activate(def,{restoreCurrentProject:true,baselineDeferredDefault:freshBuiltinIds.has(def.manifest.id)});
+        deferredProof('activate-end',def.manifest.id);
+        const button=document.querySelector('#toolsMenuBtn');
+        if(button&&!button.disabled&&!deferredProofMarks.some(row=>row.stage==='tools-enabled'))deferredProof('tools-enabled',def.manifest.id);
       }
       const unresolved=missingBuiltinCatalogRows();
       // Never publish a partial first-party catalog as ready. A failed entry is
@@ -200,6 +211,7 @@ purgeRetiredPluginPreferences();
       refreshActivityVisibility();
       eventEmit('plugins:ready',{active:[...active.keys()],deferred:false,reason});
       eventEmit('plugin:manager-changed',{plugins:listPluginStates(),reason});
+      deferredProof('deferred-complete');
       return [...active.keys()];
     })().finally(()=>{deferredActivationPromise=null;});
     return deferredActivationPromise;
@@ -228,6 +240,7 @@ purgeRetiredPluginPreferences();
     eventEmit('plugins:startup-ready',{active:[...active.keys()],deferred:[...new Set(pendingIds)]});
     eventEmit('plugin:manager-changed',{plugins:listPluginStates()});
     if(deferredBuiltinRows.length||ordered.some(def=>isDefinitionEnabled(def)&&!active.has(def.manifest.id))||!state.externalLoadingPromise){
+      deferredProof('deferred-scheduled');
       scheduleAfterFirstPaint(()=>completeDeferredPlugins({includeExternal:true,reason:'post-first-paint'}));
     }else{
       eventEmit('plugins:ready',{active:[...active.keys()],deferred:false,reason:'startup-complete'});
@@ -352,8 +365,11 @@ purgeRetiredPluginPreferences();
       const native=window.DKDSTauriPluginStageHost;
       if(!native&&(!window.electronAPI?.pluginExternalList||window.electronAPI?.isWebClient))return [];
       let result;
-      try{result=native?await native.list():await window.electronAPI.pluginExternalList();}
-      catch(err){externalLoadErrors.push({file:'<external directory>',error:err.message});return [];}
+      try{
+        deferredProof('external-catalog-request');
+        result=native?await native.list():await window.electronAPI.pluginExternalList();
+        deferredProof('external-catalog-return');
+      }catch(err){deferredProof('external-catalog-error');externalLoadErrors.push({file:'<external directory>',error:err.message});return [];}
       for(const row of result?.errors||[])externalLoadErrors.push(row);
       const loaded=[];
       for(const pkg of result?.packages||[]){
@@ -582,8 +598,16 @@ purgeRetiredPluginPreferences();
       // with the authoritative generated catalog gap so Refresh/ensureReady can
       // recover a renderer that incorrectly ended up with 4/17 definitions.
       const rows=uniqueBuiltinRows([...deferredBuiltinRows.splice(0),...missingBuiltinCatalogRows()]);
-      for(const row of rows)await loadBuiltinRowSafe(row,'deferred-reconcile');
-      if(includeExternal)await loadExternalEntries();
+      for(const row of rows){
+        deferredProof('load-start',startupRowId(row));
+        await loadBuiltinRowSafe(row,'deferred-reconcile');
+        deferredProof('load-end',startupRowId(row));
+      }
+      if(includeExternal){
+        deferredProof('external-start');
+        await loadExternalEntries();
+        deferredProof('external-end');
+      }
       return {builtin:rows.map(row=>startupRowId(row)).filter(Boolean),external:[...externalPackages.keys()],missing:missingBuiltinCatalogRows().map(startupRowId)};
     })().finally(()=>{deferredEntryLoadPromise=null;});
     return deferredEntryLoadPromise;

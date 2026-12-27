@@ -1,0 +1,44 @@
+name: Actual Tauri renderer deferred tool startup attribution
+on:
+  push:
+    branches: [proof/tauri-deferred-phases]
+permissions:
+  contents: read
+jobs:
+  explain:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/tauri-deferred-phases' && contains(github.event.head_commit.message, '[tauri-deferred-phase-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - run: cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,preview-updater,native-project-sharing,native-window-recording-internal
+      - name: Record actual WebView2 deferred package and activation timing
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP ('dkds-deferred-'+[guid]::NewGuid())
+          New-Item -ItemType Directory $root|Out-Null
+          $env:DKDS_TOP_QA_PHASE='startup-profile'
+          foreach($n in @(1,2,3)){
+            $profile=Join-Path $root "profile-$n"
+            $qa=Join-Path $root "qa-$n"
+            New-Item -ItemType Directory $qa|Out-Null
+            $env:DKDS_TOP_QA_DIR=$qa
+            $env:WEBVIEW2_USER_DATA_FOLDER=$profile
+            $stdout=Join-Path $root "stdout-$n.log"
+            $stderr=Join-Path $root "stderr-$n.log"
+            $p=Start-Process -FilePath src-tauri/target/release/dkds-tauri-desktop.exe -ArgumentList '--diagnose-startup' -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            try{if(!$p.WaitForExit(60000)){throw 'Deferred fixture did not terminate'};$p.WaitForExit();Get-Content -LiteralPath $stdout|Write-Host;if($p.ExitCode -ne 0){Get-Content -LiteralPath $stderr|Write-Host;throw "Proof failed: $n"}}
+            finally{if(!$p.HasExited){$p.Kill($true)};$p.Dispose()}
+            $line=@(Get-Content -LiteralPath $stdout|Where-Object {$_ -match '^DKDS_DEFERRED_PHASES '})
+            if($line.Count -ne 1){throw 'Missing complete renderer trace'}
+            Write-Host "NATIVE DEFERRED SAMPLE $n $($line[0])"
+          }

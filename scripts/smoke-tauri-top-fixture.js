@@ -739,7 +739,12 @@
         if(decorated!==false||![documentMs,firstShownMs,workspaceMs].every(Number.isSafeInteger)||
           documentMs<0||firstShownMs<documentMs||workspaceMs<firstShownMs)
           throw Error('Missing or out-of-order native startup milestones');
-        await invoke('top_fixture_report',{passed:true,message:'DKDS_STARTUP '+JSON.stringify({documentMs,firstShownMs,workspaceMs})});
+        const deadline=performance.now()+20000;
+        while(window.DKDSPlugins.startupState()?.deferredPending!==false&&performance.now()<deadline)await pause(50);
+        const marks=window.__DKDSDeferredProofMarks;
+        if(!Array.isArray(marks)||!marks.some(row=>row.stage==='deferred-complete')||window.DKDSPlugins.startupState()?.catalogMissing?.length)
+          throw Error('Missing completed actual deferred catalog evidence');
+        await invoke('top_fixture_report',{passed:true,message:'DKDS_DEFERRED_PHASES '+JSON.stringify({documentMs,firstShownMs,workspaceMs,marks})});
         return;
       }
       if(phase==='status-profile-apply'||phase==='status-profile-reopen'){
