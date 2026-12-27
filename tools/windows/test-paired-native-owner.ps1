@@ -17,7 +17,7 @@ if (Test-Path -LiteralPath $accountRoot) { throw 'Proof requires unused disposab
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName WindowsBase
-# DKDS_SHARED_PAIRED_UI_PROOF_V2: exact physical hit and disclosure postconditions.
+# DKDS_SHARED_PAIRED_UI_PROOF_V3: exact Manage leaf identity, physical hit and disclosure postconditions.
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -57,7 +57,22 @@ function Wait-Condition([scriptblock]$Predicate,[int]$Seconds,[string]$Phase){
   do { $result=& $Predicate; if($result){return $result}; Start-Sleep -Milliseconds 250 } while([DateTime]::UtcNow -lt $end)
   throw "Timed out waiting for $Phase."
 }
-function Find-ExactButton([System.Diagnostics.Process]$Process,[string[]]$Labels){
+# The normal statusbar action can expose the exact same translated Name.
+# The shipped Manage button has a unique UIA ID and an actual menu group owner.
+# Never allow a same-named state indicator or unrelated menu to satisfy this path.
+function Test-ManageLanLeaf($Element){
+  $own=$Element.Current
+  if($own.AutomationId -cne 'lanWebBtn' -or (($own.ClassName -split '\s+') -ccontains 'plugin-status-item')){return $false}
+  $node=[System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($Element)
+  for($i=0;$node -and $i -lt 16;$i++){
+    $c=$node.Current
+    if($c.ProcessId -ne $own.ProcessId){return $false}
+    if($c.AutomationId -ceq 'manageMenu' -and (($c.ClassName -split '\s+') -ccontains 'command-menu')){return $true}
+    $node=[System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($node)
+  }
+  return $false
+}
+function Find-ExactButton([System.Diagnostics.Process]$Process,[string[]]$Labels,[bool]$ManageLanLeaf=$false){
   $Process.Refresh()
   if ($Process.HasExited -or [IO.Path]::GetFullPath($Process.Path) -ine $exe) { throw 'Exact main process ended.' }
   $hwnd=$Process.MainWindowHandle
@@ -70,6 +85,7 @@ function Find-ExactButton([System.Diagnostics.Process]$Process,[string[]]$Labels
   $condition=[System.Windows.Automation.AndCondition]::new($named,$button)
   $items=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
   $visible=@($items | Where-Object { !$_.Current.IsOffscreen -and $_.Current.IsEnabled -and $_.Current.Name -cin $Labels -and !$_.Current.BoundingRectangle.IsEmpty })
+  if($ManageLanLeaf){$visible=@($visible|Where-Object{Test-ManageLanLeaf $_})}
   if ($visible.Count -gt 1){throw 'Ambiguous exact Unit button.'}
   if ($visible.Count -eq 1){return @{Hwnd=$hwnd;Rect=$visible[0].Current.BoundingRectangle;Element=$visible[0]}}
   return $null
@@ -86,13 +102,13 @@ function Test-ExactCenterHit($Match){
   } catch [System.Windows.Automation.ElementNotAvailableException] { return $false }
   return $false
 }
-function Click-Exact([System.Diagnostics.Process]$Process,[string[]]$Labels){
+function Click-Exact([System.Diagnostics.Process]$Process,[string[]]$Labels,[bool]$ManageLanLeaf=$false){
   $match=Wait-Condition {
-    $a=Find-ExactButton $Process $Labels
+    $a=Find-ExactButton $Process $Labels $ManageLanLeaf
     if(!$a){return $null}
     [PairedProofMouse]::FocusTarget($a.Hwnd,[uint32]$Process.Id)
     Start-Sleep -Milliseconds 180
-    $b=Find-ExactButton $Process $Labels
+    $b=Find-ExactButton $Process $Labels $ManageLanLeaf
     if(!$b -or $a.Hwnd -ne $b.Hwnd){return $null}
     if([Math]::Abs($a.Rect.X-$b.Rect.X) -gt 1 -or [Math]::Abs($a.Rect.Y-$b.Rect.Y) -gt 1 -or [Math]::Abs($a.Rect.Width-$b.Rect.Width) -gt 1 -or [Math]::Abs($a.Rect.Height-$b.Rect.Height) -gt 1){return $null}
     if(!(Test-ExactCenterHit $b)){return $null}
@@ -106,18 +122,21 @@ function Open-ExactLanPanel([System.Diagnostics.Process]$Process){
   $lan=@('局域网网页版','LAN web version','LAN Web','LAN web')
   # Repeat the pure menu disclosure only if the requested item never appeared.
   # Never replay the LAN action, helper startup, card generation, or copy.
+  # A disposable fresh app may already expose a same-name statusbar item.
+  # It is expressly not evidence of the menu having been disclosed.
+  if(Find-ExactButton $Process $lan $true){throw 'Unexpected already-disclosed exact Manage LAN leaf in fresh profile.'}
+  Write-Host 'PASS fresh Manage leaf not disclosed; same-name state controls cannot satisfy menu scope.'
   $menuShown=$false
   for($attempt=1;$attempt -le 3 -and !$menuShown;$attempt++){
-    if(Find-ExactButton $Process $lan){$menuShown=$true;break}
     Click-Exact $Process $manage
     $deadline=[DateTime]::UtcNow.AddSeconds(4)
     do{
-      if(Find-ExactButton $Process $lan){$menuShown=$true;break}
+      if(Find-ExactButton $Process $lan $true){$menuShown=$true;break}
       Start-Sleep -Milliseconds 175
     }while([DateTime]::UtcNow -lt $deadline)
   }
-  if(!$menuShown){throw 'Physical Manage disclosure did not reveal the exact LAN item.'}
-  Click-Exact $Process $lan
+  if(!$menuShown){throw 'Physical Manage disclosure did not reveal the exact LAN leaf under its Manage owner.'}
+  Click-Exact $Process $lan $true
   $witness=@('隐藏面板，网页版服务继续运行','Hide the panel; the web service keeps running','应用设置','应用并启动','应用并刷新','Apply settings','Apply and start','Apply and refresh')
   $null=Wait-Condition {
     foreach($label in $witness){if(Find-ExactButton $Process @($label)){return $true}}

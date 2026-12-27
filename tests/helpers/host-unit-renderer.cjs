@@ -3,7 +3,7 @@
 // engine. No Playwright, downloaded browser, user profile, transferred file or native bridge.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../..'),origin='https://host-unit.invalid';
-const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js','test-layout-alignment-mount.js','test-shared-host-page-header-rhythm.js','test-host-control-conformance.js','test-host-surface-control-names.js','test-modal-keyboard-ownership.js','test-shell-command-dismissal.js','test-startup-menu-readiness.js','test-import-live-catalog.js','test-scientific-curve-breaks-mount.js'];
+const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js','test-layout-alignment-mount.js','test-shared-host-page-header-rhythm.js','test-shared-context-menu-touch-target.js','test-host-control-conformance.js','test-host-surface-control-names.js','test-modal-keyboard-ownership.js','test-shell-command-dismissal.js','test-startup-menu-readiness.js','test-import-live-catalog.js','test-scientific-curve-breaks-mount.js'];
 function run(file){
   const test=path.basename(file);
   if(!tests.includes(test))throw Error('Unknown host Unit test: '+test);
@@ -103,7 +103,8 @@ if(process.type==='browser'&&process.versions.electron&&process.env.DKDS_HOST_UN
         if(text)await debug.sendCommand('Input.dispatchKeyEvent',{type:'char',...detail,text,unmodifiedText:text});
         await debug.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',...detail});
       };
-      const page={evaluate,size,tap,click,press,axNames,coarse},navigation=win.loadURL(origin+'/src/index.html');
+      const loadHost=async host=>{await win.loadURL(origin+'/src/index.html'+(host==='mobile'?'?reactNative=1':''));await evaluate(async()=>{for(let i=0;i<400;i++){if(window.DKDSUI?.createScope&&window.DKDSMobileHost?.invoke&&window.DKDSConnectivity?.agent)return;await new Promise(r=>setTimeout(r,25));}throw Error('Production renderer host did not mount');});};
+      const page={evaluate,size,tap,click,press,axNames,coarse,loadHost},navigation=win.loadURL(origin+'/src/index.html');
       if(early){
         let timer;try{
           await Promise.race([kernelRequest,new Promise((_ok,fail)=>{timer=setTimeout(()=>fail(Error('Cold host never requested plugin kernel')),10000);})]);

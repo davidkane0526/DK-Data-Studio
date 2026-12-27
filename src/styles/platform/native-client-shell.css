@@ -52,6 +52,8 @@ html[data-dkds-host="mobile"].react-native-client :where(*)::-webkit-scrollbar-t
 html[data-dkds-host="mobile"].react-native-client.dkds-pointer-coarse{
   --dkds-generic-button-min-height:var(--dkds-mobile-control-min-height,var(--dkds-touch-target,44px));
   --dkds-generic-field-min-height:var(--dkds-mobile-control-min-height,var(--dkds-touch-target,44px));
+  /* Shared pop-up options are not compact scientific toolbar actions. */
+  --dkds-context-touch-min-height:var(--dkds-touch-target,44px);
 }
 html[data-dkds-host="mobile"].react-native-client.dkds-pointer-coarse .dkds-analysis-workbench{
   --dkds-workbench-button-min-height:var(--dkds-mobile-control-min-height,var(--dkds-touch-target,44px));

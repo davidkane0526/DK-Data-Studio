@@ -319,7 +319,7 @@ button.plugin-status-item{cursor:pointer;}
 .dkds-plugin-header-actions{margin-left:auto;display:flex;align-items:center;min-width:0;}.analysis-page-header>.dkds-plugin-header-actions+.analysis-page-close{margin-left:6px;}
 
 /* Core plugin UI infrastructure: shared context menu / pinned scientific surfaces. */
-.dkds-context-item{min-height:32px;padding:5px 8px;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;text-align:left;}
+.dkds-context-item{min-height:max(32px,var(--dkds-context-touch-min-height,0px));padding:5px 8px;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;text-align:left;}
 .dkds-context-item kbd{font:inherit;font-size:11px;}
 .dkds-context-separator{height:1px;margin:3px 5px;}
 

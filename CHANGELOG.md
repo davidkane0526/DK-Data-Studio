@@ -1,3 +1,7 @@
+# 3.72.119
+
+- Apply the shared mobile touch target to contextual menu and select-popup rows, including long scrolling lists. Preserve the established compact desktop geometry even on touch-capable Windows hardware.
+
 # 3.72.118
 
 - Use the same Core PageHeader geometry for actions on Plugin Manager and Automation Test. Compact, default and spacious density now apply the same peer spacing and button hit-area padding on both pages.
