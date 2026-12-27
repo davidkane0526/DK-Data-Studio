@@ -1,3 +1,7 @@
+# 3.72.117
+
+- Accept the first click or keyboard activation of a title-bar menu during startup. Only the menu opens once the shell is ready; cancelling or selecting another menu works without replaying file, device or other commands.
+
 # 3.72.116
 
 - Dismiss the originating command menu when a cold-loaded action owns its native click. The Automation Test page no longer opens under the previous menu; disabled actions and intentionally reopened menus are left alone.

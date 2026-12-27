@@ -3,7 +3,7 @@
 // engine. No Playwright, downloaded browser, user profile, transferred file or native bridge.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../..'),origin='https://host-unit.invalid';
-const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js','test-layout-alignment-mount.js','test-host-control-conformance.js','test-host-surface-control-names.js','test-modal-keyboard-ownership.js','test-shell-command-dismissal.js','test-import-live-catalog.js','test-scientific-curve-breaks-mount.js'];
+const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js','test-layout-alignment-mount.js','test-host-control-conformance.js','test-host-surface-control-names.js','test-modal-keyboard-ownership.js','test-shell-command-dismissal.js','test-startup-menu-readiness.js','test-import-live-catalog.js','test-scientific-curve-breaks-mount.js'];
 function run(file){
   const test=path.basename(file);
   if(!tests.includes(test))throw Error('Unknown host Unit test: '+test);
@@ -35,16 +35,32 @@ if(process.type==='browser'&&process.versions.electron&&process.env.DKDS_HOST_UN
   app.whenReady().then(async()=>{
     let win,rc=0;
     try{
+      const suite=require(path.resolve(root,'tests',test));
+      // This one allowlisted fixture holds the local kernel response while the real
+      // document is already painted. Other tests have no interception or delay.
+      const early=test==='test-startup-menu-readiness.js';let kernelPassed=!early;
+      let reached,release;const kernelRequest=early&&new Promise(r=>{reached=r;});
+      const kernelHold=early&&new Promise(r=>{release=r;});
       await protocol.handle('https',async req=>{
         const url=new URL(req.url),name=decodeURIComponent(url.pathname);
         const file=path.resolve(root,'.'+name);
         if(url.origin!==origin||req.method!=='GET'||!allowed.test(name)||!file.startsWith(root+path.sep))return new Response(null,{status:403});
+        if(early&&name==='/src/generated/runtime/plugin-kernel.js'){reached();await kernelHold;}
         try{return new Response(await fs.promises.readFile(file),{headers:{'Content-Type':types[path.extname(file)]||'application/octet-stream'}});}
         catch{return new Response(null,{status:404});}
       });
       session.defaultSession.webRequest.onBeforeRequest((d,done)=>{const u=new URL(d.url);done({cancel:!['data:','blob:','about:'].includes(u.protocol)&&u.origin!==origin});});
       win=new BrowserWindow({show:false,useContentSize:true,width:1280,height:800,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,offscreen:true}});
-      const evaluate=(fn,arg)=>win.webContents.executeJavaScript('('+String(fn)+')('+JSON.stringify(arg)+')');
+      const evaluate=async(fn,arg)=>{
+        const expression='('+String(fn)+')('+JSON.stringify(arg)+')';
+        if(kernelPassed)return win.webContents.executeJavaScript(expression);
+        // Electron's executeJavaScript intentionally waits for load completion; the native
+        // debugger is the real input/DOM surface during this deliberately held response.
+        const debug=win.webContents.debugger;if(!debug.isAttached())debug.attach('1.3');
+        const out=await debug.sendCommand('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+        if(out.exceptionDetails)throw Error(out.exceptionDetails.exception?.description||out.exceptionDetails.text);
+        return out.result.value;
+      };
       const size=async(w,h)=>{win.setContentSize(w,h);await evaluate(async({w,h})=>{for(let i=0;i<100;i++){if(innerWidth===w&&innerHeight===h)return;await new Promise(r=>setTimeout(r,10));}throw Error('Viewport did not reach '+w+'x'+h+'; got '+innerWidth+'x'+innerHeight);},{w,h});};
       const axNames=async selector=>{
         const debug=win.webContents.debugger;if(!debug.isAttached())debug.attach('1.3');
@@ -87,9 +103,16 @@ if(process.type==='browser'&&process.versions.electron&&process.env.DKDS_HOST_UN
         if(text)await debug.sendCommand('Input.dispatchKeyEvent',{type:'char',...detail,text,unmodifiedText:text});
         await debug.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',...detail});
       };
-      await win.loadURL(origin+'/src/index.html');
+      const page={evaluate,size,tap,click,press,axNames,coarse},navigation=win.loadURL(origin+'/src/index.html');
+      if(early){
+        let timer;try{
+          await Promise.race([kernelRequest,new Promise((_ok,fail)=>{timer=setTimeout(()=>fail(Error('Cold host never requested plugin kernel')),10000);})]);
+          await suite.beforeReady(page);
+        }finally{clearTimeout(timer);kernelPassed=true;release();}
+      }
+      await navigation;
       await evaluate(async()=>{for(let i=0;i<400;i++){if(window.DKDSUI?.createScope&&document.querySelector('#dkaiAdvanced details')&&window.DKDSConnectivity?.agent)return;await new Promise(r=>setTimeout(r,25));}throw Error('Production host/plugin mount missing');});
-      await require(path.resolve(root,'tests',test))({evaluate,size,tap,click,press,axNames,coarse});
+      await suite(page);
     }catch(e){console.error(e.stack||e);rc=1;}
     finally{if(win&&!win.isDestroyed())win.destroy();app.exit(rc);}
   }).catch(e=>{console.error(e);app.exit(1);});

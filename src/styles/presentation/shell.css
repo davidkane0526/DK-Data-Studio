@@ -648,3 +648,6 @@ body.dkds-modern-ui textarea:focus-visible{
 .range-unify-title{
   color:var(--dkui-text-soft);
 }
+
+/* The disclosure remembers a real first click while the command registry binds. */
+.topbar .menu-trigger[aria-busy="true"]{cursor:progress;}
