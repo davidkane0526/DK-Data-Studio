@@ -68,25 +68,20 @@ function chooseProjectSaveMode(tab=activeProjectTab()){
   dialog.classList.remove('hidden');
   projectSaveChoiceTab=tab;
   projectSaveChoicePromise=new Promise(resolve=>{
-    let settled=false;
+    let settled=false,releaseKeyboard;
     const finish=mode=>{
       if(settled)return;settled=true;
       dialog.classList.add('hidden');
-      window.removeEventListener('keydown',onKey,true);
+      releaseKeyboard?.();
       projectSaveChoicePromise=null;projectSaveChoiceTab=null;
       resolve(mode);
-    };
-    const onKey=e=>{
-      if(e.key==='Escape'){e.preventDefault();finish('cancel');}
-      else if(e.key==='Enter'&&!e.ctrlKey&&!e.metaKey){e.preventDefault();finish('current');}
     };
     currentBtn.onclick=()=>finish('current');
     saveAsBtn.onclick=()=>finish('saveAs');
     cancelBtn.onclick=()=>finish('cancel');
     if(closeBtn)closeBtn.onclick=()=>finish('cancel');
     dialog.onclick=e=>{if(e.target===dialog)finish('cancel');};
-    window.addEventListener('keydown',onKey,true);
-    requestAnimationFrame(()=>currentBtn.focus());
+    releaseKeyboard=window.DKDSUI.host.bindModalKeyboard(dialog,{initial:currentBtn,onCancel:()=>finish('cancel')});
   });
   return projectSaveChoicePromise;
 }

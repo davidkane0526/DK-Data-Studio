@@ -3,7 +3,7 @@
 // engine. No Playwright, downloaded browser, user profile, transferred file or native bridge.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../..'),origin='https://host-unit.invalid';
-const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js','test-layout-alignment-mount.js','test-host-control-conformance.js','test-host-surface-control-names.js','test-scientific-curve-breaks-mount.js'];
+const tests=['test-agent-cloud-unit-mount.js','test-ai-memory-task-unit-mount.js','test-disclosure-native-marker.js','test-layout-alignment-mount.js','test-host-control-conformance.js','test-host-surface-control-names.js','test-modal-keyboard-ownership.js','test-import-live-catalog.js','test-scientific-curve-breaks-mount.js'];
 function run(file){
   const test=path.basename(file);
   if(!tests.includes(test))throw Error('Unknown host Unit test: '+test);
@@ -72,13 +72,15 @@ if(process.type==='browser'&&process.versions.electron&&process.env.DKDS_HOST_UN
           await debug.sendCommand('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
         }finally{await debug.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:false});}
       };
-      const press=async (code)=>{
+      const press=async (code,modifiers=0)=>{
         const debug=win.webContents.debugger;if(!debug.isAttached())debug.attach('1.3');
-        const key=code==='Space'?' ':code,windowsVirtualKeyCode=code==='Space'?32:13;
-        await debug.sendCommand('Input.dispatchKeyEvent',{type:'rawKeyDown',key,code,windowsVirtualKeyCode});
-        const text=code==='Space'?' ':'\r';
-        await debug.sendCommand('Input.dispatchKeyEvent',{type:'char',key,code,text,unmodifiedText:text,windowsVirtualKeyCode});
-        await debug.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode});
+        const keys={Enter:['Enter',13,'\r'],Space:[' ',32,' '],Tab:['Tab',9,''],Escape:['Escape',27,''],KeyZ:['z',90,'']};
+        const [key,windowsVirtualKeyCode,text]=keys[code]||[];
+        if(!key)throw Error('Unknown test key: '+code);
+        const detail={key,code,windowsVirtualKeyCode,modifiers};
+        await debug.sendCommand('Input.dispatchKeyEvent',{type:'rawKeyDown',...detail});
+        if(text)await debug.sendCommand('Input.dispatchKeyEvent',{type:'char',...detail,text,unmodifiedText:text});
+        await debug.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',...detail});
       };
       await win.loadURL(origin+'/src/index.html');
       await evaluate(async()=>{for(let i=0;i<400;i++){if(window.DKDSUI?.createScope&&document.querySelector('#dkaiAdvanced details')&&window.DKDSConnectivity?.agent)return;await new Promise(r=>setTimeout(r,25));}throw Error('Production host/plugin mount missing');});

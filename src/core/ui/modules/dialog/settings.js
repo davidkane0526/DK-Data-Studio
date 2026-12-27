@@ -1,5 +1,7 @@
 'use strict';
-const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../foundation/shortcuts');
+const {hostState, esc, resolveElement, cleanupCall}=require('../foundation/shortcuts');
+
+const {bindModalKeyboard}=require('./keyboard');
 
   class DialogService {
     constructor(){this.overlays=new Set();}
@@ -13,7 +15,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
       return new Promise(resolve=>{
         const previous=document.activeElement;
         const overlay=document.createElement('div');overlay.className='dkds-dialog-overlay';overlay.dataset.tone=String(options.tone||'info');
-        const dialog=document.createElement('section');dialog.className=`dkds-dialog dkds-dialog-${String(options.tone||'info')}`;if(options.size==='comfortable')dialog.dataset.dkdsDialogSize='comfortable';dialog.setAttribute('role',options.tone==='error'?'alertdialog':'dialog');dialog.setAttribute('aria-modal','true');
+        const dialog=document.createElement('section');dialog.className=`dkds-dialog dkds-dialog-${String(options.tone||'info')}`;if(options.size==='comfortable')dialog.dataset.dkdsDialogSize='comfortable';dialog.setAttribute('role',options.tone==='error'?'alertdialog':'dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label',String(options.title||'提示'));
         const header=document.createElement('header');header.className='dkds-dialog-header';
         const icon=document.createElement('span');icon.className='dkds-dialog-icon';icon.setAttribute('aria-hidden','true');icon.textContent=this.toneIcon(options.tone);
         const titleWrap=document.createElement('div');titleWrap.className='dkds-dialog-title-wrap';
@@ -35,7 +37,7 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         }
         const footer=document.createElement('footer');footer.className='dkds-dialog-footer';
         const cleanup=[];let settled=false;
-        const close=value=>{if(settled)return;settled=true;for(const fn of cleanup.splice(0))cleanupCall(fn);this.overlays.delete(overlay);overlay.remove();try{if(previous?.isConnected&&typeof previous.focus==='function')previous.focus();}catch{}resolve(options.input?{action:value,value:String(inputNode?.value??'')}:value);};
+        const close=value=>{if(settled)return;settled=true;this.overlays.delete(overlay);overlay.remove();for(const fn of cleanup.splice(0))cleanupCall(fn);resolve(options.input?{action:value,value:String(inputNode?.value??'')}:value);};
         overlay.__dkdsClose=close;this.overlays.add(overlay);
         if(options.signal){
           const abort=()=>close(options.cancelAction||'dismiss');
@@ -45,13 +47,18 @@ const {hostState, esc, resolveElement, isTypingTarget, cleanupCall}=require('../
         }
         for(const action of actions){const kind=String(action.kind||'secondary');const variant=kind==='danger'?'destructive':(kind==='primary'?'primary':'secondary');const button=document.createElement('button');button.type='button';button.className=`dkds-dialog-action ${kind}`;button.dataset.dkdsComponentIdentity='toolbarAction';button.dataset.dkdsComponentIdentityOwner='core-dialog';button.dataset.dkdsComponentVariant=variant;button.dataset.dkdsComponentVariantOwner='core-dialog';button.dataset.dialogAction=String(action.id||'ok');
           if(action.nativeSave==='export')button.dataset.dkdsNativeSave='export';
-          button.textContent=String(action.label||action.id||'确定');if(action.autofocus)button.autofocus=true;button.addEventListener('click',()=>close(action.id||'ok'));footer.appendChild(button);}
+          button.disabled=action.disabled===true;button.textContent=String(action.label||action.id||'确定');if(action.autofocus)button.autofocus=true;button.addEventListener('click',()=>close(action.id||'ok'));footer.appendChild(button);}
         dialog.append(header,body,footer);globalThis.DKDSMaterialSurface?.apply?.(dialog,'elevated');overlay.appendChild(dialog);document.body.appendChild(overlay);
         const closeButton=header.querySelector('.dkds-dialog-close');if(closeButton)closeButton.addEventListener('click',()=>close(options.cancelAction||'dismiss'));
         const onPointer=event=>{if(options.dismissOnBackdrop===true&&event.target===overlay)close(options.cancelAction||'dismiss');};overlay.addEventListener('pointerdown',onPointer);cleanup.push(()=>overlay.removeEventListener('pointerdown',onPointer));
-        const onKey=event=>{if(event.key==='Escape'&&options.dismissible!==false){event.preventDefault();close(options.cancelAction||'dismiss');return;}if(event.key==='Enter'&&!isTypingTarget(event.target)){const target=footer.querySelector(`[data-dialog-action="${String(options.defaultAction||'')}"]`)||footer.querySelector('.primary');if(target?.dataset.dkdsNativeSave)return; // Let the focused button receive a trusted keyboard activation.
-          if(target){event.preventDefault();target.click();}}};document.addEventListener('keydown',onKey,true);cleanup.push(()=>document.removeEventListener('keydown',onKey,true));
-        const focusTarget=footer.querySelector('[autofocus]')||footer.querySelector('.primary')||footer.querySelector('button')||closeButton;try{focusTarget?.focus?.();}catch{}
+        const focusTarget=inputNode||footer.querySelector('[autofocus]:enabled')||footer.querySelector('.primary:enabled')||footer.querySelector('button:enabled')||closeButton;
+        cleanup.push(bindModalKeyboard(dialog,{opener:previous,initial:focusTarget,onCancel:options.dismissible===false?null:()=>close(options.cancelAction||'dismiss'),
+          onInputEnter:input=>{
+            if(input!==inputNode||!options.defaultAction||options.defaultAction===options.cancelAction)return false;
+            const action=actions.find(a=>a.id===options.defaultAction),button=[...footer.children].find(b=>b.dataset.dialogAction===options.defaultAction);
+            if(!action||!button||button.disabled||button.getAttribute('aria-disabled')==='true'||action.kind==='danger'||action.nativeSave)return false;
+            close(action.id);return true;
+          }}));
       });
     }
     alert(spec={}){return this.show({...spec,actions:spec.actions||[{id:'ok',label:spec.okLabel||'知道了',kind:'primary',autofocus:true}],defaultAction:'ok',cancelAction:'ok'});}

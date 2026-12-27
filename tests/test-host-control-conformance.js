@@ -6,6 +6,9 @@ const {run}=require('./helpers/host-unit-renderer.cjs');
 
 async function verify(page){
   await page.size(1280,800);
+  const states=()=>page.evaluate(()=>['importCheckAllBtn','importInvertBtn','importUncheckAllBtn','importRemoveBtn'].map(id=>document.getElementById(id).disabled));
+  await page.evaluate(()=>document.getElementById('openBtn').click());
+  assert.deepEqual(await states(),[true,true,true,true],'Empty queue cannot select, invert, clear or remove');
   const imported=await page.evaluate(async()=>{
     const wait=async f=>{for(let i=0;i<400;i++){if(f())return;await new Promise(r=>setTimeout(r,15));}throw Error('Local file picker did not mount/parse three CSV fixtures');};
     await wait(()=>window.DKDSPlugins?.manager?.list().some(x=>x.id==='builtin.flexible-import'&&x.active));
@@ -27,6 +30,7 @@ async function verify(page){
       return {unit:lab?.dataset.dkdsUnitTemplate||null,name:name?.textContent||lab?.textContent.trim()||null,box:[r?.width||0,r?.height||0],native:mark.width,checked:n.checked};
     });
   });
+  assert.deepEqual(await states(),[true,false,false,false],'All staged files are initially checked');
   assert.deepEqual(imported.map(r=>r.name),['one.csv','two.csv','three.csv'],'Each native checkbox must announce its file: '+JSON.stringify(imported));
   assert.deepEqual(await page.axNames('#importFileList input[type=checkbox]'),['one.csv','two.csv','three.csv']);
   for(const row of imported){
@@ -63,6 +67,12 @@ async function verify(page){
   const touch=await page.evaluate(()=>({pointer:window.DKDSPlatform.profile.pointer,targets:[...document.querySelectorAll('#importFileList input')].map(n=>{
     const r=n.labels[0].getBoundingClientRect();return [r.width,r.height,n.getBoundingClientRect().width];})}));
   assert.equal(touch.pointer,'coarse');assert(touch.targets.every(([w,h,mark])=>w>=44&&h>=44&&mark<w),'Coarse pointer labels: '+JSON.stringify(touch));
+  await page.evaluate(()=>document.getElementById('importUncheckAllBtn').click());
+  assert.deepEqual(await states(),[false,false,true,false],'Unchecked preview is removable; clear-selection is not actionable');
+  await page.evaluate(()=>document.querySelector('#importFileList input').click());
+  assert.deepEqual(await states(),[false,false,false,false],'Mixed queue offers all four actions');
+  await page.evaluate(()=>{for(let i=0;i<3;i++)document.getElementById('importRemoveBtn').click();});
+  assert.deepEqual(await states(),[true,true,true,true],'Last removal restores empty-queue semantics');
   console.log('Mounted import: 3 named Check Units, real file input pipeline, preview/Ctrl/Meta/Shift, Space focus retention and trusted label-edge touch PASS');
 }
 module.exports=verify;

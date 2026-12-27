@@ -3,6 +3,7 @@ const {$, state}=require('./context');
 const importStream=require('./import-stream-runtime');
 const importHostFiles=require('./import-host-files');
 const importDirectory=require('./import-directory-runtime');
+const {reconcileTargetChips,watchTargetCatalog}=require('./import-target-projection');
 const {base64ImportBytes,decodeImportSeed}=importDirectory;
 const {availableImportProviders, chooseImportProvider, diffArtifactRows, escapeHtml, flexibleImportProvider, importActiveItem, importProvider, importScope, providerForImportItem, pushArtifactDeltaToActivityWindows, setStatus, snapshotArtifactRows}=require('./foundation');
 let deps=null;
@@ -206,6 +207,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     }else autoRouteImportersForTargets();
     if(routed.openedProjects&&!routed.dataFiles.length){if(panelAlreadyOpen)closeImportWorkbench();return;}
     $('#importPanel').classList.remove('hidden');
+    watchImportTargets();
     renderImportWorkbench();
     if(routed.openedProjects&&routed.dataFiles.length)setStatus(`已自动识别并打开 ${routed.openedProjects} 个工程，其余 ${routed.dataFiles.length} 个文件保留在数据导入工作台。`);
   }
@@ -241,6 +243,12 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     }
   }
 
+  let releaseImportTargets=null;
+  function watchImportTargets(){
+    if(!releaseImportTargets)releaseImportTargets=watchTargetCatalog(window.DKDSPlugins?.events,()=>{
+      if(!$('#importPanel').classList.contains('hidden')&&!importScope())renderImportTargets();
+    });
+  }
   function renderImportTargets(){
     const bar=document.querySelector('.import-target-bar');
     const scope=importScope();
@@ -248,9 +256,10 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
     const title=document.querySelector('.import-workbench-header h2');
     if(title)title.textContent=scope?`导入到 ${scope.label}`:'数据导入工作台';
     const host=$('#importTargetOptions');if(!host)return;
-    if(scope){host.innerHTML='';return;}
-    const targets=dataConsumerTargets(),selected=new Set(ensureImportTargets());host.innerHTML='';
-    for(const row of targets){const label=document.createElement('label');label.className='import-target-chip';label.innerHTML=`<input type="checkbox" value="${escapeHtml(row.id)}" ${selected.has(row.id)?'checked':''}><span class="import-target-icon">${escapeHtml(row.icon)}</span><span>${escapeHtml(row.label)}</span>`;label.querySelector('input').onchange=()=>{state.importDraft.targets=[...host.querySelectorAll('input:checked')].map(input=>String(input.value));autoRouteImportersForTargets();renderImportWorkbench();};host.appendChild(label);}
+    if(scope){host.replaceChildren();return;}
+    reconcileTargetChips(host,dataConsumerTargets(),new Set(ensureImportTargets()),chosen=>{
+      state.importDraft.targets=chosen;autoRouteImportersForTargets();renderImportWorkbench();
+    });
     renderImportTargetHint();
   }
 
@@ -262,6 +271,7 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
 
   function closeImportWorkbench(){if(state.mainHotUpdateHeld||state.mainHotUpdateStaged)return false;
     if(state.importDraft?.loading)importStream.abort('import-workbench-closed');
+    releaseImportTargets?.();releaseImportTargets=null;
     $('#importPanel').classList.add('hidden');
   }
 
@@ -596,7 +606,13 @@ const publishCapabilitySnapshot=(...args)=>deps.windows.publishCapabilitySnapsho
   }
 
   function renderImportGlobalSummary(){
-    const checked=state.importDraft.files.filter(f=>f.checked);
+    const files=state.importDraft.files,checked=state.importDraft.files.filter(f=>f.checked);
+    // Availability is selection state, not theme paint. "Remove" refers to
+    // the active preview row, which may itself be unchecked.
+    $('#importCheckAllBtn').disabled=checked.length===files.length;
+    $('#importInvertBtn').disabled=!files.length;
+    $('#importUncheckAllBtn').disabled=!checked.length;
+    $('#importRemoveBtn').disabled=!importActiveItem();
     let objects=0,errors=0,pending=0;
     const providerNames=new Set();
     for(const item of checked){

@@ -135,6 +135,10 @@ impl PrivateEncoded{
 impl Drop for Encoder{fn drop(&mut self){self.writer.take();self.private.take();}}
 #[cfg(test)]
 pub(super) fn decode_luma(path:&Path,width:usize,height:usize)->R<(u32,u8,u8,i64)>{
+    decode_luma_clock(path,width,height).map(|(count,min,max,last,_)|(count,min,max,last))
+}
+#[cfg(test)]
+pub(super) fn decode_luma_clock(path:&Path,width:usize,height:usize)->R<(u32,u8,u8,i64,Option<i64>)>{
     let (local_path,_identity_witness)=handle_stream::decoder_local_path(path)?;
     let name=wide(&local_path);unsafe{
         let reader=MFCreateSourceReaderFromURL(PCWSTR(name.as_ptr()),None::<&IMFAttributes>).map_err(err)?;
@@ -149,14 +153,15 @@ pub(super) fn decode_luma(path:&Path,width:usize,height:usize)->R<(u32,u8,u8,i64
         let current=reader.GetCurrentMediaType(stream).map_err(err)?;
         let size=current.GetUINT64(&MF_MT_FRAME_SIZE).map_err(err)?;
         if size!=(((width as u64)<<32)|(height as u64)){return Err("decoded size differs".into());}
-        let(mut count,mut minimum,mut maximum,mut last)=(0u32,255u8,0u8,-1i64);
+        let(mut count,mut minimum,mut maximum,mut last,mut end)=(0u32,255u8,0u8,-1i64,None);
         for _ in 0..600 {
             let(mut flags,mut stamp,mut sample)=(0u32,0i64,None);
             reader.ReadSample(stream,0,None,Some(&mut flags),Some(&mut stamp),Some(&mut sample)).map_err(err)?;
-            if flags&(MF_SOURCE_READERF_ENDOFSTREAM.0 as u32)!=0{return Ok((count,minimum,maximum,last));}
+            if flags&(MF_SOURCE_READERF_ENDOFSTREAM.0 as u32)!=0{return Ok((count,minimum,maximum,last,end));}
             if let Some(sample)=sample{
                 if stamp<=last{return Err("decoded timestamps not increasing".into());}
                 last=stamp;
+                end=sample.GetSampleDuration().ok().filter(|d|*d>0).and_then(|d|stamp.checked_add(d));
                 let buffer=sample.ConvertToContiguousBuffer().map_err(err)?;
                 let(mut data,mut length)=(ptr::null_mut(),0u32);
                 buffer.Lock(&mut data,None,Some(&mut length)).map_err(err)?;

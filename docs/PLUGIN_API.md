@@ -783,6 +783,8 @@ const ok = await ctx.ui.dialogs.confirm({
 
 `alert()`、`confirm()` 和 `prompt()` 都返回 Promise；弹窗 DOM 与视觉由宿主拥有。
 
+键盘只操作最上层弹窗：Tab / Shift+Tab 在可用控件间循环，Enter 或空格激活当前按钮，Esc 走取消；关闭后焦点返回先前的控件。单行输入框的 Enter 只提交显式、可用且非破坏性的默认动作，不在输入法组合期间提交，也不替用户点击原生文件保存。可用 `disabled: true` 禁用某个按钮。
+
 ### Theme profiles (`ctx.ui.theme`)
 
 Theme Contract 3.9 将主题作为第一类 `pluginType: "theme"`。主题插件必须声明 `requiresCore: ["ui.theme"]`，通过 `ctx.ui.theme.register(id,{modes:{light:{...},dark:{...}},material:{...},motion:{...}})` 注册 profile，并可由插件中心或 `ctx.ui.theme.activate(id)` 激活。

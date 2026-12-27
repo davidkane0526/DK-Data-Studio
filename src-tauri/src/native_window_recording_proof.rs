@@ -499,6 +499,83 @@ fn actual_product_native_recording_controller(){
 }
 
 
+// Run the real 270-second product clock, with no test override. Use only a
+// runner-owned moving fixture and a temporary exact folder grant. The long
+// final pause also exercises automatic commit when no new frame arrives.
+#[test]
+fn actual_product_recording_deadline_and_paused_media(){
+    use super::super::{CaptureState,FolderGrant,AttestedMainWindow,NativeTarget,NativeAction,native_recording_controller::Controller,native_recording_directory::NativeDirectoryLease};
+    use super::HostCommand;
+    use std::sync::Arc;
+    fn paint_for(window:&FixtureWindow,duration:Duration){
+        let start=Instant::now();let mut prior=u128::MAX;
+        while start.elapsed()<duration{
+            let slot=start.elapsed().as_millis()/16;
+            if prior!=slot{prior=slot;window.paint(if (slot/8)%2==0{30+(slot%8) as u32}else{216+(slot%8) as u32});}
+            FixtureWindow::pump();thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let output=tempfile::tempdir_in(require_hosted_fixture()).unwrap();
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let target=FixtureWindow::create(instance,&w!("DKDS deadline fixture"),40,40,640,360).unwrap();
+    paint_for(&target,Duration::from_millis(200));
+    let capture=CaptureState::default();let folder="d".repeat(32);
+    capture.install_folder(FolderGrant{id:folder.clone(),path:output.path().to_owned(),page:0,
+        native:Some(Arc::new(NativeDirectoryLease::open(output.path(),0).unwrap()))}).unwrap();
+    let reservation=capture.reserve_selected_native(0,&folder,NativeTarget::OwnMain(AttestedMainWindow::observe(target.hwnd.0 as usize).unwrap())).unwrap();
+    let id=reservation.session_id();let mut controller=Controller::default();
+    let await_state=|c:&mut Controller,wanted:&str|{
+        let until=Instant::now()+Duration::from_secs(20);
+        loop{
+            let r=c.control(0,id,NativeAction::Status).unwrap();
+            if r.state==wanted{return r;}
+            assert!(r.state!="failed"&&Instant::now()<until,"expected {wanted}, got {r:?}");
+            paint_for(&target,Duration::from_millis(15));
+        }
+    };
+    assert_eq!(controller.begin(HostCommand::start(reservation,"synthetic-deadline.mp4".into(),15),id,0).unwrap().state,"starting");
+    await_state(&mut controller,"recording");
+    let began=Instant::now();
+    paint_for(&target,Duration::from_millis(1500));
+    controller.control(0,id,NativeAction::Pause).unwrap();let first=await_state(&mut controller,"paused");
+    paint_for(&target,Duration::from_secs(8));
+    assert_eq!(await_state(&mut controller,"paused").accepted,first.accepted);
+    controller.control(0,id,NativeAction::Resume).unwrap();await_state(&mut controller,"recording");
+    paint_for(&target,Duration::from_millis(1500));
+    controller.control(0,id,NativeAction::Pause).unwrap();let paused=await_state(&mut controller,"paused");
+    assert!(paused.accepted.unwrap()>first.accepted.unwrap());
+    // No control request drives expiry. The worker must finalize by itself.
+    while !capture.native.idle(){
+        FixtureWindow::pump();thread::sleep(Duration::from_millis(40));
+        assert!(began.elapsed()<Duration::from_secs(292),"deadline did not commit and relinquish the writer");
+    }
+    let wall=began.elapsed();
+    assert!(wall>=Duration::from_secs(269),"recording stopped before its rated limit: {wall:?}");
+    assert!(controller.control(1,id,NativeAction::Status).is_err());
+    assert!(controller.control(0,id+1,NativeAction::Cancel).is_err());
+    // A click queued after the actual commit but before the next status poll
+    // must see the committed receipt, not cancel or misreport that file.
+    controller.control(0,id,NativeAction::Stop).unwrap();
+    let saved=await_state(&mut controller,"saved");
+    assert_eq!(controller.control(0,id,NativeAction::Cancel).unwrap().state,"saved");
+    assert_eq!(saved.accepted,paused.accepted);
+    assert_eq!(fs::read_dir(output.path()).unwrap().count(),1);
+    assert!(saved.cleanup_error.is_none());
+    let path=PathBuf::from(saved.path.unwrap());
+    controller.shutdown().unwrap();
+    let _apartment=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
+    let(decoded,min,max,last,end)=encoder::decode_luma_clock(&path,saved.width.unwrap(),saved.height.unwrap()).unwrap();
+    let end=end.expect("last decoded sample duration must be present");
+    assert_eq!(decoded,saved.accepted.unwrap());assert!(min<65&&max>180);
+    assert!((22_000_000..=55_000_000).contains(&end)&&end>last,"decoded media includes a pause or lost active time: {end}");
+    let rate=(i64::from(decoded)-1)*frames::TICKS_PER_SECOND*1000/last;
+    assert!((12_000..=15_600).contains(&rate),"unexpected decoded frame rate {rate}");
+    println!("PRODUCT NATIVE DEADLINE PASS: wallMs={} decoded={decoded} duration100ns={end} lastMedia100ns={last} decodedMilliFps={rate} autoCommitted=true pauseExcluded=true exactSession=true",wall.as_millis());
+}
+
+
 // Actual product worker, not the separate capture/encoder comparison actor.
 // Exercise the new start order with real native owner, handle destination,
 // exact odd/even geometry, genuine 30 FPS QPC and decoded MP4.
