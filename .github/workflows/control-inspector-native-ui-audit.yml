@@ -1,0 +1,37 @@
+name: Exact Control Inspector theme current signed Windows visual audit (disposable)
+on:
+  push:
+    branches: [feat/control-inspector-native-ui-audit]
+permissions:
+  contents: read
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [dkds-electron, dkds-tauri, dkts-electron, dkts-tauri]
+    runs-on: windows-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify proof parser and install exact public package in fresh hosted profile
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          foreach($script in @('scripts/control-inspector-native-audit/MeasurePhysicalVisual.ps1','scripts/control-inspector-native-audit/ProbePhysicalVisual.ps1')){
+            $tokens=$null;$errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script),[ref]$tokens,[ref]$errors) | Out-Null
+            if($errors.Count){$errors|ForEach-Object{Write-Host $_.Message};throw 'Visual audit parser failed'}
+          }
+          ./scripts/control-inspector-native-audit/MeasurePhysicalVisual.ps1 -Pins ./scripts/current-signed-ui-audit/pins.json -Plugin ./scripts/control-inspector-native-audit/Control-Inspector-1.0.0.dkplugin -Variant '${{ matrix.variant }}' -DisposableRunner
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: control-inspector-native-ui-${{ matrix.variant }}
+          path: ${{ runner.temp }}/control-inspector-native-audit-evidence
+          if-no-files-found: warn
