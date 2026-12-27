@@ -1,3 +1,9 @@
+# 3.72.111
+
+- Correct shared Theme component identity, per-mode Gallery preview, focus/pressed/disabled and variant depth consumption, and independent workspace surface ownership. Theme diagnostics now distinguish observed paint, mapped/unused slots and intentionally composed controls.
+- Consolidate Plugin Manager controls, retain actual cached coverage only, and expose the existing bounded JS authoring draft path without granting additional capabilities. Fit small desktop work areas while preserving ordinary main-window state and geometry.
+- Use semantic neutral empty scientific plot labels and bundle the exact reviewed Data Center 1.15.42 package.
+
 # 3.72.110
 
 - Windows desktop SMB browsing can use the native folder picker for mapped network drives or direct UNC folders. Scope read-only browsing and imports to exactly the selected network directory; cancel leaves prior selection untouched. Keep the existing manual SMB connection available and do not reconnect automatically through it after choosing the native route.

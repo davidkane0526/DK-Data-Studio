@@ -41,34 +41,37 @@
   };
   function stateSlots(state){
     if(state==='selected')return {surface:'surfaceSelected',text:'textSelected',border:'borderActive',shadow:'shadowSelected',radius:'radius'};
-    if(state==='active')return {surface:'surfaceActive',text:'textActive',border:'borderActive',shadow:'shadowActive',radius:'radius'};
+    if(state==='pressed'||state==='active')return {surface:'surfaceActive',text:'textActive',border:'borderActive',shadow:'shadowActive',radius:'radius'};
     if(state==='hover')return {surface:'surfaceHover',text:'text',border:'borderHover',shadow:'shadowHover',radius:'radius'};
-    if(state==='disabled')return {surface:'surface',text:'textSoft',border:'border',shadow:'shadow',radius:'radius'};
+    if(state==='disabled')return {radius:'radius'};
     return {surface:'surface',text:'text',border:'border',shadow:'shadow',radius:'radius'};
   }
   function contextFor(target){return Semantic.componentContextOf?.(target)||'standalone';}
   function roleFor(target){return Semantic.nearestMaterialRole?.(target)||'';}
   function materialContextFor(target){return Semantic.nearestMaterialContext?.(target)||'';}
-  function variantDelta(baseRow={},resolvedRow={},variant=''){
+  function variantDelta(baseRow={},resolvedRow={},variant='',globalVariant={}){
     if(!variant)return {};
     const out={};
     for(const key of SLOT_KEYS){
       const value=resolvedRow?.[key];
-      if(value!==undefined&&value!==baseRow?.[key])out[key]=value;
+      // A global variant can otherwise survive a contextual base override,
+      // even when the resolved value equals the base. Preserve the actual
+      // resolver result rather than relying on inherited global variant paint.
+      if(value!==undefined&&(value!==baseRow?.[key]||Object.hasOwn(globalVariant,key)))out[key]=value;
     }
     return out;
   }
   function themeResolved(target,id,variant){
-    const profile=globalThis.DKDSTheme?.preview?.()||{},context=contextFor(target),role=roleFor(target),materialContext=materialContextFor(target),appearance=profile.appearance||{};
+    const profile=globalThis.DKDSTheme?.previewForElement?.(target)||globalThis.DKDSTheme?.preview?.()||{},context=contextFor(target),role=roleFor(target),materialContext=materialContextFor(target),appearance=profile.appearance||{};
     const baseRow=ThemeContract.resolveComponentAppearance?.(appearance,id,{context,role,variant:'',materialContext})||{};
     const row=ThemeContract.resolveComponentAppearance?.(appearance,id,{context,role,variant,materialContext})||baseRow;
-    const variantRow=variantDelta(baseRow,row,variant);
+    const variantRow=variantDelta(baseRow,row,variant,appearance.components?.[id]?.variants?.[variant]);
     return {profile,baseRow,row,variantRow,context,role,materialContext};
   }
   // Only reconcile tokens owned by this runtime. A freshly cloned node may
   // already contain old inline component tokens, so inspect those once; never
   // enumerate all possible component×variant×slot names per assignment.
-  const appliedTokens=new WeakMap(),ownedTokenNames=new Set();
+  const appliedTokens=new WeakMap(),ownedTokenNames=new Set(['--dkui-component-focus-ring']);
   for(const component of Object.keys(COMPONENTS))for(const slot of SLOT_KEYS){
     ownedTokenNames.add(cssVar(component,slot));
     for(const variant of VARIANTS)ownedTokenNames.add(variantCssVar(component,variant,slot));
@@ -116,6 +119,20 @@
     const white=contrastRgba('#fff'),black=contrastRgba('#000');
     const chosen=worst(fg)>=4.5?String(authored):worst(white)>=worst(black)?'#fff':'#000';
     if(contrastCache.size>=256)contrastCache.clear();contrastCache.set(cacheKey,chosen);return chosen;
+  }
+  function appendFocusContrast(resolved,desired){
+    const profile=resolved.profile,t=profile.tokens||{},authored=contrastRgba(t.focus);
+    if(!authored)return;
+    // A translucent focus token in older themes was designed as a soft
+    // halo, not a keyboard ring. Keep its hue when visibility permits;
+    // strengthen alpha or choose a high-contrast neutral if necessary.
+    const dark=profile.mode==='dark',canvas=contrastRgba(t.canvas)||(dark?[29,35,46,1]:[238,244,251,1]);
+    const slot={chrome:'surfaceElevated',sidebar:'surfaceSidebar',surface:'surface',elevated:'surfaceElevated',popover:'surfaceElevated',control:'controlBg',floating:'surfaceElevated'}[resolved.role]||'surface';
+    const base=contrastOver(canvas,dark?[17,24,39,1]:[255,255,255,1]),roleColor=contrastRgba(profile.appearance?.roles?.[resolved.role]?.surface||t[slot]),backdrops=roleColor?[base,contrastOver(roleColor,base)]:[base];
+    const score=color=>Math.min(...backdrops.map(bg=>contrastRatio(contrastOver(color,bg),bg)));
+    if(score(authored)>=3){desired.set('--dkui-component-focus-ring',String(t.focus));return;}
+    const opaque=[...authored.slice(0,3),1],white=[255,255,255,1],black=[0,0,0,1],chosen=score(opaque)>=3?opaque:score(white)>=score(black)?white:black;
+    desired.set('--dkui-component-focus-ring','rgb('+chosen.slice(0,3).map(Math.round).join(', ')+')');
   }
   function contrastVariant(profile,id,role,context,variant){
     const component=profile.appearance?.components?.[id]||{},roles=component.roles?.[role]||{},contexts=component.contexts?.[context]||{},roleContext=roles.contexts?.[context]||{};
@@ -183,10 +200,8 @@
     if(depth.length)setData(target,'dkdsComponentDepthStates',depth.join(' '));else clearData(target,'dkdsComponentDepthStates');
   }
   function applyElement(target){
-    const match=Semantic.resolveComponent(target);if(!match||match.target!==target){if(appliedTokens.has(target))reconcileElementVars(target,new Map());clearData(target,'dkdsTreeRowAppearance');clearChromeMarkers(target);return false;}
+    const match=Semantic.resolveComponent(target);if(!match||match.target!==target){if(appliedTokens.has(target))reconcileElementVars(target,new Map());clearData(target,'dkdsTreeRowAppearance');clearData(target,'dkdsComponentAppearanceMode');clearChromeMarkers(target);return false;}
     const id=match.id,variant=Semantic.variantOf(target,id),resolved=themeResolved(target,id,variant),desired=new Map();
-    // Gallery resolves each preview mode locally, not the currently active profile.
-    if(['treeRow','statusBar','floatingChrome'].includes(id)&&target.closest?.('[data-gallery-mode]')){reconcileElementVars(target,new Map());return true;}
     for(const slot of SLOT_KEYS){const value=resolved.baseRow?.[slot];if(value!==undefined&&value!=='')desired.set(cssVar(id,slot),String(value));}
     if(id==='treeRow'){
       // Only explicit TreeRow declarations opt in. Do not turn Core defaults or
@@ -201,33 +216,169 @@
       if(variant)for(const slot of SLOT_KEYS){const value=resolved.variantRow?.[slot];if(value!==undefined&&value!=='')desired.set(variantCssVar(id,variant,slot),String(value));}
     }
     if(id==='statusBar'||id==='floatingChrome')chromeAppearanceMarkers(target,resolved.row);else clearChromeMarkers(target);
+    // CSS must respect the actual pane mode even when the active document is
+    // the opposite mode. Keep regular and preview nodes on the same code path.
+    if(resolved.profile?.mode==='dark')setData(target,'dkdsComponentAppearanceMode','dark');else clearData(target,'dkdsComponentAppearanceMode');
     appendDarkContrast(target,id,variant,resolved,desired);
+    appendFocusContrast(resolved,desired);
     reconcileElementVars(target,desired);
     setData(target,'dkdsComponentContext',resolved.context||'standalone');setData(target,'dkdsComponentContextOwner','core-runtime');
     if(resolved.role)setData(target,'dkdsComponentMaterialRole',resolved.role);else clearData(target,'dkdsComponentMaterialRole');
     if(resolved.materialContext)setData(target,'dkdsComponentMaterialContext',resolved.materialContext);else clearData(target,'dkdsComponentMaterialContext');
     return true;
   }
-  function consumption(){
+  function stylesheetReferences(){
+    const references=new Map(),visited=new Set();let readable=0,failed=0,componentSheet=false;
+    const visitSheet=sheet=>{
+      if(!sheet||visited.has(sheet))return;visited.add(sheet);
+      const href=String(sheet.href||'');
+      // Only the actual local Core cascade and its imports; arbitrary plugin
+      // inline styles cannot manufacture a Core read path.
+      if(!/\/src\/(?:core\.css|mobile\.css|styles\/|plugin-window\/style\.css)/.test(href))return;
+      const source=href.slice(href.lastIndexOf('/src/')+1);
+      try{visit(sheet.cssRules,source);readable++;if(source==='src/styles/theme/component-appearance.css')componentSheet=true;}catch{failed++;}
+    };
+    const visit=(rules,source)=>{for(const rule of rules||[]){
+      if(rule.styleSheet){visitSheet(rule.styleSheet);continue;}
+      if(rule.cssRules)visit(rule.cssRules,source);
+      if(!rule.style||!rule.selectorText)continue;
+      const record=(text,property)=>{for(const m of String(text||'').matchAll(/var\(\s*(--dkui-[\w-]+)/g)){
+        const key=m[1];if(!references.has(key))references.set(key,new Set());
+        const refs=references.get(key);if(refs.size<8)refs.add(source+' '+rule.selectorText+' → '+property);
+      }};
+      for(let i=0;i<rule.style.length;i++){
+        const property=rule.style.item(i);record(rule.style.getPropertyValue(property),property);
+      }
+      // A shorthand containing var() can serialize as a shorthand while
+      // its expanded CSSOM longhands expose empty values (e.g. border-radius).
+      // Inspect the actual authored declaration serialization too.
+      record(rule.style.cssText,'declared CSS');
+    }};
+    for(const sheet of document.styleSheets||[])visitSheet(sheet);
+    return {references,readable:componentSheet&&failed===0?readable:0};
+  }
+  // These are explicitly documented composition contracts, not arbitrary
+  // exceptions for a mismatch. All other unreferenced declarations are
+  // reported as unused, including an allowed-but-unwired schema slot.
+  function suppressedSlot(id,slot){
+    if(['panelHeader','inspectorHeader'].includes(id)&&(/^shadow/.test(slot)||slot==='radius'))return 'parent material owns nested header silhouette';
+    return '';
+  }
+  const cssValue=(style,key)=>String(style?.getPropertyValue?.(key)||'').trim();
+  function equalPaint(a,b,kind){
+    if(a===b)return true;
+    if(['surface','text','border','focus'].includes(kind)){
+      const rgba=value=>{
+        const direct=contrastRgba(value);if(direct)return direct;
+        const m=String(value||'').match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)$/);
+        return m?[+m[1]*255,+m[2]*255,+m[3]*255,m[4]===undefined?1:+m[4]]:null;
+      };
+      const x=rgba(a),y=rgba(b);if(!x||!y)return null;
+      return Math.abs(x[3]-y[3])<.01&&(x[3]<.001||x.slice(0,3).every((n,i)=>Math.abs(n-y[i])<=1));
+    }
+    if(kind==='radius'){
+      const x=String(a).match(/^([\d.]+)px$/),y=String(b).match(/^([\d.]+)px$/);
+      return x&&y?Math.abs(+x[1]-+y[1])<.1:null;
+    }
+    if(kind==='shadow'){
+      if(a==='none'||b==='none')return false;
+      const normalize=value=>{
+        const segments=String(value).split(/,(?![^()]*\))/).map(v=>v.trim());
+        const rows=[];
+        for(const segment of segments){
+          const m=segment.match(/(?:rgba?\([^)]*\)|hsla?\([^)]*\)|#[a-f\d]{3,8}\b|transparent)/i);
+          if(!m)return null;
+          const nums=segment.replace(m[0],'').replace(/\binset\b/i,'').trim().split(/\s+/).map(v=>/^[-+]?\d*\.?\d+(?:px)?$/i.test(v)?parseFloat(v):NaN);
+          if(nums.length<2||nums.length>4||nums.some(n=>!Number.isFinite(n)))return null;
+          while(nums.length<4)nums.push(0);
+          rows.push({color:m[0],nums,inset:/\binset\b/i.test(segment)});
+        }
+        return rows;
+      };
+      const x=normalize(a),y=normalize(b);
+      if(!x||!y)return null;
+      if(x.length!==y.length)return false;
+      return x.every((row,i)=>row.inset===y[i].inset&&row.nums.every((n,j)=>Math.abs(n-y[i].nums[j])<.1)&&equalPaint(row.color,y[i].color,'text')===true);
+    }
+    return null;
+  }
+  function paintOwnerException(target,id,kind,state){
+    const parent=target.parentElement,match=selector=>target.matches?.(selector),depth=['border','radius','shadow'].includes(kind);
+    if(id==='field'&&match('[data-dkds-field-layout="integrated"]')&&(depth||kind==='surface'))return 'integrated field shell owns paint';
+    if(id==='menuItem'&&match('[data-dkds-tree-row-appearance="true"]>.dkds-list>.dkds-list-item'))return 'TreeRow owns its list-item paint';
+    if(id==='toolbarAction'&&parent?.matches?.('[data-dkds-component-identity="floatingChrome"].dkds-integrated-action-group')&&depth)return 'fused FloatingChrome owns edge / depth';
+    if(id==='toolbarAction'&&(parent?.matches?.('.dkds-segmented-command-group')||parent?.matches?.('.menu-anchor')&&parent.parentElement?.matches?.('.dkds-segmented-command-group')))return 'segmented ToolbarGroup owns child paint';
+    if(id==='toolbarAction'&&match('.dkds-panel-close-button,.window-control-btn,.dkds-portable-icon-action,.project-tab-close,#lanWebMinimizeBtn')&&state==='idle'&&(depth||kind==='surface'))return 'quiet chrome hit region has no resting card';
+    if(id==='tab'&&match('.project-tab')&&kind==='radius')return 'project tab joins workspace at bottom';
+    if(id==='tab'&&target.closest?.('[data-dkds-unit-template="tabs-v2"][data-dkds-unit-variant="compact"]'))return 'compact tabs consume ToolbarAction paint by Unit contract';
+    if(['panelHeader','inspectorHeader'].includes(id)&&(kind==='shadow'||kind==='radius')&&target.closest?.('.dkds-portable-view,.dkds-plot-view,.dkds-group-plot,.dkds-group-plot-card,.trend-card,.dkds-analysis-prime-panel'))return 'parent Material owns nested header silhouette';
+    if(id==='menuItem'&&match('.dkds-legend-item,.dkds-plot-legend-item')&&(depth||kind==='surface'))return 'scientific legend uses compact label geometry';
+    if(id==='toolbarAction'&&match('.dkds-panel-close-button,.window-control-close')&&state==='hover'&&kind==='text')return 'close retains danger foreground';
+    if(id==='toolbarAction'&&target.closest?.('[data-dkds-component-identity="panelHeader"],[data-dkds-component-identity="inspectorHeader"]')&&(kind==='radius'||state==='hover'&&depth))return 'titlebar integrated command silhouette';
+    if(id==='menuItem'&&match('.dkds-theme-profile-option[aria-selected="true"]')&&(kind==='shadow'||kind==='border'))return 'theme selection check owns selection indicator';
+    if(id==='treeRow'&&kind==='border'&&target.querySelector?.('.dkds-list>.dkds-list-item:focus-visible'))return 'TreeRow keyboard focus owns outline';
+    return '';
+  }
+  function observedPaint(target,id,state,variant,resolved,composed,style,trace){
+    if(!target.getClientRects?.().length)return Object.freeze([]);
+    const rows=[],recipe=String(target.dataset.dkdsMaterialRecipe||''),optical=recipe&&recipe!=='clear';
+    for(const [kind,row] of Object.entries(resolved)){
+      const semantic=row.source==='semantic-state',expected=semantic?row.value:String(row.expected??row.value),sourcePath=row.sourcePath||'';
+      if(!semantic&&!sourcePath)continue;
+      let property={surface:'background-color',text:'color',border:id==='treeRow'?'outline-color':['panelHeader','inspectorHeader'].includes(id)?'border-bottom-color':'border-top-color',shadow:'box-shadow',radius:'border-top-left-radius'}[kind];
+      if(!property)continue;
+      let actual=cssValue(style,property),reason=paintOwnerException(target,id,kind,state),status;
+      // The visible colour of optical material is composited; validate the
+      // actual renderer input and do not claim its final paint is identical.
+      if(!reason&&optical&&['surface','border'].includes(kind)&&['statusBar','floatingChrome','toolbarGroup'].includes(id)){
+        property=kind==='surface'?'--dkds-material-base':'--dkds-material-border';actual=cssValue(style,property);
+        const same=equalPaint(expected,actual,kind);status=same===true?'RECIPE_INPUT_MATCH':same===false?'TOKEN_NOT_CONSUMED':'NOT_VERIFIED';
+      }else if(!reason&&optical&&kind==='shadow')reason='material recipe composes optical shadow layers';
+      if(!reason&&kind==='text'&&['tab','toolbarAction'].includes(id)&&composed.profile.mode==='dark'&&cssValue(style,'--dkds-ca-dark-contrast')){
+        const adjusted=cssValue(style,'--dkds-ca-dark-contrast'),same=equalPaint(adjusted,actual,'text');
+        if(same===true&&equalPaint(expected,actual,'text')===false)reason='accessible contrast guard changed foreground';
+      }
+      if(reason)status='COMPOSITION_OWNED';
+      if(!status){const same=equalPaint(expected,actual,kind);status=same===true?'CONSUMED':same===false?'TOKEN_NOT_CONSUMED':'NOT_VERIFIED';}
+      rows.push(Object.freeze({elementId:target.id||'',component:id,variant,state,kind,property,slot:row.slot,sourcePath,cssVar:row.cssVar,expected,actual,status,reason:reason||''}));
+    }
+    if(target.matches?.(':focus-visible')){
+      let owner=target,reason='';
+      if(id==='toolbarAction'&&target.closest?.('.dkds-segmented-command-group')){owner=target.closest('.dkds-segmented-command-group');reason='group edge owns keyboard ring';}
+      else if(id==='menuItem'&&target.matches?.('[data-dkds-tree-row-appearance="true"]>.dkds-list>.dkds-list-item')){owner=target.closest('[data-dkds-tree-row-appearance="true"]');reason='TreeRow edge owns keyboard ring';}
+      const ownerStyle=getComputedStyle(owner),authored=cssValue(ownerStyle,'--dkui-focus'),expected=cssValue(ownerStyle,'--dkui-component-focus-ring')||authored,actual=cssValue(ownerStyle,'outline-color'),width=parseFloat(cssValue(ownerStyle,'outline-width'));
+      const same=equalPaint(expected,actual,'focus'),ring=cssValue(ownerStyle,'outline-style')!=='none'&&width>=1;
+      rows.push(Object.freeze({kind:'focus',property:'outline-color',slot:'focus',sourcePath:'focus',cssVar:'--dkui-focus',expected,actual,status:ring&&same===true?(expected===authored?'CONSUMED':'COMPOSITION_OWNED'):ring&&same===null?'NOT_VERIFIED':'TOKEN_NOT_CONSUMED',reason:reason||(expected!==authored?'accessible focus ring contrast guard':'')}));
+    }
+    return Object.freeze(rows);
+  }
+  function consumption(mapping=stylesheetReferences()){
     const components={};
+    const slotRow=(id,key,variant='')=>{const token=variant?variantCssVar(id,variant,key):cssVar(id,key),refs=[...(mapping.references.get(token)||[])],reason=suppressedSlot(id,key);return Object.freeze({path:'appearance.components.'+id+(variant?'.variants.'+variant:'')+'.'+key,fallback:variant?'appearance.components.'+id+'.'+key:FALLBACKS[id]?.[key]||'',cssVar:token,references:Object.freeze(refs),status:refs.length?'MAPPED':reason?'COMPOSITION_OWNED':mapping.readable?'AUTHORED_BUT_UNUSED':'NOT_VERIFIED',reason});};
     for(const [id,row] of Object.entries(COMPONENTS)){
-      const slots={};for(const key of SLOT_KEYS)slots[key]=Object.freeze({path:`appearance.components.${id}.${key}`,fallback:FALLBACKS[id]?.[key]||''});
-      const variants={};for(const variant of ThemeContract.componentVariantMap?.()?.[id]||[])variants[variant]=Object.freeze(Object.fromEntries(SLOT_KEYS.map(key=>[key,Object.freeze({path:`appearance.components.${id}.variants.${variant}.${key}`,fallback:`appearance.components.${id}.${key}`})])));
+      const slots={};for(const key of SLOT_KEYS)slots[key]=slotRow(id,key);
+      const variants={};for(const variant of ThemeContract.componentVariantMap?.()?.[id]||[])variants[variant]=Object.freeze(Object.fromEntries(SLOT_KEYS.map(key=>[key,slotRow(id,key,variant)])));
       components[id]=Object.freeze({label:row.label,selector:row.selector,expectedRole:row.expectedRole||'',slots:Object.freeze(slots),variants:Object.freeze(variants),contexts:COMPONENT_CONTEXTS,materialRoles:MATERIAL_ROLES});
     }
-    return Object.freeze({version:VERSION,contractVersion:globalThis.DKDSTheme?.contractVersion||ThemeContract.version,components:Object.freeze(components),componentContexts:COMPONENT_CONTEXTS,materialRoles:MATERIAL_ROLES,semantic:Object.freeze({primary:'accent',secondary:'accentAlt',info:'info',success:'success',warning:'warning',danger:'danger'}),scientific:Object.freeze({mode:'fallback-only',precedence:Object.freeze(['user-explicit','plugin-domain-explicit','project-saved','theme-fallback','core-default'])})});
+    const semantic=Object.freeze({primary:'accent',secondary:'accentAlt',info:'info',success:'success',warning:'warning',danger:'danger'}),semanticEvidence=Object.freeze(Object.entries(semantic).map(([name,token])=>{const refs=[...mapping.references.get('--dkui-'+kebab(token))||[]];return Object.freeze({name,token,references:Object.freeze(refs),status:refs.length?'MAPPED_NOT_OBSERVED':mapping.readable?'AUTHORED_BUT_UNUSED':'NOT_VERIFIED'});}));
+    return Object.freeze({version:VERSION,contractVersion:globalThis.DKDSTheme?.contractVersion||ThemeContract.version,components:Object.freeze(components),componentContexts:COMPONENT_CONTEXTS,materialRoles:MATERIAL_ROLES,semantic,semanticEvidence,scientific:Object.freeze({mode:'fallback-only',precedence:Object.freeze(['user-explicit','plugin-domain-explicit','project-saved','theme-fallback','core-default'])})});
   }
   function inspect(el){
     const match=Semantic.resolveComponent(el);if(!match)return Object.freeze({component:'',componentIdentity:'',state:'',variant:'',managed:false,status:'UNMANAGED_COMPONENT_APPEARANCE'});
-    const {id,target,definition}=match,state=Semantic.stateOf(target),variant=Semantic.variantOf(target,id),slots=stateSlots(state),style=getComputedStyle(target),composed=themeResolved(target,id,variant);
-    const assigned=String(target.dataset.dkdsComponentIdentity||''),selectorMatch=Semantic.components().find(row=>{try{return target.matches(row.selector);}catch{return false;}})?.id||id;
-    const identityStatus=assigned&&assigned!==selectorMatch?'WRONG_COMPONENT_IDENTITY':'MANAGED',resolved={};
+    const {id,target,definition}=match,state=Semantic.stateOf(target),variant=Semantic.variantOf(target,id),slots=stateSlots(['panelHeader','inspectorHeader','toolbarGroup'].includes(id)?'idle':id==='field'&&state!=='disabled'&&target.matches?.(':focus-visible')?'active':state),style=getComputedStyle(target),composed=themeResolved(target,id,variant),trace=ThemeContract.resolveComponentAppearanceTrace?.(composed.profile.appearance||{},id,{role:composed.role,context:composed.context,variant})||{paths:{}};
+    const assigned=String(target.dataset.dkdsComponentIdentity||''),selectorMatch=Semantic.selectorDefinition?.(target)?.id||id;
+    const identityStatus=assigned&&assigned!==selectorMatch&&target.dataset.dkdsComponentIdentityOwner!=='core-component'?'WRONG_COMPONENT_IDENTITY':'MANAGED',resolved={};
     for(const [kind,slot] of Object.entries(slots)){
       const variantVar=variant?variantCssVar(id,variant,slot):'',baseVar=cssVar(id,slot),variantValue=variantVar?style.getPropertyValue(variantVar).trim():'',baseValue=style.getPropertyValue(baseVar).trim(),value=variantValue||baseValue||fallbackValue(id,slot);
-      resolved[kind]=Object.freeze({slot,path:`appearance.components.${id} · role:${composed.role||'-'} · context:${composed.context||'standalone'}${variant?` · variant:${variant}`:''}`,cssVar:variantValue?variantVar:baseVar,value,source:Object.prototype.hasOwnProperty.call(composed.row||{},slot)?'theme-composed':'core-fallback',fallback:FALLBACKS[id]?.[slot]||''});
+      resolved[kind]=Object.freeze({slot,sourcePath:trace.paths[slot]||'',expected:composed.row?.[slot],path:`appearance.components.${id} · role:${composed.role||'-'} · context:${composed.context||'standalone'}${variant?` · variant:${variant}`:''}`,cssVar:variantValue?variantVar:baseVar,value,source:Object.prototype.hasOwnProperty.call(composed.row||{},slot)?'theme-composed':'core-fallback',fallback:FALLBACKS[id]?.[slot]||''});
+    }
+    if(state==='disabled'){
+      for(const [kind,token] of Object.entries({surface:'disabledSurface',text:'disabledText'})){
+        const name='--dkui-'+kebab(token);resolved[kind]=Object.freeze({slot:token,path:token,sourcePath:token,cssVar:name,value:style.getPropertyValue(name).trim(),source:'semantic-state',fallback:token});
+      }
     }
     const indicatorVar=variant&&style.getPropertyValue(variantCssVar(id,variant,'indicator')).trim()?variantCssVar(id,variant,'indicator'):cssVar(id,'indicator');
-    return Object.freeze({component:id,componentIdentity:id,label:definition.label,element:target,state,variant,componentContext:composed.context,materialRole:composed.role,materialContext:composed.materialContext,expectedRole:definition.expectedRole||'',managed:identityStatus==='MANAGED',status:identityStatus,resolved:Object.freeze(resolved),indicator:Object.freeze({slot:'indicator',path:`appearance.components.${id}.indicator`,cssVar:indicatorVar,value:style.getPropertyValue(indicatorVar).trim()||fallbackValue(id,'indicator'),source:Object.prototype.hasOwnProperty.call(composed.row||{},'indicator')?'theme-composed':'core-fallback',fallback:FALLBACKS[id]?.indicator||''})});
+    return Object.freeze({component:id,componentIdentity:id,label:definition.label,element:target,state,variant,componentContext:composed.context,materialRole:composed.role,materialContext:composed.materialContext,expectedRole:definition.expectedRole||'',profile:composed.profile.id||'',mode:composed.profile.mode||'',paint:observedPaint(target,id,state,variant,resolved,composed,style,trace),managed:identityStatus==='MANAGED',status:identityStatus,resolved:Object.freeze(resolved),indicator:Object.freeze({slot:'indicator',path:`appearance.components.${id}.indicator`,cssVar:indicatorVar,value:style.getPropertyValue(indicatorVar).trim()||fallbackValue(id,'indicator'),source:Object.prototype.hasOwnProperty.call(composed.row||{},'indicator')?'theme-composed':'core-fallback',fallback:FALLBACKS[id]?.indicator||''})});
   }
   const PERF={assignCalls:0,flushes:0,scheduleCalls:0,mutationRecords:0,ignoredNonHtml:0};
   function applyAssigned(root=document){
@@ -235,16 +386,52 @@
     const scope=root?.querySelectorAll?root:document,nodes=[];if(root?.matches?.('[data-dkds-component-identity]'))nodes.push(root);for(const el of scope.querySelectorAll?.('[data-dkds-component-identity]')||[])nodes.push(el);let applied=0;for(const el of new Set(nodes))if(applyElement(el))applied++;return Object.freeze({assigned:applied});
   }
   function assign(root=document,{syncSemantic=true}={}){if(syncSemantic)Semantic.assign(root);return applyAssigned(root);}
-  function authoredUsage(){
-    const authored=globalThis.DKDSTheme?.preview?.()?.appearance?.components||{},rows=[];
-    const walk=(component,node,path,meta={})=>{for(const [slot,value] of Object.entries(node||{})){if(slot==='variants'||slot==='contexts'||slot==='roles')continue;rows.push(Object.freeze({component,...meta,slot,path:`${path}.${slot}`,status:SLOT_KEYS.includes(slot)?'CONSUMED':'AUTHORED_BUT_UNUSED'}));}for(const [variant,row] of Object.entries(node?.variants||{}))walk(component,row,`${path}.variants.${variant}`,{...meta,variant});for(const [context,row] of Object.entries(node?.contexts||{}))walk(component,row,`${path}.contexts.${context}`,{...meta,context});for(const [role,row] of Object.entries(node?.roles||{}))walk(component,row,`${path}.roles.${role}`,{...meta,role});};
-    for(const [component,row] of Object.entries(authored))walk(component,row,`appearance.components.${component}`);return Object.freeze(rows);
+  function authoredUsage({observations=[],component='',mapping=stylesheetReferences()}={}){
+    const authored=globalThis.DKDSTheme?.preview?.()?.appearance?.components||{},rows=[],observed=new Map();
+    for(const evidence of observations)if(evidence.sourcePath){
+      if(!observed.has(evidence.sourcePath))observed.set(evidence.sourcePath,[]);
+      observed.get(evidence.sourcePath).push(evidence);
+    }
+    const walk=(id,node,path,meta={})=>{
+      for(const [slot,value] of Object.entries(node||{})){
+        if(['variants','contexts','roles'].includes(slot))continue;
+        const fullPath=path+'.'+slot,token=meta.variant?variantCssVar(id,meta.variant,slot):cssVar(id,slot);
+        const refs=[...(mapping.references.get(token)||[])],evidence=observed.get(fullPath)||[],reason=suppressedSlot(id,slot);
+        const status=evidence.some(x=>x.status==='TOKEN_NOT_CONSUMED')?'TOKEN_NOT_CONSUMED':evidence.length&&evidence.every(x=>x.status==='COMPOSITION_OWNED')?'COMPOSITION_OWNED':refs.length&&evidence.some(x=>x.status==='CONSUMED'||x.status==='RECIPE_INPUT_MATCH')?'CONSUMED':refs.length?'MAPPED_NOT_OBSERVED':reason?'COMPOSITION_OWNED':mapping.readable?'AUTHORED_BUT_UNUSED':'NOT_VERIFIED';
+        rows.push(Object.freeze({component:id,...meta,slot,path:fullPath,cssVar:token,status,reason,references:Object.freeze(refs),observations:Object.freeze(evidence)}));
+      }
+      for(const [variant,row] of Object.entries(node?.variants||{}))walk(id,row,path+'.variants.'+variant,{...meta,variant});
+      for(const [context,row] of Object.entries(node?.contexts||{}))walk(id,row,path+'.contexts.'+context,{...meta,context});
+      for(const [role,row] of Object.entries(node?.roles||{}))walk(id,row,path+'.roles.'+role,{...meta,role});
+    };
+    for(const [id,row] of Object.entries(authored))if(!component||id===component)walk(id,row,'appearance.components.'+id);
+    return Object.freeze(rows);
   }
   function scan(){
-    assign(document);const rows=[];
-    for(const [id,row] of Object.entries(COMPONENTS)){const nodes=[...(document.querySelectorAll?.(`[data-dkds-component-identity="${id}"]`)||[])],wrong=[];for(const el of nodes){const inspection=inspect(el);if(inspection.status!=='MANAGED')wrong.push(inspection.status);}rows.push(Object.freeze({component:id,label:row.label,count:nodes.length,expectedRole:row.expectedRole||'',status:!nodes.length?'NOT_PRESENT':wrong.length?'WRONG_COMPONENT_IDENTITY':'MANAGED',issues:Object.freeze(wrong)}));}
-    const authored=authoredUsage(),authoredUnused=authored.filter(row=>row.status==='AUTHORED_BUT_UNUSED').length,present=rows.filter(row=>row.status!=='NOT_PRESENT'),managed=present.filter(row=>row.status==='MANAGED').length,identityErrors=present.filter(row=>row.status==='WRONG_COMPONENT_IDENTITY').length;
-    return Object.freeze({version:VERSION,rows:Object.freeze(rows),authored,summary:Object.freeze({components:rows.length,present:present.length,managed,identityErrors,authoredUnused,ok:identityErrors===0&&authoredUnused===0})});
+    assign(document);const rows=[],observations=[],states=new Map(),mapping=stylesheetReferences();
+    for(const [id,row] of Object.entries(COMPONENTS)){
+      const nodes=[...(document.querySelectorAll?.('[data-dkds-component-identity="'+id+'"]')||[])].filter(el=>!el.closest?.('.dkds-theme-gallery-overlay')),wrong=[],disconnected=[];let visible=0;
+      for(const el of nodes){
+        if(!el.getClientRects?.().length){
+          const definition=Semantic.selectorDefinition?.(el);
+          if(definition&&definition.id!==id&&el.dataset.dkdsComponentIdentityOwner!=='core-component')wrong.push('WRONG_COMPONENT_IDENTITY');
+          continue;
+        }
+        visible++;
+        const inspection=inspect(el);if(inspection.status!=='MANAGED')wrong.push(inspection.status);
+        if(!inspection.paint?.length)continue;
+        for(const entry of inspection.paint){observations.push(entry);if(entry.status==='TOKEN_NOT_CONSUMED')disconnected.push(entry);}
+        const state=inspection.state,entries=inspection.paint;
+        if(!states.has(state))states.set(state,[]);
+        states.get(state).push(...entries);
+        for(const entry of entries.filter(entry=>entry.kind==='focus')){if(!states.has('focus'))states.set('focus',[]);states.get('focus').push(entry);}
+      }
+      const status=!nodes.length?'NOT_PRESENT':wrong.length?'WRONG_COMPONENT_IDENTITY':!visible?'NOT_OBSERVED':disconnected.length?'TOKEN_NOT_CONSUMED':'MANAGED';
+      rows.push(Object.freeze({component:id,label:row.label,count:nodes.length,visible,expectedRole:row.expectedRole||'',status,issues:Object.freeze([...wrong,...disconnected])}));
+    }
+    const authored=authoredUsage({observations,mapping}),authoredUnused=authored.filter(row=>row.status==='AUTHORED_BUT_UNUSED').length,tokenDisconnected=observations.filter(x=>x.status==='TOKEN_NOT_CONSUMED').length,present=rows.filter(row=>row.status!=='NOT_PRESENT'&&row.status!=='NOT_OBSERVED'),managed=present.filter(row=>row.status==='MANAGED').length,identityErrors=present.filter(row=>row.status==='WRONG_COMPONENT_IDENTITY').length;
+    const interaction=Object.freeze(['idle','hover','pressed','active','selected','disabled','focus'].map(state=>{const entries=states.get(state)||[];return Object.freeze({state,status:entries.some(x=>x.status==='TOKEN_NOT_CONSUMED')?'TOKEN_NOT_CONSUMED':entries.some(x=>x.status==='CONSUMED'||x.status==='RECIPE_INPUT_MATCH')?'MANAGED':'NOT_OBSERVED',observations:entries.length});}));
+    return Object.freeze({version:VERSION,rows:Object.freeze(rows),authored,consumption:consumption(mapping),observations:Object.freeze(observations),interaction,summary:Object.freeze({components:rows.length,present:present.length,managed,identityErrors,authoredUnused,tokenDisconnected,ok:identityErrors===0&&authoredUnused===0&&tokenDisconnected===0})});
   }
   let observerCleanup=null,appearanceFrame=false;const pendingAppearanceRoots=new Set();
   const FrameScheduler=globalThis.DKDSFrameScheduler;

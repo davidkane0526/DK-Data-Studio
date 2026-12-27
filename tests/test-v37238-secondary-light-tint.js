@@ -20,7 +20,7 @@ for(const token of [
 assert(!body.includes('accent-alt-soft'),'Secondary no longer falls back to the theme soft fill.');
 // Locate complete current contrast rules by selector and declaration boundary,
 // not the obsolete hard-coded color declaration (now a derived Theme slot).
-const dark=[...css.matchAll(/(?:^|\n)(html\[data-dkds-theme="dark"\][^{\n]*\[data-dkds-component-identity="toolbarAction"\][^{\n]*)\{([^}]*)\}/g)];
+const dark=[...css.matchAll(/(?:^|\n)(body\.dkds-modern-ui \[data-dkds-component-identity="toolbarAction"\]\[data-dkds-component-appearance-mode="dark"\][^{\n]*)\{([^}]*)\}/g)];
 const contrast=dark.filter(([,selector,declarations])=>declarations.includes('--dkds-ca-dark-contrast:'));
 assert.strictEqual(contrast.length,4,'Idle, hover, active and selected dark toolbar contrast rules remain covered.');
 for(const [index,state] of ['idle','hover','active','selected'].entries()){

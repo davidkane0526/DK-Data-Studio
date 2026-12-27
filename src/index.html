@@ -71,7 +71,7 @@
   <div id="app">
     <header class="topbar dkds-material-role-chrome">
       <div class="topbar-primary">
-        <div class="brand"><img class="brand-mark" src="../assets/dkds-mark.svg" alt="" aria-hidden="true"><span class="brand-full">DK Data Studio</span><button id="appVersionBtn" class="dkds-version-trigger" type="button" aria-label="软件更新" aria-controls="updatePanel"><span class="version">v3.72.110</span></button></div>
+        <div class="brand"><img class="brand-mark" src="../assets/dkds-mark.svg" alt="" aria-hidden="true"><span class="brand-full">DK Data Studio</span><button id="appVersionBtn" class="dkds-version-trigger" type="button" aria-label="软件更新" aria-controls="updatePanel"><span class="version">v3.72.111</span></button></div>
 
         <div class="global-commandbar" aria-label="全局命令">
           <div class="toolbar-group file-command-group dkds-segmented-command-group" role="group" aria-label="文件操作">
@@ -215,6 +215,8 @@
           </div>
           <div class="plugin-manager-action-group">
           <button id="pluginManagerInstallBtn" class="primary">安装插件</button>
+          <button id="pluginManagerAuthorJsBtn" type="button" hidden>从 JavaScript 创建</button>
+          <button id="pluginManagerExportJsBtn" type="button" data-dkds-native-save="export" hidden>导出 JS 插件</button>
           <button id="pluginManagerAuthorPythonBtn" type="button">从 Python / Jupyter 创建</button>
           <button id="pluginManagerOpenFolderBtn">插件目录</button>
           </div>
@@ -815,6 +817,7 @@
   <script src="core/services/mcp-runtime.js"></script>
   <script src="core/plugins/devtools.js"></script>
   <script src="core/plugins/plugin-authoring-ui.js"></script>
+  <script src="core/host/electron-js-authoring-ui.js"></script>
 <script src="core/plugins/manager-ui.js"></script>
   <script src="generated/plugin-index.js"></script>
   <script src="generated/runtime/app.js"></script>

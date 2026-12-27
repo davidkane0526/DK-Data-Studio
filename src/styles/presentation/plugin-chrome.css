@@ -228,3 +228,4 @@ html[data-dkds-host="mobile"].react-native-client body.dkds-modern-ui [data-dkds
 }
 
 .plugin-manager-summary-refresh{border-radius:7px}
+.plugin-manager-summary-refresh-icon{fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}

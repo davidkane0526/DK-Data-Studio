@@ -34,7 +34,7 @@ const { createShutdownRuntime } = require('./main-modules/shutdown-runtime');
 const { installScreenCaptureIpc } = require('./main-modules/screen-capture-runtime');
 const {installFolderIpc}=require('./main-modules/data-folder-grants');
 const {collectRuntimeStatus}=require('./main-modules/runtime-status');
-const {initialMainWindowOptions}=require('./main-modules/initial-main-window-options');
+const {initialMainWindowOptions,trackMinimum}=require('./main-modules/initial-main-window-options');
 
 const DKDSProjectFormat = require('../src/core/project/format');
 require('../src/project-importers/compatibility-gateway').register(DKDSProjectFormat);
@@ -129,7 +129,7 @@ const nativeDialogBroker=createNativeDialogBroker({BrowserWindow,logger:console}
 const confirmGeneratedPlugin=createConfirmWindow({BrowserWindow,appRoot:APP_ROOT});
 const nativeSaveRuntime=createNativeSaveRuntime({session,nativeDialogBroker});
 const sdkExportRuntime=createSdkExportRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker});
-const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,identify:identifyPluginDocument});
+const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,identify:identifyPluginDocument,builtinPluginIds:pluginPackageRuntime.builtinPluginIds});
 nativeSaveRuntime.installIntentTrace(ipcMain);
 
 const shutdownRuntime=createShutdownRuntime({app,
@@ -167,6 +167,7 @@ function createWindow() {
     webPreferences: commonWindowPreferences()
   });
   win.setMenuBarVisibility(false);
+  trackMinimum(win,screen);
   primaryWindow = win;
   mainHotProduct?.protectWindow(win);
   const publishMaximizedState=()=>{

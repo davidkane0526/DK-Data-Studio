@@ -6,6 +6,7 @@ module.exports = {
     { "file": "tests/smb-picker-owner-wire.test.cjs", "args": [] },
     { "file": "tests/native-helper-update-drain.test.cjs", "args": [] },
     { "file": "tests/plugin-manager-responsive-toolbar.test.cjs", "args": [] },
+    { "file": "tests/electron-js-authoring-draft.test.cjs", "args": [] },
     { "file": "tests/pulse-sampler-hot-update.test.js", "args": [] },
     { "file": "tests/active-super-context-reserve.test.cjs", "args": [] },
     { "file": "tests/test-generated-plugin-native-approval.js", "args": [] },
@@ -2399,6 +2400,7 @@ module.exports = {
     { "file": "tests/smb-picker-owner-wire.test.cjs", "args": [] },
     { "file": "tests/native-helper-update-drain.test.cjs", "args": [] },
     { "file": "tests/plugin-manager-responsive-toolbar.test.cjs", "args": [] },
+    { "file": "tests/electron-js-authoring-draft.test.cjs", "args": [] },
     { "file": "tests/pulse-sampler-hot-update.test.js", "args": [] },
     { "file": "tests/test-initial-main-window-options.js", "args": [] },
     { "file": "tests/signed-lan-feed-refresh.test.cjs", "args": [] },
@@ -4658,6 +4660,7 @@ module.exports = {
     { "file": "tests/electron-smb-typed-unc.test.cjs", "args": [] },
     { "file": "tests/electron-smb-native-picker-ui.test.cjs", "args": [] },
     { "file": "tests/plugin-manager-responsive-toolbar.test.cjs", "args": [] },
+    { "file": "tests/electron-js-authoring-draft.test.cjs", "args": [] },
     { "file": "tests/test-mobile-status-direct-edit.js", "args": [] },
     {
       "file": "tests/test-v371112-production-unit-cutover-closure.js",

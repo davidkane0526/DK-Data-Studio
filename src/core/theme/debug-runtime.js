@@ -153,14 +153,14 @@
 
   function inspect(el){
     const Renderer=globalThis.DKDSThemeMaterialRenderer,Semantic=globalThis.DKDSSemanticUI,Appearance=globalThis.DKDSThemeComponentAppearance,target=materialTarget(el),component=Appearance?.inspect?.(el)||{},semanticMatch=Semantic?.resolveComponent?.(el)||null;
-    const row=target&&Renderer?.inspect?Renderer.inspect(target):{status:'ROLE_MISSING',role:'',recipe:''},style=getComputedStyle(semanticMatch?.target||el||target),profile=globalThis.DKDSTheme?.preview?.()||{},expectedRole=component.expectedRole||Semantic?.expectedRole?.(semanticMatch?.target||el)||'',actualRole=row.role||'',expectedRecipe=actualRole?String(globalThis.DKDSTheme?.recipePolicy?.()?.[actualRole]||''):'';
+    const row=target&&Renderer?.inspect?Renderer.inspect(target):{status:'ROLE_MISSING',role:'',recipe:''},style=getComputedStyle(semanticMatch?.target||el||target),profile=globalThis.DKDSTheme?.previewForElement?.(semanticMatch?.target||el)||globalThis.DKDSTheme?.preview?.()||{},expectedRole=component.expectedRole||Semantic?.expectedRole?.(semanticMatch?.target||el)||'',actualRole=row.role||'',expectedRecipe=actualRole?String(globalThis.DKDSTheme?.recipeForElement?.(target||el,actualRole,component.materialContext||'')??(globalThis.DKDSTheme?.recipePolicy?.()?.[actualRole]||'')):'';
     const surface=component.resolved?.surface||null,text=component.resolved?.text||null,border=component.resolved?.border||null,statuses=[];
     if(!component.managed&&component.status==='UNMANAGED_COMPONENT_APPEARANCE')statuses.push('UNMANAGED_COMPONENT_APPEARANCE');
     if(component.status==='WRONG_COMPONENT_IDENTITY')statuses.push('WRONG_COMPONENT_IDENTITY');
     if(expectedRole&&actualRole&&expectedRole!==actualRole&&!['MATERIAL_PARENT_OWNED','MATERIAL_CHROME_OWNED','MATERIAL_SEMANTIC_OVERRIDE'].includes(row.status))statuses.push('ROLE_MISMATCH');
     if(actualRole&&expectedRecipe&&row.recipe&&expectedRecipe!==row.recipe)statuses.push('RECIPE_MISMATCH');
-    if(component.managed&&surface&&!surface.value&&!surface.fallback)statuses.push('TOKEN_NOT_CONSUMED');
-    const unused=Appearance?.authoredUsage?.()?.some?.(x=>x.status==='AUTHORED_BUT_UNUSED'&&x.component===component.component);if(unused)statuses.push('AUTHORED_BUT_UNUSED');
+    if(component.paint?.some(entry=>entry.status==='TOKEN_NOT_CONSUMED')||component.managed&&surface&&!surface.value&&!surface.fallback)statuses.push('TOKEN_NOT_CONSUMED');
+    const unused=globalThis.DKDSThemeCoverage?.latest?.()?.appearance?.authored?.some(x=>x.status==='AUTHORED_BUT_UNUSED'&&x.component===component.component);if(unused)statuses.push('AUTHORED_BUT_UNUSED');
     if(row.status==='OPAQUE_MATERIAL_OCCLUSION')statuses.push('OPAQUE_MATERIAL_OCCLUSION');
     if(row.status==='ENGINE_UNSUPPORTED')statuses.push('ENGINE_UNSUPPORTED');
     if(inlineAppearance(semanticMatch?.target||el)&&!(semanticMatch?.target||el)?.closest?.('svg,.dkds-scientific-surface-host,[data-series-id],[data-trace-id]'))statuses.push('HARDCODED_APPEARANCE');

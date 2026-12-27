@@ -150,6 +150,8 @@ body.dkds-modern-ui .dkds-plugin-workspace .dkds-scientific-axis-title {fill:var
 }
 .dkds-scientific-axis-title {fill:var(--text-primary)
 }
+.dkds-scientific-empty-state {fill:var(--text-secondary)
+}
 .dkds-scientific-curve {fill:none
 }
 .dkds-scientific-curve-hit {fill:none;stroke:transparent;stroke-width:14px

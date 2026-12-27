@@ -75,3 +75,18 @@ offComputed();offRaster();assert.equal(T.revisionState().subscribers,0);
 assert(afterModeComposition.materialAssign>0&&afterModeComposition.appearanceAssign>0&&afterModeComposition.contrastRefresh>0);
 
 console.log('v3.68.86 selective Theme revision PASS: only raster/computed-style subscribe; DOM theme settings synchronize once without duplicate event repaint.');
+
+// Gallery preview selects its own profile/mode, including bounded settings;
+// the live profile and its revision must not be changed by looking at it.
+T.registerProfile('preview.fixture',{label:'Preview fixture',recipes:{surface:'clear',contexts:{panel:{surface:'thin-glass'}}},settings:[{id:'previewFocus',label:'Focus',type:'select',options:['#112244','#335577'],target:{scope:'token',key:'focus',mode:'light'}}],modes:{light:{tokens:{focus:'#112244'}},dark:{tokens:{focus:'#8DFF26'}}}});
+const previewEl={closest:()=>({dataset:{galleryMode:'light',galleryProfile:'preview.fixture'}})};
+const liveId=T.profile(),liveMode=T.current(),liveRevision=T.revision(),before=T.previewForElement(previewEl);
+assert.equal(before.id,'preview.fixture');assert.equal(before.mode,'light');assert.equal(before.tokens.focus,'#112244');
+assert.equal(T.recipeForElement(previewEl,'surface','panel'),'thin-glass');
+assert.strictEqual(T.previewForElement(previewEl),before,'immutable preview composition is cached');
+T.setSetting('preview.fixture','previewFocus','#335577');
+const after=T.previewForElement(previewEl);
+assert.notStrictEqual(after,before,'settings invalidate the correct immutable profile/mode preview');assert.equal(after.tokens.focus,'#335577');
+assert.equal(T.preview('preview.fixture','dark').tokens.focus,'#8DFF26','mode-specific setting does not bleed');
+assert.equal(T.profile(),liveId);assert.equal(T.current(),liveMode);assert.equal(T.revision(),liveRevision);
+console.log('Gallery isolated profile/mode/recipe/settings preview and immutable cache passed.');

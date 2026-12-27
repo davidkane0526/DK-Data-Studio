@@ -33,7 +33,8 @@ body.plugin-window-host{
   background:var(--app-bg,#f6f8fb);
 }
 body.plugin-window-host #app{background:var(--app-bg,#f6f8fb)}
-body.plugin-window-host .analysis-page-body{background:var(--app-bg,#f6f8fb)}
+/* Analysis page body is layout only. Its enclosing MaterialSurface owns paint
+   through the shared Theme Contract, as in the main SUPER host. */
 .plugin-window-status{font-size:var(--ui-font-small,11px);background:var(--surface-primary);color:var(--text-tertiary);border-top:1px solid var(--border-subtle)}
 .plugin-window-error strong{font-size:var(--ui-font-page-title,18px)}
 .plugin-window-error span{font-size:var(--ui-font-small,11px)}

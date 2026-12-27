@@ -26,7 +26,12 @@ body.dkds-modern-ui [data-dkds-component-identity="tab"][data-dkds-component-var
   --dkds-ca-tab-border:var(--dkui-component-tab-variant-active-border,var(--dkui-component-tab-border-active,var(--dkui-selection-border)));
   --dkds-ca-tab-border-hover:var(--dkui-component-tab-variant-active-border-hover,var(--dkui-component-tab-variant-active-border,var(--dkui-component-tab-border-hover,var(--dkui-control-border))));
   --dkds-ca-tab-border-active:var(--dkui-component-tab-variant-active-border-active,var(--dkui-component-tab-variant-active-border,var(--dkui-component-tab-border-active,var(--dkui-selection-border))));
-  --dkds-ca-tab-indicator:var(--dkui-component-tab-variant-active-indicator,var(--dkui-component-tab-indicator,var(--dkui-accent)))
+  --dkds-ca-tab-indicator:var(--dkui-component-tab-variant-active-indicator,var(--dkui-component-tab-indicator,var(--dkui-accent)));
+  --dkds-ca-tab-shadow:var(--dkui-component-tab-variant-active-shadow,var(--dkui-component-tab-shadow,none));
+  --dkds-ca-tab-shadow-hover:var(--dkui-component-tab-variant-active-shadow-hover,var(--dkui-component-tab-shadow-hover,var(--dkds-ca-tab-shadow)));
+  --dkds-ca-tab-shadow-active:var(--dkui-component-tab-variant-active-shadow-active,var(--dkui-component-tab-shadow-active,var(--dkds-ca-tab-shadow)));
+  --dkds-ca-tab-shadow-selected:var(--dkui-component-tab-variant-active-shadow-selected,var(--dkui-component-tab-shadow-selected,var(--dkds-ca-tab-shadow)));
+  border-radius:var(--dkui-component-tab-variant-active-radius,var(--dkui-component-tab-radius,var(--dkui-radius)))
 }
 body.dkds-modern-ui [data-dkds-component-identity="tab"][data-dkds-component-variant="selected"]{
   --dkds-ca-tab-surface:var(--dkui-component-tab-variant-selected-surface,var(--dkui-component-tab-surface-selected,var(--dkui-selection-surface)));
@@ -39,7 +44,12 @@ body.dkds-modern-ui [data-dkds-component-identity="tab"][data-dkds-component-var
   --dkds-ca-tab-border:var(--dkui-component-tab-variant-selected-border,var(--dkui-component-tab-border-active,var(--dkui-selection-border)));
   --dkds-ca-tab-border-hover:var(--dkui-component-tab-variant-selected-border-hover,var(--dkui-component-tab-variant-selected-border,var(--dkui-component-tab-border-hover,var(--dkui-control-border))));
   --dkds-ca-tab-border-active:var(--dkui-component-tab-variant-selected-border-active,var(--dkui-component-tab-variant-selected-border,var(--dkui-component-tab-border-active,var(--dkui-selection-border))));
-  --dkds-ca-tab-indicator:var(--dkui-component-tab-variant-selected-indicator,var(--dkui-component-tab-indicator,var(--dkui-accent)))
+  --dkds-ca-tab-indicator:var(--dkui-component-tab-variant-selected-indicator,var(--dkui-component-tab-indicator,var(--dkui-accent)));
+  --dkds-ca-tab-shadow:var(--dkui-component-tab-variant-selected-shadow,var(--dkui-component-tab-shadow,none));
+  --dkds-ca-tab-shadow-hover:var(--dkui-component-tab-variant-selected-shadow-hover,var(--dkui-component-tab-shadow-hover,var(--dkds-ca-tab-shadow)));
+  --dkds-ca-tab-shadow-active:var(--dkui-component-tab-variant-selected-shadow-active,var(--dkui-component-tab-shadow-active,var(--dkds-ca-tab-shadow)));
+  --dkds-ca-tab-shadow-selected:var(--dkui-component-tab-variant-selected-shadow-selected,var(--dkui-component-tab-shadow-selected,var(--dkds-ca-tab-shadow)));
+  border-radius:var(--dkui-component-tab-variant-selected-radius,var(--dkui-component-tab-radius,var(--dkui-radius)))
 }
 body.dkds-modern-ui [data-dkds-component-identity="tab"][data-dkds-component-variant="quiet"]{
   --dkds-ca-tab-surface:var(--dkui-component-tab-variant-quiet-surface,var(--dkui-component-tab-surface,transparent));
@@ -47,10 +57,17 @@ body.dkds-modern-ui [data-dkds-component-identity="tab"][data-dkds-component-var
   --dkds-ca-tab-text:var(--dkui-component-tab-variant-quiet-text,var(--dkui-component-tab-text,var(--dkui-text-soft)));
   --dkds-ca-tab-border:var(--dkui-component-tab-variant-quiet-border,var(--dkui-component-tab-border,transparent));
   --dkds-ca-tab-border-hover:var(--dkui-component-tab-variant-quiet-border-hover,var(--dkui-component-tab-border-hover,var(--dkui-control-border)));
-  --dkds-ca-tab-indicator:var(--dkui-component-tab-variant-quiet-indicator,var(--dkui-component-tab-indicator,var(--dkui-accent)))
+  --dkds-ca-tab-indicator:var(--dkui-component-tab-variant-quiet-indicator,var(--dkui-component-tab-indicator,var(--dkui-accent)));
+  --dkds-ca-tab-shadow:var(--dkui-component-tab-variant-quiet-shadow,var(--dkui-component-tab-shadow,none));
+  --dkds-ca-tab-shadow-hover:var(--dkui-component-tab-variant-quiet-shadow-hover,var(--dkui-component-tab-shadow-hover,var(--dkds-ca-tab-shadow)));
+  --dkds-ca-tab-shadow-active:var(--dkui-component-tab-variant-quiet-shadow-active,var(--dkui-component-tab-shadow-active,var(--dkds-ca-tab-shadow)));
+  --dkds-ca-tab-shadow-selected:var(--dkui-component-tab-variant-quiet-shadow-selected,var(--dkui-component-tab-shadow-selected,var(--dkds-ca-tab-shadow)));
+  border-radius:var(--dkui-component-tab-variant-quiet-radius,var(--dkui-component-tab-radius,var(--dkui-radius)))
 }
-body.dkds-modern-ui [data-dkds-component-identity="tab"]:hover:not(:disabled){background:var(--dkds-ca-tab-surface-hover);border-color:var(--dkds-ca-tab-border-hover);box-shadow:var(--dkds-ca-tab-shadow-hover)}
-body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,[aria-pressed="true"]){background:var(--dkds-ca-tab-surface-active);color:var(--dkds-ca-tab-text-active);border-color:var(--dkds-ca-tab-border-active);box-shadow:var(--dkds-ca-tab-shadow-active)}
+body.dkds-modern-ui [data-dkds-component-identity="tab"]:focus-visible{outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkui-accent)));outline-offset:1px}
+body.dkds-modern-ui [data-dkds-component-identity="tab"]:hover:not(:disabled):where(:not(:active,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[aria-disabled="true"],.disabled)){background:var(--dkds-ca-tab-surface-hover);border-color:var(--dkds-ca-tab-border-hover);box-shadow:var(--dkds-ca-tab-shadow-hover)}
+body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,[aria-pressed="true"]),
+body.dkds-modern-ui [data-dkds-component-identity="tab"]:active:where(:not(:disabled,[aria-disabled="true"],.disabled)){background:var(--dkds-ca-tab-surface-active);color:var(--dkds-ca-tab-text-active);border-color:var(--dkds-ca-tab-border-active);box-shadow:var(--dkds-ca-tab-shadow-active)}
 body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.selected,[aria-selected="true"]){background:var(--dkds-ca-tab-surface-selected);color:var(--dkds-ca-tab-text-selected);border-color:var(--dkds-ca-tab-border-active);box-shadow:var(--dkds-ca-tab-shadow-selected)}
 
 /* Project tabs visually merge into the project workspace below. Keep the
@@ -131,6 +148,11 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
   --dkds-ca-action-border:var(--dkui-component-toolbar-action-variant-primary-border,var(--dkui-accent));
   --dkds-ca-action-border-hover:var(--dkui-component-toolbar-action-variant-primary-border-hover,var(--dkui-component-toolbar-action-variant-primary-border,var(--dkui-accent)));
   --dkds-ca-action-border-active:var(--dkui-component-toolbar-action-variant-primary-border-active,var(--dkui-component-toolbar-action-variant-primary-border,var(--dkui-accent)));
+  --dkds-ca-action-shadow:var(--dkui-component-toolbar-action-variant-primary-shadow,var(--dkui-component-toolbar-action-shadow,none));
+  --dkds-ca-action-shadow-hover:var(--dkui-component-toolbar-action-variant-primary-shadow-hover,var(--dkui-component-toolbar-action-shadow-hover,var(--dkds-ca-action-shadow)));
+  --dkds-ca-action-shadow-active:var(--dkui-component-toolbar-action-variant-primary-shadow-active,var(--dkui-component-toolbar-action-shadow-active,var(--dkds-ca-action-shadow)));
+  --dkds-ca-action-shadow-selected:var(--dkui-component-toolbar-action-variant-primary-shadow-selected,var(--dkui-component-toolbar-action-shadow-selected,var(--dkds-ca-action-shadow)));
+  border-radius:var(--dkui-component-toolbar-action-variant-primary-radius,var(--dkui-component-toolbar-action-radius,var(--ui-control-radius,8px)))
 }
 
 /* Theme 3.10 depth is resolved by Core from Component Context + Material Role. */
@@ -146,7 +168,12 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
   --dkds-ca-action-text-selected:var(--dkui-component-toolbar-action-variant-secondary-text-selected,var(--dkui-component-toolbar-action-variant-secondary-text,var(--dkds-light-action-tone)));
   --dkds-ca-action-border:var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkds-light-action-tone));
   --dkds-ca-action-border-hover:var(--dkui-component-toolbar-action-variant-secondary-border-hover,var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkds-light-action-tone)));
-  --dkds-ca-action-border-active:var(--dkui-component-toolbar-action-variant-secondary-border-active,var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkds-light-action-tone)))
+  --dkds-ca-action-border-active:var(--dkui-component-toolbar-action-variant-secondary-border-active,var(--dkui-component-toolbar-action-variant-secondary-border,var(--dkds-light-action-tone)));
+  --dkds-ca-action-shadow:var(--dkui-component-toolbar-action-variant-secondary-shadow,none);
+  --dkds-ca-action-shadow-hover:var(--dkui-component-toolbar-action-variant-secondary-shadow-hover,var(--dkds-ca-action-shadow));
+  --dkds-ca-action-shadow-active:var(--dkui-component-toolbar-action-variant-secondary-shadow-active,var(--dkds-ca-action-shadow));
+  --dkds-ca-action-shadow-selected:var(--dkui-component-toolbar-action-variant-secondary-shadow-selected,var(--dkds-ca-action-shadow));
+  border-radius:var(--dkui-component-toolbar-action-variant-secondary-radius,var(--dkui-component-toolbar-action-radius,var(--ui-control-radius,8px)))
 }
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-variant="active"]{
   --dkds-ca-action-surface:var(--dkui-component-toolbar-action-variant-active-surface,var(--dkui-component-toolbar-action-surface-active,var(--dkui-active-surface)));
@@ -159,6 +186,11 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
   --dkds-ca-action-border:var(--dkui-component-toolbar-action-variant-active-border,var(--dkui-component-toolbar-action-border-active,var(--dkui-selection-border)));
   --dkds-ca-action-border-hover:var(--dkui-component-toolbar-action-variant-active-border-hover,var(--dkui-component-toolbar-action-variant-active-border,var(--dkui-component-toolbar-action-border-hover,var(--dkui-control-border))));
   --dkds-ca-action-border-active:var(--dkui-component-toolbar-action-variant-active-border-active,var(--dkui-component-toolbar-action-variant-active-border,var(--dkui-component-toolbar-action-border-active,var(--dkui-selection-border))));
+  --dkds-ca-action-shadow:var(--dkui-component-toolbar-action-variant-active-shadow,var(--dkui-component-toolbar-action-shadow,none));
+  --dkds-ca-action-shadow-hover:var(--dkui-component-toolbar-action-variant-active-shadow-hover,var(--dkui-component-toolbar-action-shadow-hover,var(--dkds-ca-action-shadow)));
+  --dkds-ca-action-shadow-active:var(--dkui-component-toolbar-action-variant-active-shadow-active,var(--dkui-component-toolbar-action-shadow-active,var(--dkds-ca-action-shadow)));
+  --dkds-ca-action-shadow-selected:var(--dkui-component-toolbar-action-variant-active-shadow-selected,var(--dkui-component-toolbar-action-shadow-selected,var(--dkds-ca-action-shadow)));
+  border-radius:var(--dkui-component-toolbar-action-variant-active-radius,var(--dkui-component-toolbar-action-radius,var(--ui-control-radius,8px)))
 }
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-variant="selected"]{
   --dkds-ca-action-surface:var(--dkui-component-toolbar-action-variant-selected-surface,var(--dkui-component-toolbar-action-surface-selected,var(--dkui-selection-surface)));
@@ -171,6 +203,11 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
   --dkds-ca-action-border:var(--dkui-component-toolbar-action-variant-selected-border,var(--dkui-component-toolbar-action-border-active,var(--dkui-selection-border)));
   --dkds-ca-action-border-hover:var(--dkui-component-toolbar-action-variant-selected-border-hover,var(--dkui-component-toolbar-action-variant-selected-border,var(--dkui-component-toolbar-action-border-hover,var(--dkui-control-border))));
   --dkds-ca-action-border-active:var(--dkui-component-toolbar-action-variant-selected-border-active,var(--dkui-component-toolbar-action-variant-selected-border,var(--dkui-component-toolbar-action-border-active,var(--dkui-selection-border))));
+  --dkds-ca-action-shadow:var(--dkui-component-toolbar-action-variant-selected-shadow,var(--dkui-component-toolbar-action-shadow,none));
+  --dkds-ca-action-shadow-hover:var(--dkui-component-toolbar-action-variant-selected-shadow-hover,var(--dkui-component-toolbar-action-shadow-hover,var(--dkds-ca-action-shadow)));
+  --dkds-ca-action-shadow-active:var(--dkui-component-toolbar-action-variant-selected-shadow-active,var(--dkui-component-toolbar-action-shadow-active,var(--dkds-ca-action-shadow)));
+  --dkds-ca-action-shadow-selected:var(--dkui-component-toolbar-action-variant-selected-shadow-selected,var(--dkui-component-toolbar-action-shadow-selected,var(--dkds-ca-action-shadow)));
+  border-radius:var(--dkui-component-toolbar-action-variant-selected-radius,var(--dkui-component-toolbar-action-radius,var(--ui-control-radius,8px)))
 }
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-variant="quiet"]{
   --dkds-ca-action-surface:var(--dkui-component-toolbar-action-variant-quiet-surface,transparent);
@@ -183,6 +220,11 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
   --dkds-ca-action-border:var(--dkui-component-toolbar-action-variant-quiet-border,transparent);
   --dkds-ca-action-border-hover:var(--dkui-component-toolbar-action-variant-quiet-border-hover,var(--dkui-component-toolbar-action-variant-quiet-border,transparent));
   --dkds-ca-action-border-active:var(--dkui-component-toolbar-action-variant-quiet-border-active,var(--dkui-component-toolbar-action-variant-quiet-border,transparent));
+  --dkds-ca-action-shadow:var(--dkui-component-toolbar-action-variant-quiet-shadow,var(--dkui-component-toolbar-action-shadow,none));
+  --dkds-ca-action-shadow-hover:var(--dkui-component-toolbar-action-variant-quiet-shadow-hover,var(--dkui-component-toolbar-action-shadow-hover,var(--dkds-ca-action-shadow)));
+  --dkds-ca-action-shadow-active:var(--dkui-component-toolbar-action-variant-quiet-shadow-active,var(--dkui-component-toolbar-action-shadow-active,var(--dkds-ca-action-shadow)));
+  --dkds-ca-action-shadow-selected:var(--dkui-component-toolbar-action-variant-quiet-shadow-selected,var(--dkui-component-toolbar-action-shadow-selected,var(--dkds-ca-action-shadow)));
+  border-radius:var(--dkui-component-toolbar-action-variant-quiet-radius,var(--dkui-component-toolbar-action-radius,var(--ui-control-radius,8px)))
 }
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-variant="destructive"]{
   --dkds-ca-action-surface:var(--dkui-component-toolbar-action-variant-destructive-surface,var(--dkui-danger-soft));
@@ -198,7 +240,8 @@ body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-com
   --dkds-ca-action-shadow:var(--dkui-component-toolbar-action-variant-destructive-shadow,0 2px 8px color-mix(in srgb,var(--dkui-danger) 14%,transparent));
   --dkds-ca-action-shadow-hover:var(--dkui-component-toolbar-action-variant-destructive-shadow-hover,0 3px 10px color-mix(in srgb,var(--dkui-danger) 20%,transparent));
   --dkds-ca-action-shadow-active:var(--dkui-component-toolbar-action-variant-destructive-shadow-active,0 0 0 2px color-mix(in srgb,var(--dkui-danger) 14%,transparent));
-  --dkds-ca-action-shadow-selected:var(--dkui-component-toolbar-action-variant-destructive-shadow-selected,var(--dkds-ca-action-shadow-active))
+  --dkds-ca-action-shadow-selected:var(--dkui-component-toolbar-action-variant-destructive-shadow-selected,var(--dkds-ca-action-shadow-active));
+  border-radius:var(--dkui-component-toolbar-action-variant-destructive-radius,var(--dkui-component-toolbar-action-radius,var(--ui-control-radius,8px)))
 }
 /* File-transfer actions sit directly in the settings body. A restrained
    control edge makes each hit target legible without a tinted toolbar pill. */
@@ -207,11 +250,12 @@ body.dkds-modern-ui [data-profile-transfer] > [data-dkds-component-identity="too
   --dkds-ca-action-border:var(--dkui-divider);
   --dkds-ca-action-shadow:none;
 }
-body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:hover:not(:disabled){background:var(--dkds-ca-action-surface-hover);border-color:var(--dkds-ca-action-border-hover);box-shadow:var(--dkds-ca-action-shadow-hover)}
-body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.active,[aria-pressed="true"]){background:var(--dkds-ca-action-surface-active);color:var(--dkds-ca-action-text-active);border-color:var(--dkds-ca-action-border-active);box-shadow:var(--dkds-ca-action-shadow-active)}
+body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:hover:not(:disabled):where(:not(:active,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[aria-disabled="true"],.disabled)){background:var(--dkds-ca-action-surface-hover);border-color:var(--dkds-ca-action-border-hover);box-shadow:var(--dkds-ca-action-shadow-hover)}
+body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.active,[aria-pressed="true"]),
+body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:active:where(:not(:disabled,[aria-disabled="true"],.disabled)){background:var(--dkds-ca-action-surface-active);color:var(--dkds-ca-action-text-active);border-color:var(--dkds-ca-action-border-active);box-shadow:var(--dkds-ca-action-shadow-active)}
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.selected,[aria-selected="true"]){background:var(--dkds-ca-action-surface-selected);color:var(--dkds-ca-action-text-selected);border-color:var(--dkds-ca-action-border-active);box-shadow:var(--dkds-ca-action-shadow-selected)}
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:focus-visible{
-  outline:2px solid color-mix(in srgb,var(--dkui-accent) 42%,transparent);
+  outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkui-accent)));
   outline-offset:1px;
 }
 body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.project-tab-close,.dkds-panel-close-button,.window-control-btn,.dkds-portable-icon-action,#lanWebMinimizeBtn){
@@ -299,7 +343,12 @@ body.dkds-modern-ui [data-dkds-component-identity="menuItem"][data-dkds-componen
   --dkds-ca-menu-text-active:var(--dkui-component-menu-item-variant-active-text-active,var(--dkds-ca-menu-text));
   --dkds-ca-menu-border:var(--dkui-component-menu-item-variant-active-border,var(--dkui-component-menu-item-border-active,var(--dkui-selection-border)));
   --dkds-ca-menu-border-hover:var(--dkui-component-menu-item-variant-active-border-hover,var(--dkds-ca-menu-border));
-  --dkds-ca-menu-border-active:var(--dkui-component-menu-item-variant-active-border-active,var(--dkds-ca-menu-border))
+  --dkds-ca-menu-border-active:var(--dkui-component-menu-item-variant-active-border-active,var(--dkds-ca-menu-border));
+  --dkds-ca-menu-shadow:var(--dkui-component-menu-item-variant-active-shadow,var(--dkui-component-menu-item-shadow,none));
+  --dkds-ca-menu-shadow-hover:var(--dkui-component-menu-item-variant-active-shadow-hover,var(--dkui-component-menu-item-shadow-hover,var(--dkds-ca-menu-shadow)));
+  --dkds-ca-menu-shadow-active:var(--dkui-component-menu-item-variant-active-shadow-active,var(--dkui-component-menu-item-shadow-active,var(--dkds-ca-menu-shadow)));
+  --dkds-ca-menu-shadow-selected:var(--dkui-component-menu-item-variant-active-shadow-selected,var(--dkui-component-menu-item-shadow-selected,var(--dkds-ca-menu-shadow)));
+  border-radius:var(--dkui-component-menu-item-variant-active-radius,var(--dkui-component-menu-item-radius,7px))
 }
 body.dkds-modern-ui [data-dkds-component-identity="menuItem"][data-dkds-component-variant="selected"]{
   --dkds-ca-menu-surface:var(--dkui-component-menu-item-variant-selected-surface,var(--dkui-component-menu-item-surface-selected,var(--dkui-selection-surface)));
@@ -309,14 +358,24 @@ body.dkds-modern-ui [data-dkds-component-identity="menuItem"][data-dkds-componen
   --dkds-ca-menu-text-selected:var(--dkui-component-menu-item-variant-selected-text-selected,var(--dkds-ca-menu-text));
   --dkds-ca-menu-border:var(--dkui-component-menu-item-variant-selected-border,var(--dkui-component-menu-item-border-active,var(--dkui-selection-border)));
   --dkds-ca-menu-border-hover:var(--dkui-component-menu-item-variant-selected-border-hover,var(--dkds-ca-menu-border));
-  --dkds-ca-menu-border-active:var(--dkui-component-menu-item-variant-selected-border-active,var(--dkds-ca-menu-border))
+  --dkds-ca-menu-border-active:var(--dkui-component-menu-item-variant-selected-border-active,var(--dkds-ca-menu-border));
+  --dkds-ca-menu-shadow:var(--dkui-component-menu-item-variant-selected-shadow,var(--dkui-component-menu-item-shadow,none));
+  --dkds-ca-menu-shadow-hover:var(--dkui-component-menu-item-variant-selected-shadow-hover,var(--dkui-component-menu-item-shadow-hover,var(--dkds-ca-menu-shadow)));
+  --dkds-ca-menu-shadow-active:var(--dkui-component-menu-item-variant-selected-shadow-active,var(--dkui-component-menu-item-shadow-active,var(--dkds-ca-menu-shadow)));
+  --dkds-ca-menu-shadow-selected:var(--dkui-component-menu-item-variant-selected-shadow-selected,var(--dkui-component-menu-item-shadow-selected,var(--dkds-ca-menu-shadow)));
+  border-radius:var(--dkui-component-menu-item-variant-selected-radius,var(--dkui-component-menu-item-radius,7px))
 }
 body.dkds-modern-ui [data-dkds-component-identity="menuItem"][data-dkds-component-variant="quiet"]{
   --dkds-ca-menu-surface:var(--dkui-component-menu-item-variant-quiet-surface,transparent);
   --dkds-ca-menu-surface-hover:var(--dkui-component-menu-item-variant-quiet-surface-hover,var(--dkui-component-menu-item-surface-hover,var(--dkui-control-hover)));
   --dkds-ca-menu-text:var(--dkui-component-menu-item-variant-quiet-text,var(--dkui-component-menu-item-text,var(--dkui-text-soft)));
   --dkds-ca-menu-border:var(--dkui-component-menu-item-variant-quiet-border,transparent);
-  --dkds-ca-menu-border-hover:var(--dkui-component-menu-item-variant-quiet-border-hover,var(--dkds-ca-menu-border))
+  --dkds-ca-menu-border-hover:var(--dkui-component-menu-item-variant-quiet-border-hover,var(--dkds-ca-menu-border));
+  --dkds-ca-menu-shadow:var(--dkui-component-menu-item-variant-quiet-shadow,var(--dkui-component-menu-item-shadow,none));
+  --dkds-ca-menu-shadow-hover:var(--dkui-component-menu-item-variant-quiet-shadow-hover,var(--dkui-component-menu-item-shadow-hover,var(--dkds-ca-menu-shadow)));
+  --dkds-ca-menu-shadow-active:var(--dkui-component-menu-item-variant-quiet-shadow-active,var(--dkui-component-menu-item-shadow-active,var(--dkds-ca-menu-shadow)));
+  --dkds-ca-menu-shadow-selected:var(--dkui-component-menu-item-variant-quiet-shadow-selected,var(--dkui-component-menu-item-shadow-selected,var(--dkds-ca-menu-shadow)));
+  border-radius:var(--dkui-component-menu-item-variant-quiet-radius,var(--dkui-component-menu-item-radius,7px))
 }
 body.dkds-modern-ui [data-dkds-component-identity="menuItem"][data-dkds-component-variant="destructive"]{
   --dkds-ca-menu-surface:var(--dkui-component-menu-item-variant-destructive-surface,var(--dkui-danger-soft));
@@ -328,10 +387,17 @@ body.dkds-modern-ui [data-dkds-component-identity="menuItem"][data-dkds-componen
   --dkds-ca-menu-text-selected:var(--dkui-component-menu-item-variant-destructive-text-selected,var(--dkds-ca-menu-text));
   --dkds-ca-menu-border:var(--dkui-component-menu-item-variant-destructive-border,color-mix(in srgb,var(--dkui-danger) 32%,transparent));
   --dkds-ca-menu-border-hover:var(--dkui-component-menu-item-variant-destructive-border-hover,var(--dkds-ca-menu-border));
-  --dkds-ca-menu-border-active:var(--dkui-component-menu-item-variant-destructive-border-active,var(--dkds-ca-menu-border))
+  --dkds-ca-menu-border-active:var(--dkui-component-menu-item-variant-destructive-border-active,var(--dkds-ca-menu-border));
+  --dkds-ca-menu-shadow:var(--dkui-component-menu-item-variant-destructive-shadow,var(--dkui-component-menu-item-shadow,none));
+  --dkds-ca-menu-shadow-hover:var(--dkui-component-menu-item-variant-destructive-shadow-hover,var(--dkui-component-menu-item-shadow-hover,var(--dkds-ca-menu-shadow)));
+  --dkds-ca-menu-shadow-active:var(--dkui-component-menu-item-variant-destructive-shadow-active,var(--dkui-component-menu-item-shadow-active,var(--dkds-ca-menu-shadow)));
+  --dkds-ca-menu-shadow-selected:var(--dkui-component-menu-item-variant-destructive-shadow-selected,var(--dkui-component-menu-item-shadow-selected,var(--dkds-ca-menu-shadow)));
+  border-radius:var(--dkui-component-menu-item-variant-destructive-radius,var(--dkui-component-menu-item-radius,7px))
 }
-body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:hover:not(:disabled){background:var(--dkds-ca-menu-surface-hover);border-color:var(--dkds-ca-menu-border-hover);box-shadow:var(--dkds-ca-menu-shadow-hover)}
-body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:is(.active,[aria-pressed="true"]){background:var(--dkds-ca-menu-surface-active);color:var(--dkds-ca-menu-text-active);border-color:var(--dkds-ca-menu-border-active);box-shadow:var(--dkds-ca-menu-shadow-active)}
+body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:focus-visible{outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkui-accent)));outline-offset:1px}
+body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:hover:not(:disabled):where(:not(:active,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],[aria-disabled="true"],.disabled)){background:var(--dkds-ca-menu-surface-hover);border-color:var(--dkds-ca-menu-border-hover);box-shadow:var(--dkds-ca-menu-shadow-hover)}
+body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:is(.active,[aria-pressed="true"]),
+body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:active:where(:not(:disabled,[aria-disabled="true"],.disabled)){background:var(--dkds-ca-menu-surface-active);color:var(--dkds-ca-menu-text-active);border-color:var(--dkds-ca-menu-border-active);box-shadow:var(--dkds-ca-menu-shadow-active)}
 body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:is(.selected,[aria-selected="true"],[aria-checked="true"]){background:var(--dkds-ca-menu-surface-selected);color:var(--dkds-ca-menu-text-selected);border-color:var(--dkds-ca-menu-border-active);box-shadow:var(--dkds-ca-menu-shadow-selected)}
 
 /* A status editor checkbox means “shown on the bar”, not “selected command”.
@@ -354,7 +420,7 @@ body.dkds-modern-ui .dkds-context-menu[data-owner="core.status-direct-edit"]>[da
   border-radius:3px
 }
 [data-dkds-status-editor] button:is(:hover,:focus-visible){--dkds-edit-feedback:color-mix(in srgb,currentColor 8%,transparent)}
-body.dkds-modern-ui [data-dkds-status-editor] button:focus-visible{outline:1px solid currentColor;outline-offset:-2px}
+body.dkds-modern-ui [data-dkds-status-editor] button:focus-visible{outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkui-accent)));outline-offset:-2px}
 
 /* Scientific legends are compact labels/chips, not menu buttons. This rule is
    intentionally in Component Appearance (after generic MenuItem paint) so a
@@ -519,7 +585,7 @@ body.dkds-modern-ui [data-dkds-component-identity="chip"][data-dkds-component-va
 body.dkds-modern-ui [data-dkds-component-identity="chip"]:hover{background:var(--dkds-ca-chip-surface-hover);border-color:var(--dkds-ca-chip-border-hover);box-shadow:var(--dkds-ca-chip-shadow-hover)}
 body.dkds-modern-ui [data-dkds-component-identity="chip"]:is(.active,[aria-pressed="true"]){background:var(--dkds-ca-chip-surface-active);color:var(--dkds-ca-chip-text-active);border-color:var(--dkds-ca-chip-border-active);box-shadow:var(--dkds-ca-chip-shadow-active)}
 body.dkds-modern-ui [data-dkds-component-identity="chip"]:is(.selected,[aria-selected="true"]){background:var(--dkds-ca-chip-surface-selected);color:var(--dkds-ca-chip-text-selected);border-color:var(--dkds-ca-chip-border-active);box-shadow:var(--dkds-ca-chip-shadow-selected)}
-body.dkds-modern-ui [data-dkds-component-identity="chip"]:focus-visible{outline:2px solid var(--dkds-ca-chip-indicator);outline-offset:1px}
+body.dkds-modern-ui [data-dkds-component-identity="chip"]:focus-visible{outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkds-ca-chip-indicator)));outline-offset:1px}
 
 /* Chrome remains one material surface. Optional component relief never creates a child surface. */
 body.dkds-modern-ui [data-dkds-component-identity="statusBar"]{
@@ -567,7 +633,7 @@ body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-compone
 body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-depth-states~="active"]:is(.active,[aria-pressed="true"]){box-shadow:var(--dkds-ca-status-bar-shadow-active)}
 body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-state-paint~="selected"]:is(.selected,[aria-selected="true"]){--dkds-material-base:var(--dkds-ca-status-bar-surface-selected);--dkds-material-border:var(--dkds-ca-status-bar-border-active);color:var(--dkds-ca-status-bar-text-selected)}
 body.dkds-modern-ui [data-dkds-component-identity="statusBar"][data-dkds-component-depth-states~="selected"]:is(.selected,[aria-selected="true"]){box-shadow:var(--dkds-ca-status-bar-shadow-selected)}
-body.dkds-modern-ui [data-dkds-component-identity="statusBar"]:focus-visible{outline:2px solid var(--dkds-ca-status-bar-indicator);outline-offset:-2px}
+body.dkds-modern-ui [data-dkds-component-identity="statusBar"]:focus-visible{outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkds-ca-status-bar-indicator)));outline-offset:-2px}
 body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"]{
   --dkds-ca-floating-chrome-surface:var(--dkui-component-floating-chrome-surface,var(--dkui-role-floating-surface,var(--dkui-surface-elevated)));
   --dkds-ca-floating-chrome-border:var(--dkui-component-floating-chrome-border,var(--dkui-role-floating-border,var(--dkui-divider)));
@@ -630,7 +696,7 @@ body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-co
 body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-depth-states~="active"]:is(.active,[aria-pressed="true"]){box-shadow:var(--dkds-ca-floating-chrome-shadow-active)}
 body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-state-paint~="selected"]:is(.selected,[aria-selected="true"]){--dkds-material-base:var(--dkds-ca-floating-chrome-surface-selected);--dkds-material-border:var(--dkds-ca-floating-chrome-border-active);color:var(--dkds-ca-floating-chrome-text-selected)}
 body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"][data-dkds-component-depth-states~="selected"]:is(.selected,[aria-selected="true"]){box-shadow:var(--dkds-ca-floating-chrome-shadow-selected)}
-body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"]:focus-visible{outline:2px solid var(--dkds-ca-floating-chrome-indicator);outline-offset:-2px}
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"]:focus-visible{outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkds-ca-floating-chrome-indicator)));outline-offset:-2px}
 
 /* Optional TreeRow paint: the existing SDK row wrapper owns a single
    silhouette; the item and inline action geometry/behavior stay unchanged. */
@@ -674,7 +740,7 @@ body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-
   background:transparent;border-color:transparent;border-radius:0;box-shadow:none;color:inherit;-webkit-text-fill-color:currentColor
 }
 body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]:has(>.dkds-list>.dkds-list-item:focus-visible){
-  outline:2px solid var(--dkui-component-tree-row-indicator,var(--dkui-accent));outline-offset:-2px
+  outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkui-component-tree-row-indicator,var(--dkui-accent))));outline-offset:-2px
 }
 body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]>.dkds-list>.dkds-list-item:focus-visible{outline:none}
 
@@ -684,14 +750,14 @@ body.dkds-modern-ui [data-dkds-component-identity="field"]{box-sizing:border-box
 body.dkds-modern-ui [data-dkds-component-identity="field"]:hover:not(:disabled){background:var(--dkui-component-field-surface-hover,var(--dkui-control-hover));border-color:var(--dkui-component-field-border-hover,var(--dkui-control-border-hover));box-shadow:var(--dkui-component-field-shadow-hover,var(--dkui-component-field-shadow,none))}
 body.dkds-modern-ui [data-dkds-component-identity="field"]:is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]):not(:disabled){background:var(--dkui-component-field-surface-active,var(--dkui-control-bg));color:var(--dkui-component-field-text-active,var(--dkui-text));border-color:var(--dkui-component-field-border-active,var(--dkui-accent));box-shadow:var(--dkui-component-field-shadow-active,var(--dkui-component-field-shadow,none))}
 body.dkds-modern-ui [data-dkds-component-identity="field"]:is(.selected,[aria-selected="true"],[aria-checked="true"]):not(:disabled){background:var(--dkui-component-field-surface-selected,var(--dkui-control-bg));color:var(--dkui-component-field-text-selected,var(--dkui-text));border-color:var(--dkui-component-field-border-active,var(--dkui-accent));box-shadow:var(--dkui-component-field-shadow-selected,var(--dkui-component-field-shadow,none))}
-body.dkds-modern-ui [data-dkds-component-identity="field"]:focus-visible{background:var(--dkui-component-field-surface-active,var(--dkui-control-bg));color:var(--dkui-component-field-text-active,var(--dkui-text));border-color:var(--dkui-component-field-border-active,var(--dkui-accent));outline:2px solid var(--dkui-component-field-indicator,var(--dkui-accent));outline-offset:1px;box-shadow:var(--dkui-component-field-shadow-active,var(--dkui-component-field-shadow,none))}
+body.dkds-modern-ui [data-dkds-component-identity="field"]:focus-visible{background:var(--dkui-component-field-surface-active,var(--dkui-control-bg));color:var(--dkui-component-field-text-active,var(--dkui-text));border-color:var(--dkui-component-field-border-active,var(--dkui-accent));outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkui-component-field-indicator,var(--dkui-accent))));outline-offset:1px;box-shadow:var(--dkui-component-field-shadow-active,var(--dkui-component-field-shadow,none))}
 /* An integrated field is painted by its surrounding field shell. It never
    creates a second border or relief; the inner keyboard outline is in-bounds. */
 body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]{background:transparent;border-color:transparent;border-radius:0;box-shadow:none}
 body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:hover:not(:disabled),body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]):not(:disabled),body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:is(.selected,[aria-selected="true"],[aria-checked="true"]):not(:disabled){background:transparent;border-color:transparent;box-shadow:none}
 body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:focus-visible{background:transparent;border-color:transparent;box-shadow:none;outline-offset:-2px}
-body.dkds-modern-ui :where([data-dkds-material-recipe="thin-glass"],[data-dkds-material-recipe="soft-glass"],[data-dkds-material-recipe="liquid-glass"]) [data-dkds-component-identity="field"]{background-color:color-mix(in srgb,var(--dkui-role-control-surface,var(--dkui-surface)) 30%,transparent);border-color:color-mix(in srgb,var(--dkui-role-control-border,var(--dkui-divider)) 48%,transparent)}
-body.dkds-modern-ui :where([data-dkds-material-recipe="thin-glass"],[data-dkds-material-recipe="soft-glass"],[data-dkds-material-recipe="liquid-glass"]) [data-dkds-component-identity="field"]:hover:not(:disabled){border-color:color-mix(in srgb,var(--dkui-divider-hover) 82%,transparent)}
+body.dkds-modern-ui :where([data-dkds-material-recipe="thin-glass"],[data-dkds-material-recipe="soft-glass"],[data-dkds-material-recipe="liquid-glass"]) [data-dkds-component-identity="field"]:where(:not([data-dkds-field-layout="integrated"],:hover,:focus-visible,:disabled,[aria-disabled="true"],.active,.selected)){background-color:var(--dkui-component-field-surface,color-mix(in srgb,var(--dkui-role-control-surface,var(--dkui-surface)) 30%,transparent));border-color:var(--dkui-component-field-border,color-mix(in srgb,var(--dkui-role-control-border,var(--dkui-divider)) 48%,transparent))}
+body.dkds-modern-ui :where([data-dkds-material-recipe="thin-glass"],[data-dkds-material-recipe="soft-glass"],[data-dkds-material-recipe="liquid-glass"]) [data-dkds-component-identity="field"]:hover:not(:disabled):where(:not([data-dkds-field-layout="integrated"],[aria-disabled="true"],:focus-visible)){border-color:var(--dkui-component-field-border-hover,color-mix(in srgb,var(--dkui-divider-hover) 82%,transparent))}
 /* ParameterSchema owns one canonical disclosure shell for both native select
    and multi-select proxy controls.  Raw Unit selects retain the platform-native
    disclosure; only the schema shell suppresses native chrome and draws this
@@ -707,30 +773,20 @@ body.dkds-modern-ui .dkds-select-caret{
   border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;
 }
 
-body.dkds-modern-ui :where(button,input,select,textarea):disabled{background:var(--dkui-disabled-surface);color:var(--dkui-disabled-text)}
-body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:disabled{background:var(--dkds-ca-action-surface);color:var(--dkui-disabled-text);-webkit-text-fill-color:var(--dkui-disabled-text);border-color:var(--dkds-ca-action-border);box-shadow:var(--dkds-ca-action-shadow);opacity:1}
-body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-variant="primary"]:disabled{
-  background:color-mix(in srgb,var(--dkds-ca-action-surface) 58%,var(--dkui-surface));
-  color:#fff;-webkit-text-fill-color:#fff;
-  border-color:color-mix(in srgb,var(--dkds-ca-action-border) 72%,var(--dkui-surface));
-  opacity:1;
-}
-
-
 /* Header composition intentionally has no action-specific paint. Component
    identity, variant and state remain authoritative inside every surface. */
 
 /* Dark-theme action contrast policy. Authored semantic foreground is kept
    when it contrasts with its literal fill/composited role; otherwise use the
    derived black/white fallback. Missing authored colors retain legacy white. */
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-idle,#fff);color:var(--dkds-ca-dark-contrast);-webkit-text-fill-color:currentColor}
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):hover:not(:disabled){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-hover,#fff)}
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):is(.active,[aria-pressed="true"]){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-active,#fff)}
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):is(.selected,[aria-selected="true"]){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-selected,#fff)}
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-idle,#fff);color:var(--dkds-ca-dark-contrast);-webkit-text-fill-color:currentColor}
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):hover:not(:disabled){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-hover,#fff)}
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):is(.active,[aria-pressed="true"]){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-active,#fff)}
-html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):is(.selected,[aria-selected="true"]){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-selected,#fff)}
+body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-appearance-mode="dark"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):not(:is(:disabled,[aria-disabled="true"],.disabled)){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-idle,#fff);color:var(--dkds-ca-dark-contrast);-webkit-text-fill-color:currentColor}
+body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-appearance-mode="dark"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):hover:not(:disabled):not(:is(:disabled,[aria-disabled="true"],.disabled)){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-hover,#fff)}
+body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-appearance-mode="dark"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):is(.active,[aria-pressed="true"],:active):not(:is(:disabled,[aria-disabled="true"],.disabled)){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-active,#fff)}
+body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-appearance-mode="dark"]:is(.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"],[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]):is(.selected,[aria-selected="true"]):not(:is(:disabled,[aria-disabled="true"],.disabled)){--dkds-ca-dark-contrast:var(--dkui-component-toolbar-action-contrast-selected,#fff)}
+body.dkds-modern-ui [data-dkds-component-identity="tab"][data-dkds-component-appearance-mode="dark"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):not(:is(:disabled,[aria-disabled="true"],.disabled)){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-idle,#fff);color:var(--dkds-ca-dark-contrast);-webkit-text-fill-color:currentColor}
+body.dkds-modern-ui [data-dkds-component-identity="tab"][data-dkds-component-appearance-mode="dark"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):hover:not(:disabled):not(:is(:disabled,[aria-disabled="true"],.disabled)){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-hover,#fff)}
+body.dkds-modern-ui [data-dkds-component-identity="tab"][data-dkds-component-appearance-mode="dark"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):is(.active,[aria-pressed="true"],:active):not(:is(:disabled,[aria-disabled="true"],.disabled)){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-active,#fff)}
+body.dkds-modern-ui [data-dkds-component-identity="tab"][data-dkds-component-appearance-mode="dark"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]):is(.selected,[aria-selected="true"]):not(:is(:disabled,[aria-disabled="true"],.disabled)){--dkds-ca-dark-contrast:var(--dkui-component-tab-contrast-selected,#fff)}
 
 /* Segmented command surfaces own one silhouette. Both file commands and
    system commands use this exact contract, including buttons wrapped by a
@@ -771,7 +827,7 @@ body.dkds-modern-ui .dkds-segmented-command-group>.menu-anchor>[data-dkds-compon
   box-shadow:none;
 }
 body.dkds-modern-ui .dkds-segmented-command-group:has(>[data-dkds-component-identity="toolbarAction"]:focus-visible,>.menu-anchor>[data-dkds-component-identity="toolbarAction"]:focus-visible){
-  box-shadow:0 0 0 1px color-mix(in srgb,var(--dkui-component-toolbar-group-border,var(--dkui-divider)) 72%,transparent);
+  outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkui-accent)));outline-offset:1px;
 }
 
 /* Scientific floating chrome is one physical control silhouette. Individual
@@ -787,7 +843,7 @@ body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"].dkds-integra
 body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"].dkds-integrated-action-group>
   [data-dkds-component-identity="toolbarAction"]:hover:not(:disabled),
 body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"].dkds-integrated-action-group>
-  [data-dkds-component-identity="toolbarAction"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"]){
+  [data-dkds-component-identity="toolbarAction"]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"],:active){
   border-color:transparent;
   border-radius:0;
   box-shadow:none;
@@ -810,7 +866,7 @@ body.dkds-modern-ui .dkds-selection-item.dkds-selection-row:is(.dkds-selection-f
   outline:none;
   box-shadow:none;
 }
-body.dkds-modern-ui .dkds-selection-item.dkds-selection-row:focus-visible{outline:none}
+body.dkds-modern-ui .dkds-selection-item.dkds-selection-row:focus-visible{outline:2px solid var(--dkui-component-focus-ring,var(--dkui-focus,var(--dkui-accent)));outline-offset:-2px}
 /* Number fields keep keyboard stepping but never expose Chromium's native
    beveled spinner, which is visually incompatible with themed Core fields. */
 body.dkds-modern-ui input[type="number"]{appearance:textfield;-moz-appearance:textfield}
@@ -832,10 +888,39 @@ body.dkds-modern-ui input[type="number"]::-webkit-outer-spin-button{-webkit-appe
 body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity]{
  background-clip:padding-box;-webkit-tap-highlight-color:transparent
 }
-body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity]:not(:focus-visible){box-shadow:none;outline:none}
+body.dkds-modern-ui button[data-dkds-component-variant="secondary"][data-dkds-component-identity]:not(:focus-visible){outline:none}
 /* The theme's header colours at half strength, for cells that act as a header. */
 html[data-dkds-theme-header-effect="true"]{
  --dkds-unit-header-tint:linear-gradient(var(--dkui-effect-gradient-angle,90deg),
   color-mix(in srgb,var(--dkui-effect-header-gradient-start,transparent) 50%,transparent),
   color-mix(in srgb,var(--dkui-effect-header-gradient-end,transparent) 50%,transparent))
+}
+
+
+/* Disabled is an interaction state, not a toned-down enabled/primary card.
+   All native or ARIA-disabled semantic controls use the same state tokens.
+   The integrated field and TreeRow child have an intentional parent owner. */
+body.dkds-modern-ui :is(button,input,select,textarea):disabled,
+body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is(:disabled,[aria-disabled="true"],.disabled),
+body.dkds-modern-ui [data-dkds-component-identity="tab"]:is(:disabled,[aria-disabled="true"],.disabled),
+body.dkds-modern-ui [data-dkds-component-identity="menuItem"]:is(:disabled,[aria-disabled="true"],.disabled),
+body.dkds-modern-ui [data-dkds-component-identity="field"]:is(:disabled,[aria-disabled="true"],.disabled):not([data-dkds-field-layout="integrated"]),
+body.dkds-modern-ui [data-dkds-component-identity="chip"]:is(:disabled,[aria-disabled="true"],.disabled){
+  background:var(--dkui-disabled-surface);color:var(--dkui-disabled-text);
+  -webkit-text-fill-color:currentColor;border-color:var(--dkui-control-border);
+  box-shadow:none;opacity:1
+}
+body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"][data-dkds-component-variant]:is(:disabled,[aria-disabled="true"],.disabled){
+  background:var(--dkui-disabled-surface);color:var(--dkui-disabled-text);
+  -webkit-text-fill-color:currentColor;border-color:var(--dkui-control-border);box-shadow:none
+}
+body.dkds-modern-ui [data-dkds-component-identity="field"][data-dkds-field-layout="integrated"]:is(:disabled,[aria-disabled="true"],.disabled){
+  background:transparent;border-color:transparent;box-shadow:none;color:var(--dkui-disabled-text)
+}
+body.dkds-modern-ui [data-dkds-component-identity="treeRow"][data-dkds-tree-row-appearance="true"]>.dkds-list>.dkds-list-item:is(:disabled,[aria-disabled="true"],.disabled){
+  background:transparent;border-color:transparent;box-shadow:none;color:var(--dkui-disabled-text)
+}
+body.dkds-modern-ui .dkds-segmented-command-group [data-dkds-component-identity="toolbarAction"]:is(:disabled,[aria-disabled="true"],.disabled),
+body.dkds-modern-ui [data-dkds-component-identity="floatingChrome"].dkds-integrated-action-group>[data-dkds-component-identity="toolbarAction"]:is(:disabled,[aria-disabled="true"],.disabled){
+  border-color:transparent;box-shadow:none
 }

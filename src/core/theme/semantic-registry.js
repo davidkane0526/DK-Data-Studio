@@ -43,18 +43,30 @@
   const matches=(el,selector)=>{try{return !!el?.matches?.(selector);}catch{return false;}};
   const closest=(el,selector)=>{try{return el?.closest?.(selector)||null;}catch{return null;}};
   function componentDefinition(id){return COMPONENTS.find(row=>row.id===String(id||''))||null;}
+  // A Core Unit's explicit floating-chrome contract describes this node,
+  // not its descendants. Generic toolbar classes are layout only here.
+  function selectorDefinition(el){
+    if(matches(el,'[data-dkds-floating-chrome="true"]'))return componentDefinition('floatingChrome');
+    return COMPONENTS.find(definition=>matches(el,definition.selector))||null;
+  }
   function resolveComponent(el){
     if(!el?.closest)return null;
-    const explicit=closest(el,'[data-dkds-component-identity]');
-    if(explicit){const id=String(explicit.dataset.dkdsComponentIdentity||'');const definition=componentDefinition(id);if(definition)return Object.freeze({id,target:explicit,definition,source:'assigned'});}
-    for(const definition of COMPONENTS){const target=closest(el,definition.selector);if(target)return Object.freeze({id:definition.id,target,definition,source:'selector'});}
+    // Resolve the nearest actual component; an ancestor's assigned identity
+    // cannot hide a more specific child that has not yet been assigned.
+    for(let target=el;target;target=target.parentElement){
+      const explicit=componentDefinition(target.dataset?.dkdsComponentIdentity);
+      const unit=matches(target,'[data-dkds-floating-chrome="true"]')?componentDefinition('floatingChrome'):null;
+      const definition=unit||explicit||selectorDefinition(target);
+      if(definition)return Object.freeze({id:definition.id,target,definition,source:unit?'unit':explicit?'assigned':'selector'});
+    }
     return null;
   }
-  function stateOf(el){
+  function stateOf(el,{includePressed=true}={}){
     if(!el)return 'idle';
     if(matches(el,':disabled,[aria-disabled="true"],.disabled'))return 'disabled';
     if(matches(el,'.selected,[aria-selected="true"],[aria-checked="true"]')||matches(el,'.dkds-tree-row:has(>.dkds-list>.dkds-list-item:is(.selected,[aria-selected="true"],[aria-checked="true"]))'))return 'selected';
     if(matches(el,'.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]')||matches(el,'.dkds-tree-row:has(>.dkds-list>.dkds-list-item:is(.active,[aria-pressed="true"],[data-state="active"],[data-selected="true"]))'))return 'active';
+    if(includePressed&&matches(el,'button,[role="tab"],[role="menuitem"],[role="button"],[role="option"]')&&matches(el,':active'))return 'pressed';
     try{if(el.matches(':hover'))return 'hover';}catch{}
     return 'idle';
   }
@@ -63,7 +75,7 @@
     const allowed=new Set(COMPONENT_VARIANT_MAP[component]||[]),accept=value=>COMPONENT_VARIANTS.has(value)&&allowed.has(value)?value:'';
     const authoredVariant=el.dataset?.dkdsComponentVariantOwner==='core-runtime'?'':el.dataset?.dkdsComponentVariant;const explicit=String(authoredVariant||el.dataset?.dkdsActionTone||'').trim(),accepted=accept(explicit);if(accepted)return accepted;
     if(component==='toolbarAction'&&matches(el,'.dkds-panel-close-button,.window-control-btn,.dkds-portable-icon-action,#lanWebMinimizeBtn,.dkds-theme-settings-inline,.dkds-theme-plugin-settings')){const value=accept('quiet');if(value)return value;}
-    const state=stateOf(el);if(state==='selected'||state==='active'){const value=accept(state);if(value)return value;}
+    const state=stateOf(el,{includePressed:false});if(state==='selected'||state==='active'){const value=accept(state);if(value)return value;}
     if(matches(el,'.primary,.strong')){const value=accept('primary');if(value)return value;}
     if(matches(el,'.danger,.danger-soft,.error,.is-error,[data-tone="danger"],[data-status="error"]')){const value=accept(component==='chip'?'danger':'destructive');if(value)return value;}
     if(matches(el,'.quiet,.is-excluded,.excluded,[data-tone="quiet"]')){const value=accept('quiet');if(value)return value;}
@@ -136,13 +148,12 @@
   function assignElement(el){
     if(!el?.dataset)return false;
     let changed=false;
-    let match=null;
-    for(const definition of COMPONENTS){if(matches(el,definition.selector)){match={id:definition.id,definition,target:el};break;}}
+    const definition=selectorDefinition(el),match=definition?{id:definition.id,definition,target:el}:null;
     if(!match){
       if(el.dataset.dkdsComponentIdentityOwner==='core-runtime'){delete el.dataset.dkdsComponentIdentity;delete el.dataset.dkdsComponentIdentityOwner;delete el.dataset.dkdsComponentVariant;delete el.dataset.dkdsComponentVariantOwner;delete el.dataset.dkdsComponentContext;delete el.dataset.dkdsComponentContextOwner;changed=true;}
       return changed;
     }
-    const explicitIdentity=el.dataset.dkdsComponentIdentityOwner==='core-component'&&componentDefinition(el.dataset.dkdsComponentIdentity);
+    const explicitIdentity=!matches(el,'[data-dkds-floating-chrome="true"]')&&el.dataset.dkdsComponentIdentityOwner==='core-component'&&componentDefinition(el.dataset.dkdsComponentIdentity);
     const componentId=explicitIdentity?el.dataset.dkdsComponentIdentity:match.id;
     if(!explicitIdentity){
       if(el.dataset.dkdsComponentIdentity!==componentId){el.dataset.dkdsComponentIdentity=componentId;changed=true;}
@@ -205,9 +216,9 @@
       PERF.mutationRecords+=records.length;const added=[];
       for(const record of records){if(record.type==='attributes'){if(htmlElement(record.target)){if(!record.target?.closest?.('[data-dkds-theme-probe]'))assignElement(record.target);}else PERF.ignoredNonHtml++;continue;}for(const node of record.addedNodes||[])if(node?.nodeType===1&&htmlElement(node)){if(!node?.closest?.('[data-dkds-theme-probe]'))added.push(node);}else if(node?.nodeType===1)PERF.ignoredNonHtml++;}
       if(added.length){const roots=[];for(const node of added){if(roots.some(root=>root===node||root.contains?.(node)))continue;for(let i=roots.length-1;i>=0;i--)if(node.contains?.(roots[i]))roots.splice(i,1);roots.push(node);}PERF.subtreeBatches++;for(const root of roots)assignSubtree(root);}
-    },{subtree:true,childList:true,attributes:true,attributeFilter:['class','aria-selected','aria-pressed','aria-checked','data-state','data-selected','data-dkds-action-tone','data-dkds-surface-kind','data-dkds-material-context','data-dkds-component-context']});
+    },{subtree:true,childList:true,attributes:true,attributeFilter:['class','aria-selected','aria-pressed','aria-checked','data-state','data-selected','data-dkds-action-tone','data-dkds-surface-kind','data-dkds-material-context','data-dkds-component-context','data-dkds-floating-chrome']});
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
   const performanceSnapshot=()=>Object.freeze({...PERF,pendingRoots:pendingSemanticRoots.size,framePending:!!semanticFrame});
-  window.DKDSSemanticUI=Object.freeze({version:VERSION,performance:performanceSnapshot,components:()=>COMPONENTS.map(row=>({...row})),componentDefinition,resolveComponent,stateOf,variantOf,materialAreas:()=>MATERIAL_AREAS.map(row=>({...row})),resolveMaterialRole,materialContextOf,nearestMaterialRole,nearestMaterialContext,componentContextOf,expectedRole,semanticControlOwnsPaint,chromeOwnedIntegrated,assign,schedule:scheduleSemanticAssignment,start,componentVariants:()=>[...COMPONENT_VARIANTS]});
+  window.DKDSSemanticUI=Object.freeze({version:VERSION,performance:performanceSnapshot,components:()=>COMPONENTS.map(row=>({...row})),componentDefinition,selectorDefinition,resolveComponent,stateOf,variantOf,materialAreas:()=>MATERIAL_AREAS.map(row=>({...row})),resolveMaterialRole,materialContextOf,nearestMaterialRole,nearestMaterialContext,componentContextOf,expectedRole,semanticControlOwnsPaint,chromeOwnedIntegrated,assign,schedule:scheduleSemanticAssignment,start,componentVariants:()=>[...COMPONENT_VARIANTS]});
 })();

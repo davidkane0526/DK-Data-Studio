@@ -69,7 +69,8 @@ body.dkds-modern-ui [data-dkds-material-recipe="liquid-glass"]::after{
 body.dkds-modern-ui .dkds-material-role-chrome{
   --dkds-material-theme-overlay:none;
 }
-html[data-dkds-theme-header-effect="true"] body.dkds-modern-ui .dkds-material-role-chrome{
+html[data-dkds-theme-header-effect="true"] body.dkds-modern-ui .dkds-material-role-chrome:not(.dkds-theme-gallery-mode *),
+body.dkds-modern-ui .dkds-theme-gallery-mode[data-gallery-header-effect="true"] .dkds-material-role-chrome{
   --dkds-material-theme-overlay:linear-gradient(var(--dkui-effect-gradient-angle,90deg),var(--dkui-effect-header-gradient-start),var(--dkui-effect-header-gradient-end));
 }
 /* Nested semantic headers are parent-owned chrome, but they still consume the
@@ -79,7 +80,8 @@ html[data-dkds-theme-header-effect="true"] body.dkds-modern-ui .dkds-material-ro
 html[data-dkds-theme-header-effect="true"] body.dkds-modern-ui :where(
   [data-dkds-component-identity="panelHeader"],
   [data-dkds-component-identity="inspectorHeader"]
-){
+):not(.dkds-theme-gallery-mode *),
+body.dkds-modern-ui .dkds-theme-gallery-mode[data-gallery-header-effect="true"] :where([data-dkds-component-identity="panelHeader"],[data-dkds-component-identity="inspectorHeader"]){
   background-image:linear-gradient(var(--dkui-effect-gradient-angle,90deg),var(--dkui-effect-header-gradient-start,transparent),var(--dkui-effect-header-gradient-end,transparent));
 }
 body.dkds-modern-ui .dkds-material-role-sidebar{

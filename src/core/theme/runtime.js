@@ -126,9 +126,9 @@
     if(['materialBlur','materialBlurStrong','radius','radiusLg','hoverLift','motionFast','motionNormal','motionSlow','materialSaturation','pressScale'].includes(key)){const n=parseFloat(s);return Number.isFinite(n)?n:0;}
     return value;
   }
-  function settings(profileId=activeProfile){
+  function settings(profileId=activeProfile,mode=current){
     const profile=profiles.get(String(profileId||activeProfile));if(!profile)return Object.freeze([]);
-    return Object.freeze(settingRows(profile.id).map(row=>Object.freeze({...row,value:settingUiValue(row,settingValue(profile,row,current))})));
+    return Object.freeze(settingRows(profile.id).map(row=>Object.freeze({...row,value:settingUiValue(row,settingValue(profile,row,mode))})));
   }
   function setSetting(profileId,id,value){
     const pid=String(profileId||activeProfile),profile=profiles.get(pid);if(!profile)throw new Error(`Unknown theme profile: ${pid}`);const row=settingRows(pid).find(item=>item.id===String(id||''));if(!row)throw new Error(`Unknown theme setting: ${id}`);
@@ -266,13 +266,35 @@
   function unregisterProfile(id){const key=String(id||'');if(!key||key==='builtin.default')return false;const existed=profiles.delete(key);if(activeProfile===key){if(preferredProfile===key){pendingProfile=key;activeProfile='builtin.default';if(!restorePendingBootState(current))commitProfile('builtin.default',{detail:{suspended:key}});}else commitProfile('builtin.default',{detail:{suspended:key}});}return existed;}
   function setProfile(id,{persist=true,emit=true,broadcast=true}={}){const key=String(id||'').trim();if(!profiles.has(key))throw new Error(`Unknown theme profile: ${key}`);pendingProfile='';preferredProfile=key;if(persist){try{localStorage.setItem(PROFILE_KEY,key);}catch{}}commitProfile(key,{emit});if(broadcast){try{channel?.postMessage?.({theme:current,preferredProfile:key,activeProfile:key});}catch{}}return key;}
   function listProfiles(){return [...profiles.values()].map(profile=>Object.freeze({id:profile.id,label:profile.label,owner:profile.owner,metadata:profile.metadata,settings:profile.settings.length,recipes:recipePolicy(profile.id)}));}
+  const previewCache=new WeakMap();
   function previewProfile(id='',theme=current){
     const requested=String(id||'').trim(),key=requested||activeProfile,mode=VALID.has(String(theme))?String(theme):current;
     if((!requested||key===activeProfile)&&pendingBootMatches(mode)){
       const resolved=bootState.resolved||{};return Object.freeze({id:preferredProfile,label:String(bootState.label||preferredProfile),owner:String(bootState.owner||'boot-cache'),mode,tokens:resolved.tokens||Object.freeze({}),motion:resolved.motion||Object.freeze({}),material:resolved.material||Object.freeze({base:{},roles:{}}),appearance:resolved.appearance||Object.freeze({roles:{},components:{}}),effects:resolved.effects||Object.freeze({}),scientific:resolved.scientific||Object.freeze({}),recipes:recipePolicy('',mode),settings:Object.freeze([]),pending:true});
     }
-    const profile=profiles.get(key)||profiles.get('builtin.default'),resolved=ThemeContract.resolveProfile(profile,mode);return Object.freeze({id:profile?.id||'builtin.default',label:profile?.label||'',owner:profile?.owner||'core',mode,tokens:resolved.tokens,motion:resolved.motion,material:resolved.material,appearance:resolved.appearance,effects:resolved.effects||Object.freeze({}),scientific:resolved.scientific,recipes:recipePolicy(profile?.id||'builtin.default',mode),settings:settings(profile?.id||'builtin.default')});
+    const profile=profiles.get(key)||profiles.get('builtin.default'),entry=previewCache.get(profile)||new Map(),cached=entry.get(mode);
+    if(cached?.settingsStore===settingsStore)return cached.snapshot;
+    const resolved=ThemeContract.resolveProfile(profile,mode);
+    const tokens={...resolved.tokens},motion={...resolved.motion},material={...resolved.material,base:{...resolved.material.base},roles:{...resolved.material.roles}};
+    for(const row of settingRows(profile.id)){
+      const t=row.target||{},saved=settingsStore?.[profile.id]?.[row.id];
+      if(saved===undefined||t.scope==='recipe'||(t.mode&&t.mode!=='all'&&t.mode!==mode))continue;
+      if(t.scope==='material'){
+        if(t.role)material.roles[t.role]={...material.roles[t.role],[t.key]:saved};
+        else material.base[t.key]=saved;
+      }else if(t.scope==='motion')motion[t.key]=saved;
+      else tokens[t.key]=saved;
+    }
+    const effects=resolved.effects||Object.freeze({});
+    const snapshot=Object.freeze({id:profile?.id||'builtin.default',label:profile?.label||'',owner:profile?.owner||'core',mode,tokens:Object.freeze(tokens),motion:Object.freeze(motion),material:Object.freeze({...material,base:Object.freeze(material.base),roles:Object.freeze(Object.fromEntries(Object.entries(material.roles).map(([role,row])=>[role,Object.freeze(row)])))}),appearance:resolved.appearance,effects,headerEffect:visibleEffectColor(effects.headerGradientStart)&&visibleEffectColor(effects.headerGradientEnd),scientific:resolved.scientific,recipes:recipePolicy(profile?.id||'builtin.default',mode),settings:settings(profile?.id||'builtin.default',mode)});
+    entry.set(mode,{settingsStore,snapshot});previewCache.set(profile,entry);return snapshot;
   }
+  function previewContext(el){
+    const pane=el?.closest?.('.dkds-theme-gallery-mode[data-gallery-mode][data-gallery-profile]');
+    return pane&&VALID.has(pane.dataset.galleryMode)?Object.freeze({id:pane.dataset.galleryProfile,mode:pane.dataset.galleryMode}):null;
+  }
+  function previewForElement(el){const scope=previewContext(el);return scope?previewProfile(scope.id,scope.mode):previewProfile();}
+  function recipeForElement(el,role,context){const scope=previewContext(el);return scope?recipeFor(role,context,scope.id,scope.mode):recipeFor(role,context);}
   function materialSnapshot(platform='web'){return ThemeContract.projectMaterial(previewProfile(activeProfile,current).material,platform);}
   function scientificSnapshot(){const scientific=previewProfile(activeProfile,current).scientific||{};return Object.freeze({seriesPalette:Object.freeze([...(scientific.seriesPalette||[])]),mode:scientific.mode||'fallback-only',precedence:Object.freeze(['user-explicit','plugin-domain-explicit','project-saved','theme-fallback','core-default'])});}
   function roleAppearanceSnapshot(){const appearance=previewProfile(activeProfile,current).appearance||{roles:{},components:{}};return Object.freeze({roles:Object.freeze(Object.fromEntries(MATERIAL_ROLES.map(role=>[role,Object.freeze({...appearance.roles?.[role]})]))),components:Object.freeze(Object.fromEntries(COMPONENT_APPEARANCE_COMPONENTS.map(component=>[component,Object.freeze({...appearance.components?.[component]})]))) });}
@@ -295,6 +317,6 @@
   function rendererCapabilities(){return globalThis.DKDSThemeMaterialRenderer?.capabilities?.()||Object.freeze({version:'0.0.0',recipeInstalled:false,engine:{},renderer:{backdropBlur:false,saturation:false,noise:false,glassEdge:false,innerHighlight:false,specularHighlight:false,webMaterial:false,nativeBlur:false,thinGlass:false,nonUniformBlur:false,edgeRefraction:false,dynamicSpecular:false,liquidGlass:false},recipes:{clear:false,'thin-glass':false,'soft-glass':false,'liquid-glass':false},roles:{},materialContexts:[]});}
   function supports(feature){const key=String(feature||'').trim();if(!key)return false;if(key.startsWith('renderer.'))return globalThis.DKDSThemeMaterialRenderer?.supports?.(key)===true;return ThemeContract.supports(key);}
 
-  window.DKDSTheme=Object.freeze({version:'3.10.0',contractVersion:'3.10.0',supports,rendererCapabilities,current:()=>current,system:systemTheme,set,toggle,isDark:()=>current==='dark',profile:()=>activeProfile,preferredProfile:()=>preferredProfile,setProfile,registerProfile,unregisterProfile,listProfiles,settings,setSetting,resetSettings,revision:()=>themeRevision,revisionState:revisionSnapshot,subscribeRevision,recipePolicy,recipeFor,tokens:snapshotTokens,tokenNames:()=>TOKEN_KEYS.slice(),materialRoles:()=>MATERIAL_ROLES.slice(),materialContexts:()=>MATERIAL_CONTEXTS.slice(),componentContexts:()=>COMPONENT_CONTEXTS.slice(),materials:materialSnapshot,materialFor:(role,context)=>ThemeContract.resolveMaterialContext(previewProfile(activeProfile,current).material,role,context),appearanceRoles:roleAppearanceSnapshot,appearanceComponents:()=>roleAppearanceSnapshot().components,effects:()=>previewProfile(activeProfile,current).effects,consumption:()=>globalThis.DKDSThemeComponentAppearance?.consumption?.()||Object.freeze({version:'0.0.0',components:{}}),scientific:scientificSnapshot,platformUnits:()=>ThemeContract.platformUnits,preview:previewProfile,coverage:()=>globalThis.DKDSThemeCoverage?.scan?.()||Object.freeze({version:'0.0.0',summary:{ok:false,reason:'Theme Coverage Runtime unavailable'}})});
+  window.DKDSTheme=Object.freeze({version:'3.10.0',contractVersion:'3.10.0',supports,rendererCapabilities,current:()=>current,system:systemTheme,set,toggle,isDark:()=>current==='dark',profile:()=>activeProfile,preferredProfile:()=>preferredProfile,setProfile,registerProfile,unregisterProfile,listProfiles,settings,setSetting,resetSettings,revision:()=>themeRevision,revisionState:revisionSnapshot,subscribeRevision,recipePolicy,recipeFor,tokens:snapshotTokens,tokenNames:()=>TOKEN_KEYS.slice(),materialRoles:()=>MATERIAL_ROLES.slice(),materialContexts:()=>MATERIAL_CONTEXTS.slice(),componentContexts:()=>COMPONENT_CONTEXTS.slice(),materials:materialSnapshot,materialFor:(role,context)=>ThemeContract.resolveMaterialContext(previewProfile(activeProfile,current).material,role,context),appearanceRoles:roleAppearanceSnapshot,appearanceComponents:()=>roleAppearanceSnapshot().components,effects:()=>previewProfile(activeProfile,current).effects,consumption:()=>globalThis.DKDSThemeComponentAppearance?.consumption?.()||Object.freeze({version:'0.0.0',components:{}}),scientific:scientificSnapshot,platformUnits:()=>ThemeContract.platformUnits,preview:previewProfile,previewContext,previewForElement,recipeForElement,coverage:()=>globalThis.DKDSThemeCoverage?.scan?.()||Object.freeze({version:'0.0.0',summary:{ok:false,reason:'Theme Coverage Runtime unavailable'}})});
   globalThis.addEventListener?.('beforeunload',()=>{try{nativeOff?.();channel?.close?.();}catch{}},{once:true});
 })();
