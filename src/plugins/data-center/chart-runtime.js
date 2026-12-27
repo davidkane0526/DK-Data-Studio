@@ -38,8 +38,8 @@
       previewReady=false;renderRevision+=1;const host=query('#dcChart');if(!host)return false;try{ctx.ui.scientificPlot.purge?.(host);}catch{}try{ctx.ui.scientificPlot.get?.(host)?.dispose?.();}catch{}host.replaceChildren();if(message)ctx.ui.dom.html(host,`<div class="empty-state">${esc(message)}</div>`);caption=host.firstElementChild;return true;
     }
     function renderParams(){
-      const state=getState(),a=currentOutputArtifact();panel?.destroy?.();const provider=ctx.charts.list().find(x=>x.id===query('#dcChartProvider')?.value);
-      if(!provider||!a||a.kind!=='data.table'){const host=query('#dcChartParams');if(host)ctx.ui.dom.html(host,'<div class="empty-state">选择 DataTable 后可配置图形。</div>');clearPreview();return;}
+      const state=getState(),a=currentOutputArtifact();panel?.destroy?.();panel=null;const provider=ctx.charts.list().find(x=>x.id===query('#dcChartProvider')?.value);
+      if(!provider||!a||a.kind!=='data.table'){const host=query('#dcChartParams');if(host)ctx.ui.dom.html(host,'');clearPreview();return;}
       state.chart.provider=provider.id;const defaults={...ctx.parameters.defaults(provider.parameterSchema||{fields:[]},state.chart.parameters||{})},validKeys=new Set((a.columns||[]).map(c=>String(c.key)));if(!validKeys.has(String(defaults.x||'')))defaults.x=a.columns.find(c=>c.role==='x')?.key||a.columns[0]?.key||'';defaults.ys=(Array.isArray(defaults.ys)?defaults.ys:[]).filter(key=>validKeys.has(String(key)));if(!defaults.ys.length)defaults.ys=[a.columns.find(c=>c.role==='y'&&c.key!==defaults.x)?.key||a.columns.find(c=>c.key!==defaults.x)?.key].filter(Boolean);
       panel=(spec.mountParameterForm||ctx.parameters.render)(query('#dcChartParams'),provider.parameterSchema||{fields:[]},{value:defaults,context:{table:a},compact:true,autoFit:true,layoutOwner:'host',onChange:value=>{state.chart.parameters=value;spec.onStateChange?.('chart-parameters');schedule('parameter-change');}});state.chart.parameters=panel.getValue();
     }

@@ -31,3 +31,32 @@ test('responsive toolbar lets actual actions size independently and preserves na
  assert.match(m,/\.plugin-manager-toolbar-card\s*\{\s*display:grid;/);
  assert.match(m,/\.plugin-manager-filter-group>label:nth-of-type\(1\)\{grid-area:status\}/);
 });
+
+test('fixed eight metrics use complete rows at the actual manager width, with accessible vector refresh',()=>{
+ const geometry=read('src/styles/structure/schema-and-plugin-ui.css'),mobile=read('src/styles/platform/native-client-shell.css'),paint=read('src/styles/presentation/plugin-chrome.css'),manager=read('src/core/plugins/manager-ui.js');
+ assert.match(geometry,/container-name:dkds-plugin-manager/);
+ for(const n of [2,4,8])assert(geometry.includes('repeat('+n+',minmax(0,1fr))'));
+ assert(geometry.includes('@container dkds-plugin-manager (min-width:468px)')&&geometry.includes('@container dkds-plugin-manager (min-width:936px)'));
+ assert(!/\.plugin-manager-summary\s*\{[^}]*repeat\(auto-fit/s.test(geometry),'eight fixed metrics cannot produce orphaned rows');
+ assert(!/\.plugin-manager-summary\s*\{[^}]*grid-template-columns/s.test(mobile),'mobile follows the same measured-width ownership');
+ assert.match(manager,/aria-label="刷新插件目录"[^>]*><svg class="plugin-manager-summary-refresh-icon"[^>]*aria-hidden="true"/);
+ assert(paint.includes('.plugin-manager-summary-refresh-icon{fill:none;stroke:currentColor'));
+ assert(manager.includes('refresh.onclick=()=>void refreshManager()'));
+});
+test('theme card never triggers full coverage scan or shows undefined/wrong-profile counts',()=>{
+ const vm=require('node:vm'),source=read('src/core/plugins/manager-ui.js');
+ const body=source.slice(source.indexOf('  function themeProfileControls('),source.indexOf('  function algorithmVersionControls('));
+ let latest=null,scans=0,reads=0,mode='light',current='theme.a:p';
+ const window={DKDSTheme:{profile:()=>current,current:()=>mode,coverage(){scans++;throw Error('card may not scan');}}};
+ const controls=vm.runInNewContext(body+';themeProfileControls',{window,themeProfilesFor:id=>[{id:id+':p',label:id}],pluginTypeMeta:()=>({id:'theme'}),escapeHtml:String});
+ const card=id=>controls({id,active:true},id);
+ let a=card('theme.a');assert(!a.includes('undefined/undefined')&&!a.includes('覆盖'));
+ window.DKDSThemeCoverage={latest(){reads++;return latest;},scan(){scans++;throw Error('card may not scan');}};
+ latest={profile:'theme.a:p',mode:'light',summary:{managed:9,areas:12,pluginIssues:2,tokenDisconnected:3}};
+ assert(card('theme.a').includes('覆盖 9/12 · 警告 2 · 样式未生效 3'));
+ assert(!card('theme.b').includes('覆盖'));assert.equal(reads,1);
+ mode='dark';assert(!card('theme.a').includes('覆盖'));
+ mode='light';latest={...latest,summary:{managed:undefined,areas:12}};assert(!card('theme.a').includes('覆盖'));
+ latest={profile:'theme.other:p',mode:'light',summary:{managed:9,areas:12}};assert(!card('theme.a').includes('覆盖'));
+ assert.equal(scans,0);
+});
