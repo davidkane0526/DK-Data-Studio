@@ -28,9 +28,10 @@ jobs:
           New-Item -ItemType Directory $root|Out-Null
           $env:DKDS_TOP_QA_PHASE='startup-profile'
           foreach($n in @(1,2,3)){
-            $profile=Join-Path $root "profile-$n"
-            $qa=Join-Path $root "qa-$n"
-            New-Item -ItemType Directory $qa|Out-Null
+            $sample=Join-Path $root "sample-$n"
+            $profile=Join-Path $sample "webview"
+            $qa=Join-Path $sample "native-zip-fixture"
+            New-Item -ItemType Directory -Force $qa|Out-Null
             $env:DKDS_TOP_QA_DIR=$qa
             $env:WEBVIEW2_USER_DATA_FOLDER=$profile
             $stdout=Join-Path $root "stdout-$n.log"
