@@ -1,0 +1,43 @@
+name: Exact public Electron and Tauri installed host matched pairs
+on:
+  push:
+    branches: [proof/installed-et-matched]
+permissions:
+  contents: read
+jobs:
+  attest-electron:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/installed-et-matched' && contains(github.event.head_commit.message, '[signed-installed-host-match]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends osslsigncode
+      - run: python3 scripts/windows-host-ab/verify-electron.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-electron-signature
+          path: ${{ runner.temp }}/signed-electron.json
+          if-no-files-found: error
+  matched:
+    needs: attest-electron
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/installed-et-matched'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-electron-signature
+          path: signature-evidence
+      - shell: pwsh
+        run: ./scripts/windows-host-ab/Measure-InstalledHosts.ps1 -SignatureReceipt signature-evidence/signed-electron.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matched-installed-host-measurements
+          path: ${{ runner.temp }}/signed-host-matched.json
+          if-no-files-found: warn
