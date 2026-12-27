@@ -181,10 +181,13 @@ class LayoutUnitRuntime extends FoundationUnitRuntime {
     if(variant==='content-row')return this.bindContentRow(node,parent,spec,recipe,measure,releaseInlineConstraint);
     const hasResponsive=Boolean((Array.isArray(recipe.responsive)&&recipe.responsive.length)||responsiveGeometry.length);
     const apply=()=>{
+      const t=performance.now();
       const target=hasResponsive?measure():null,width=hasResponsive?Math.max(0,Number(target?.clientWidth)||Number(node.clientWidth)||Number(parent?.clientWidth)||0):0;
+      if(hasResponsive)globalThis.__DKDSFactoryProbe?.add('unit-responsive-width-read',performance.now()-t);
       const active={...normalizedStyle(responsiveRecipe(recipe,width)),...geometry};
       for(const patch of activeResponsiveGeometry(responsiveGeometry,width))Object.assign(active,patch.geometry);
       applyActiveStyle(node,active);node.dataset.dkdsUnitLayoutResponsive=String(width||0);
+      globalThis.__DKDSFactoryProbe?.add('unit-layout-apply',performance.now()-t);
     };
     node.__dkdsUnitLayoutReflow=apply;
     apply();let ro=null;if(hasResponsive&&globalThis.ResizeObserver){ro=new ResizeObserver(apply);const observed=new Set([node,responsiveTarget,parent].filter(row=>row&&row.nodeType===1));for(const row of observed)ro.observe(row);}this.scope.track(()=>{try{ro?.disconnect?.();}catch{}releaseInlineConstraint?.();for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitInlinePreferredMin;delete node.dataset.dkdsUnitInlineConstraint;});return node;

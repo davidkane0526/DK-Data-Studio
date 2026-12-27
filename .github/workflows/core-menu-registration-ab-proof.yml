@@ -1,0 +1,98 @@
+name: Matched native Core menu registration and factory attribution
+on:
+  push:
+    branches: [proof/core-menu-registration-ab]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/core-menu-registration-ab' && contains(github.event.head_commit.message, '[core-menu-registration-ab]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node --test tests/core-menu-registration-coalescing.test.cjs tests/test-v3661-context-aware-export-menu.js tests/test-active-activity-contribution-scope.js
+      - name: Actual WebView2 comparison with identical instrumentation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $ui='src/core/plugins/kernel/modules/contributions/ui.js'
+          $original=Get-Content -Raw -LiteralPath $ui
+          if($original -notmatch 'const proofMenuRegistrationBatch=true;'){throw 'Candidate flag absent'}
+          $features='custom-protocol,top-ci,preview-updater,native-project-sharing,native-window-recording-internal'
+          $root=Join-Path $env:RUNNER_TEMP ('dkds-menu-ab-'+[guid]::NewGuid())
+          New-Item -ItemType Directory $root|Out-Null
+          $env:DKDS_TOP_QA_PHASE='startup-profile'
+          function Run-Mode([string]$mode){
+            & node scripts/prepare-tauri-desktop.cjs|Write-Host
+            if($LASTEXITCODE -ne 0){throw 'Frontend generation failed'}
+            & cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features $features|Write-Host
+            if($LASTEXITCODE -ne 0){throw 'Native runtime build failed'}
+            foreach($n in @(1,2,3)){
+              $sample=Join-Path $root "$mode-$n"
+              $profile=Join-Path $sample "webview"
+              $qa=Join-Path $sample "native-zip-fixture"
+              New-Item -ItemType Directory -Force $qa|Out-Null
+              $env:DKDS_TOP_QA_DIR=$qa
+              $env:WEBVIEW2_USER_DATA_FOLDER=$profile
+              $stdout=Join-Path $root "$mode-$n.out"
+              $stderr=Join-Path $root "$mode-$n.err"
+              $p=Start-Process -FilePath src-tauri/target/release/dkds-tauri-desktop.exe -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+              try{if(!$p.WaitForExit(60000)){throw 'Core menu fixture timed out'};$p.WaitForExit();Get-Content -LiteralPath $stdout|Write-Host;if($p.ExitCode -ne 0){Get-Content -LiteralPath $stderr|Write-Host;throw "Actual UI proof failed: $mode/$n"}}
+              finally{if(!$p.HasExited){$p.Kill($true)};$p.Dispose()}
+              $line=@(Get-Content -LiteralPath $stdout|Where-Object {$_ -match '^DKDS_MENU_FACTORY_PROOF '})
+              if($line.Count -ne 1){throw 'Missing renderer and actual menu witness'}
+              $r=$line[0].Substring('DKDS_MENU_FACTORY_PROOF '.Length)|ConvertFrom-Json
+              if(!$r.toolsOpened -or !$r.pulseSuper -or !$r.sourcePreserved -or !$r.previousSuperRestored){throw 'Incomplete Core menu or domain proof'}
+              Write-Host "FACTORY MENU MATCHED $mode $n $($line[0])"
+              $scheduled=@($r.marks|Where-Object stage -eq deferred-scheduled)[0].ms
+              $tools=@($r.marks|Where-Object stage -eq tools-enabled)[0].ms
+              $end=@($r.marks|Where-Object stage -eq deferred-complete)[0].ms
+              $layout=($r.breakdown|Where-Object stage -eq global-activity-visibility|Measure-Object ms -Sum).Sum
+              $scans=($r.breakdown|Where-Object stage -eq menu-availability-scan|Measure-Object calls -Sum).Sum
+              $factory=($r.breakdown|Where-Object stage -eq phase-factory|Measure-Object ms -Sum).Sum
+              [pscustomobject]@{toolsMs=($tools-$scheduled);deferredMs=($end-$scheduled);visibilityMs=$layout;menuScans=$scans;factoryMs=$factory}
+            }
+          }
+          try{
+            $baseline=$original.Replace('const proofMenuRegistrationBatch=true;','const proofMenuRegistrationBatch=false;')
+            [IO.File]::WriteAllText((Resolve-Path $ui),$baseline)
+            $old=@(Run-Mode 'before')
+          }finally{[IO.File]::WriteAllText((Resolve-Path $ui),$original)}
+          cargo +stable clean --manifest-path src-tauri/Cargo.toml -p dkds-tauri-desktop
+          if($LASTEXITCODE -ne 0){throw 'Native app-only clean failed'}
+          $new=@(Run-Mode 'after')
+          if($old.Count -ne 3 -or $new.Count -ne 3){throw 'Matched sample count incomplete'}
+          foreach($name in @('toolsMs','deferredMs','visibilityMs','menuScans','factoryMs')){
+            $a=($old|Sort-Object $name)[1].$name;$b=($new|Sort-Object $name)[1].$name
+            Write-Host "CORE MENU MATCHED MEDIAN: metric=$name before=$a after=$b"
+            if($name -eq 'toolsMs' -and ($a-$b -lt 100)){throw 'Actual tool startup gain is too small; do not ship'}
+          }
+  electron:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/core-menu-registration-ab' && contains(github.event.head_commit.message, '[core-menu-registration-ab]')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node node_modules/electron/install.js
+      - run: node scripts/prepare-dev-start.js
+      - shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP 'electron-menu-ab.out'
+          $err=Join-Path $env:RUNNER_TEMP 'electron-menu-ab.err'
+          $p=Start-Process -FilePath node_modules/electron/dist/electron.exe -ArgumentList 'scripts/electron-menu-registration-proof.cjs' -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          try{if(!$p.WaitForExit(75000)){throw 'Electron actual menu proof timed out'};$p.WaitForExit();Get-Content -LiteralPath $out|Write-Host;Get-Content -LiteralPath $err|Write-Host;if($p.ExitCode -ne 0 -or @(Get-Content -LiteralPath $out|Where-Object {$_ -ceq 'ELECTRON MENU REGISTRATION PASS: {"toolsOpened":true,"pulseSuper":true,"sourcePreserved":true,"previousSuperRestored":true}'}).Count -ne 1){throw 'Actual Electron workbench/menu regression'}}finally{if(!$p.HasExited){$p.Kill($true)};$p.Dispose()}

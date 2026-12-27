@@ -1,4 +1,6 @@
 'use strict';
+const proofMenuRegistrationBatch=true;
+
 const {state, disabled}=require('../context');
 const {definitionById, defaultPluginIcon, workspaceMeta}=require('../bootstrap');
 const {addCleanup}=require('../registry');
@@ -95,10 +97,17 @@ const {pluginHostView}=require('../host-facade');
         state.host?.setStatus?.(`插件 ${pluginId} 执行失败：${err.message}`);
       }
     });
+    const registrationStart=performance.now();
     mount.appendChild(button);
     sortButtons(mount);
     addCleanup(pluginId,()=>button.remove());
-    refreshActivityVisibility();
+    if(proofMenuRegistrationBatch&&className==='plugin-menu-item'){
+      // A new menu item inherits the existing activity. Registration is not
+      // a change of activity and must not globally reflow/emit that event.
+      const own=button.dataset.pluginActivity;
+      button.classList.toggle('plugin-activity-hidden',!!own&&own!==String(state.activeActivityId||''));
+    }else refreshActivityVisibility();
+    globalThis.__DKDSFactoryProbe?.add('scoped-button-register',performance.now()-registrationStart,pluginId);
     return button;
   }
   function addMainTool(pluginId,spec) {
@@ -133,6 +142,7 @@ const {pluginHostView}=require('../host-facade');
     }
   }
   function refreshMenuAvailability(menu=''){
+    const started=performance.now();
     const selector=menu?`[data-plugin-menu="${String(menu)}"] .plugin-menu-item`: '[data-plugin-menu] .plugin-menu-item';
     for(const button of document.querySelectorAll(selector)){
       const row=button.__dkdsMenuContribution;if(!row)continue;
@@ -140,6 +150,21 @@ const {pluginHostView}=require('../host-facade');
     }
     refreshExportMenuPresentation();
     refreshToolMenuPresentation();
+    globalThis.__DKDSFactoryProbe?.add('menu-availability-scan',performance.now()-started);
+  }
+  const pendingMenuAvailability=new Set();
+  let menuAvailabilityScheduled=false;
+  function scheduleMenuAvailability(menu){
+    pendingMenuAvailability.add(menu);
+    if(menuAvailabilityScheduled)return;
+    menuAvailabilityScheduled=true;
+    queueMicrotask(()=>{
+      menuAvailabilityScheduled=false;
+      const menus=[...pendingMenuAvailability];pendingMenuAvailability.clear();
+      // Every registered item is evaluated before the next paint. A real
+      // context change or menu-will-open still refreshes synchronously.
+      for(const name of menus)refreshMenuAvailability(name);
+    });
   }
   function ensureMenuAvailabilityEvents(){
     if(menuAvailabilityEventsBound)return;
@@ -161,7 +186,13 @@ const {pluginHostView}=require('../host-facade');
       menuHost.addEventListener('dkds:menu-will-open',()=>refreshMenuAvailability(menu));
     }
     ensureMenuAvailabilityEvents();
-    queueMicrotask(()=>refreshMenuAvailability(menu));
+    if(proofMenuRegistrationBatch){
+      if(menu==='export')refreshExportMenuPresentation();
+      if(menu==='tools')refreshToolMenuPresentation();
+      scheduleMenuAvailability(menu);
+    }else{
+      queueMicrotask(()=>refreshMenuAvailability(menu));
+    }
     addCleanup(pluginId,()=>queueMicrotask(()=>{refreshExportMenuPresentation();refreshToolMenuPresentation();}));
     return button;
   }
