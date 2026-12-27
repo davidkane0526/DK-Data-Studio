@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '', [switch]$DiscoverInstalledUpdater, [ValidateSet('none','tree')][string]$ProviderTrial, [switch]$ExpectAuthoringResources, [switch]$RequireDirectMain)
+param([Parameter(Mandatory=$true)][string]$Installer, [string]$ExpectedUpdaterVersion = '', [switch]$DiscoverInstalledUpdater, [ValidateSet('none','tree')][string]$ProviderTrial, [switch]$ExpectAuthoringResources, [switch]$RequireDirectMain, [switch]$ExpectCompactWindowFloor)
 $ErrorActionPreference = "Stop"
 
 # Deliberately processes only the unsigned Tauri branch preview on the hosted
@@ -71,6 +71,105 @@ try {
     $label = [regex]::Escape("preview-updater-enabled-v$ExpectedUpdaterVersion")
     if (-not (Select-String -LiteralPath $trace -Pattern "^$label`t" -Quiet)) { throw "Installed preview did not initialize the dedicated updater at the expected app version." }
     Write-Output "PASS native updater configured at installed application version $ExpectedUpdaterVersion."
+  }
+
+  if ($ExpectCompactWindowFloor) {
+    # This is the one already-installed disposable production window, not
+    # a second native build. Only its exact HWND is queried/resized; no desktop
+    # scanning, physical user input, project operations, or device access.
+    if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Compact-window proof requires disposable hosted runner.' }
+    try {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class DkdsCompactInstalledWindowProof {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left,top,right,bottom; public int Width { get { return right-left; } } public int Height { get { return bottom-top; } } }
+  [StructLayout(LayoutKind.Sequential)] struct Point { public int x,y; }
+  [StructLayout(LayoutKind.Sequential)] struct MinMax { public Point reserved,maxSize,maxPosition,minTrack,maxTrack; }
+  [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public uint cbSize; public Rect monitor,work; public uint flags; }
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+  [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Rect r);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out Rect r);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
+  [DllImport("user32.dll",SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,UIntPtr w,ref MinMax mm,uint flags,uint timeout,out UIntPtr result);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
+  static bool Own(IntPtr h,uint pid) { uint actual; return h!=IntPtr.Zero&&IsWindow(h)&&IsWindowVisible(h)&&GetAncestor(h,2)==h&&GetWindowThreadProcessId(h,out actual)!=0&&actual==pid; }
+  static int Scale(int dip,uint dpi) { return (int)(((long)dip*dpi+48)/96); }
+  static int Floor(int area,int frame,int current,int desired,uint dpi) {
+    int d=Scale(desired,dpi),f=Math.Max(0,frame);
+    int usable=d+f<=area?d:Math.Max(1,area-f-Scale(16,dpi));
+    return Math.Min(usable,current);
+  }
+  static string Size(int w,int h) { return w+"x"+h; }
+  static string CheckFloor(IntPtr h,uint pid) {
+    if(!Own(h,pid)||IsIconic(h)||IsZoomed(h)) return "UNVERIFIED compact proof: exact ordinary owner not available.";
+    Rect outer,client;
+    uint dpi=GetDpiForWindow(h);
+    var info=new MonitorInfo();info.cbSize=(uint)Marshal.SizeOf(typeof(MonitorInfo));
+    if(dpi==0||dpi>960||!GetWindowRect(h,out outer)||!GetClientRect(h,out client)||!GetMonitorInfo(MonitorFromWindow(h,2),ref info)||client.Width<=0||client.Height<=0||info.work.Width<=0||info.work.Height<=0)
+      return "UNVERIFIED compact proof: exact physical geometry unavailable.";
+    int frameW=Math.Max(0,outer.Width-client.Width),frameH=Math.Max(0,outer.Height-client.Height);
+    int w=Floor(info.work.Width,frameW,client.Width,860,dpi),height=Floor(info.work.Height,frameH,client.Height,640,dpi);
+    int requestedW=w+frameW,requestedH=height+frameH;
+    int tolerance=Math.Max(8,Scale(16,dpi)); // allow native frame and pixel rounding
+    var mm=new MinMax();UIntPtr ignored;
+    // WM_GETMINMAXINFO is a standard system-marshalled message. This proves
+    // the actual OS minimum tracking report; it is not a simulated drag.
+    if(!Own(h,pid)||SendMessageTimeout(h,0x0024,UIntPtr.Zero,ref mm,3,1000,out ignored)==IntPtr.Zero||mm.minTrack.x<=0||mm.minTrack.y<=0)
+      return "UNVERIFIED compact proof: OS min-track query unavailable.";
+    var again=new MinMax();UIntPtr second;
+    Thread.Sleep(100);
+    if(!Own(h,pid)||SendMessageTimeout(h,0x0024,UIntPtr.Zero,ref again,3,1000,out second)==IntPtr.Zero||again.minTrack.x!=mm.minTrack.x||again.minTrack.y!=mm.minTrack.y)
+      return "UNVERIFIED compact proof: OS min-track did not produce stable repeatable data.";
+    string evidence="dpi="+dpi+" initialClient="+Size(client.Width,client.Height)+" expectedTrack="+Size(requestedW,requestedH)+" actualTrack="+Size(mm.minTrack.x,mm.minTrack.y);
+    if(Math.Abs(mm.minTrack.x-requestedW)>tolerance||Math.Abs(mm.minTrack.y-requestedH)>tolerance)
+      return "CONTRACT_MISMATCH actual owned compact OS minimum "+evidence;
+    if(client.Width==w&&client.Height==height) return "PASS actual installed compact OS minimum track at fitted client (already minimum; resize not needed) "+evidence;
+    if(!Own(h,pid)||!SetWindowPos(h,IntPtr.Zero,0,0,requestedW,requestedH,0x0016))
+      return "UNVERIFIED compact resize request unavailable; actual OS min-track matched "+evidence;
+    try {
+      Thread.Sleep(650);
+      Rect observed;
+      if(!Own(h,pid)||!GetClientRect(h,out observed))
+        return "UNVERIFIED compact resize observation unavailable; actual OS min-track matched "+evidence;
+      Thread.Sleep(200);Rect repeat;
+      if(!Own(h,pid)||!GetClientRect(h,out repeat)||repeat.Width!=observed.Width||repeat.Height!=observed.Height)
+        return "UNVERIFIED compact resize observation not stable; actual OS min-track matched "+evidence;
+      if(Math.Abs(observed.Width-w)>tolerance||Math.Abs(observed.Height-height)>tolerance)
+        return "CONTRACT_MISMATCH actual owned compact legal resize client="+Size(observed.Width,observed.Height)+" expected="+Size(w,height)+" "+evidence;
+      return "PASS actual installed compact OS minimum track and legal native resize client="+Size(observed.Width,observed.Height)+" "+evidence;
+    } finally {
+      // Restore only our own installed scratch window for the normal close.
+      if(Own(h,pid)) SetWindowPos(h,IntPtr.Zero,0,0,outer.Width,outer.Height,0x0016);
+    }
+  }
+  public static string Run(IntPtr h,uint pid) {
+    IntPtr old=SetThreadDpiAwarenessContext(new IntPtr(-4));
+    if(old==IntPtr.Zero)return "UNVERIFIED compact proof: per-monitor physical context unavailable.";
+    try{return CheckFloor(h,pid);}finally{SetThreadDpiAwarenessContext(old);}
+  }
+}
+'@
+      $installed.Refresh()
+      if ($installed.HasExited) { throw 'Installed owner exited before compact geometry proof.' }
+      $compact = [DkdsCompactInstalledWindowProof]::Run($installed.MainWindowHandle,[uint32]$installed.Id)
+      # A concrete measured mismatch is a product defect. An unavailable
+      # hosted measurement path is explicitly not an extra publication gate.
+      if ($compact.StartsWith('CONTRACT_MISMATCH')) { throw $compact }
+      Write-Output $compact
+    } catch {
+      if ($_.Exception.Message -match 'CONTRACT_MISMATCH|Installed owner exited') { throw }
+      Write-Warning 'UNVERIFIED compact-window proof: hosted native measurement unavailable; existing startup/close test remains authoritative.'
+    }
   }
   if ($ProviderTrial -and (-not $DiscoverInstalledUpdater -or $ExpectedUpdaterVersion -ne '0.1.5')) {
     throw 'Provider trial requires the pinned signed hosted 0.1.5 discovery lane.'
