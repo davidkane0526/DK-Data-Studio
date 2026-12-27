@@ -1,4 +1,4 @@
-name: Tauri combined UI audit integration proof
+name: Tauri combined UI audit targeted mounted-module retry
 on:
   push:
     branches: [feat/tauri-ui-audit-combined-proof]
@@ -8,9 +8,7 @@ jobs:
   verify:
     if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-ui-audit-combined-proof'
     runs-on: windows-latest
-    timeout-minutes: 15
-    env:
-      DKDS_TAURI_TOP_PREVIEW: '1'
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,36 +16,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Stage actual normal Tauri renderer and verify exact Data Center ZIP
+      - name: Verify corrected mounted SMB module assertions and previously unrun native bridge regressions
         shell: pwsh
         run: |
           if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Disposable hosted runner required.' }
+          # Previous run 52067420485: exact .42 root/staged ZIP, pure geometry,
+          # and 14 other Unit/page assertions passed. Only these two old
+          # source-path assertions and previously skipped host tests remained.
           npm install --ignore-scripts --no-package-lock --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'Renderer dependencies failed.' }
-          node scripts/prepare-tauri-desktop.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Normal Tauri renderer staging failed.' }
-          node -e "const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict'),reader=require('./desktop/plugin-package-reader');const expected='5608929a297537c3ba66c1cb17979cab9f941c726195e88127204a06553765e4';for(const path of ['src/generated/plugins/builtin.data-center.dkplugin','dist/tauri-web/src/generated/plugins/builtin.data-center.dkplugin']){const bytes=fs.readFileSync(path),hash=crypto.createHash('sha256').update(bytes).digest('hex'),pkg=reader.readPluginPackageBytes(bytes);assert.equal(bytes.length,140380);assert.equal(hash,expected);assert.equal(pkg.manifest.id,'builtin.data-center');assert.equal(pkg.manifest.version,'1.15.42');console.log('PASS exact bundled Data Center 1.15.42 '+path+' '+bytes.length+' '+hash);}const rows=require('./scripts/generate-plugin-index.js').buildPluginIndexSource().plugins;assert.equal(rows.find(r=>r.id==='builtin.data-center').manifest.version,'1.15.42');console.log('PASS normal Core package catalog exact Data Center revision');"
-          if ($LASTEXITCODE -ne 0) { throw 'Data Center staged package identity differed.' }
-      - name: Integrated theme Unit semantics, coverage, manager and chart preview
-        shell: pwsh
-        run: |
-          node --test tests/test-theme-disabled-action-contrast.js tests/test-v3622-ui-layout-log-theme.js tests/test-v3631-dedicated-theme-build-ui-parity.js tests/test-v3640-theme-contract-38-component-appearance.js tests/test-v3666-ui-integration-ownership.js tests/test-v36710-r7-theme-resize-performance.js tests/test-v36886-selective-theme-revision.js tests/test-v37238-secondary-light-tint.js tests/test-v36169-theme-coverage-contract.js tests/plugin-manager-responsive-toolbar.test.cjs tests/test-data-center-chart-preview-v36116.js tests/test-v37129-data-center-production-visual-parity.js tests/test-v37133-data-center-unit-owner-closure.js
-          if ($LASTEXITCODE -ne 0) { throw 'Combined Unit/page regressions failed.' }
-      - name: Preserve actual Tauri host theme bridge, layout, clipboard and ownership contracts
-        shell: pwsh
-        run: |
-          node --test tests/tauri-appearance-host.test.cjs tests/tauri-interface-layout-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-context-overflow-diagnostics.test.cjs tests/tauri-main-window-chrome.test.cjs tests/tauri-top-private-presentation.test.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Tauri native bridge regressions failed.' }
-  geometry:
-    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-ui-audit-combined-proof'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Test exact pure native initial geometry implementation without second app build
-        shell: bash
-        run: |
-          rustc +stable --edition=2021 --test src-tauri/src/initial_geometry.rs -o "$RUNNER_TEMP/dkds-initial-geometry-unit"
-          "$RUNNER_TEMP/dkds-initial-geometry-unit"
+          node --test tests/test-v3631-dedicated-theme-build-ui-parity.js tests/test-v3666-ui-integration-ownership.js tests/tauri-appearance-host.test.cjs tests/tauri-interface-layout-host.test.cjs tests/tauri-clipboard-host.test.cjs tests/tauri-context-overflow-diagnostics.test.cjs tests/tauri-main-window-chrome.test.cjs tests/tauri-top-private-presentation.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Mounted-module/native bridge regressions failed.' }
