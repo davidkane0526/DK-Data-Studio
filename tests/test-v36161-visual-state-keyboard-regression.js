@@ -18,7 +18,12 @@ assert(base.includes('.dkds-selection-item.dkds-selection-focused{')&&base.inclu
 assert(!/\.dkds-selection-item\.dkds-selection-focused\{[^}]*background:[^}]*#fff/i.test(base),'Linked selection must not mix against white in its state rule.');
 const componentAppearance=read('src/styles/theme/component-appearance.css');
 assert(componentAppearance.includes('.dkds-selection-item.dkds-selection-row:is(.dkds-selection-focused,.dkds-selection-selected,[aria-selected="true"])')&&componentAppearance.includes('border-color:transparent')&&componentAppearance.includes('box-shadow:none'),'Row-style selected/focused items must suppress the generic selection perimeter in canonical Component Appearance without modifying the frozen shell geometry/paint owner.');
-assert(modern.includes('html[data-dkds-theme="dark"] body.dkds-modern-ui [data-dkds-component-identity="toolbarAction"]:is('),'Dark mode must cover every canonical active toolbarAction independent of page context.');
+const darkSelector='[data-dkds-component-identity="toolbarAction"][data-dkds-component-appearance-mode="dark"]:is(';
+const darkRules=componentAppearance.split('\n').filter(line=>line.includes(darkSelector));
+assert(darkRules.length===4&&darkRules.every(line=>line.includes('.primary,.strong,.active,.selected,[aria-pressed="true"],[aria-selected="true"]')&&line.includes('[data-dkds-component-variant="primary"],[data-dkds-component-variant="active"],[data-dkds-component-variant="selected"]')&&line.includes(':not(:is(:disabled,[aria-disabled="true"],.disabled))'))&&
+  ['idle','hover','active','selected'].every(state=>darkRules.some(line=>line.includes('--dkui-component-toolbar-action-contrast-'+state)))&&
+  read('src/core/theme/component-appearance.js').includes("if(resolved.profile?.mode==='dark')setData(target,'dkdsComponentAppearanceMode','dark')"),
+  'Dark mode must cover every canonical enabled active toolbarAction using its resolved local appearance context, including independently rendered Gallery modes, without overriding disabled text.');
 const semanticRegistry=read('src/core/theme/semantic-registry.js');
 const materialRoles=read('src/styles/theme/material-roles.css');
 assert(semanticRegistry.includes('.floating-panel:not(.lan-web-panel):not(.update-panel):not([data-generic-panel])')&&materialRoles.includes('--dkds-material-border:var(--dkui-role-floating-border,var(--dkui-divider))'),'Floating utility panels must obtain their perimeter from the semantic floating Material role, not a page-local bright border.');

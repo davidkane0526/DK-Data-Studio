@@ -8,7 +8,13 @@ assert(connect.includes("ctx.modules.require('smbPanel').mount({ctx,dom,connecti
 assert(connectCss.includes('.dkai-chat-head #dkaiChatSettings{margin-left:auto}')&&!connectCss.includes('.dkai-chat-head button{margin-left:auto'),'AI chat settings must align independently from close through manifest-owned plugin layout.');
 assert(shell.includes('ProjectRow')&&shell.includes('projectDeleteIcon')&&!shell.includes('PanResponder.create')&&shell.includes('删除前会提醒保存'),'Mobile project deletion must use X and save warning, not swipe choreography.');
 assert(app.includes('scheduleProjectDirtyCheck')&&app.includes('refreshProjectDirty')&&app.includes('保存后删除')&&app.includes('不保存删除'),'Project Core must track dirty state without implicit file writes and retain save-aware deletion.');
-assert(shell.includes('GLOBAL_ACTIONS')&&nativeShellCss.includes('grid-template-columns:repeat(4,minmax(0,1fr))'),'Mobile software navigation must remain compact after Plugin Management moves into the Theme status UI.');
+const summaryOwner=read('src/styles/structure/schema-and-plugin-ui.css');
+assert(shell.includes('GLOBAL_ACTIONS')&&nativeShellCss.includes('.plugin-manager-summary{gap:6px}')&&
+  !/\.plugin-manager-summary\{[^}]*grid-template-columns/.test(nativeShellCss)&&
+  summaryOwner.includes('container-name:dkds-plugin-manager')&&summaryOwner.includes('grid-template-columns:repeat(2,minmax(0,1fr))')&&
+  summaryOwner.includes('@container dkds-plugin-manager (min-width:468px)')&&summaryOwner.includes('grid-template-columns:repeat(4,minmax(0,1fr))')&&
+  summaryOwner.includes('@container dkds-plugin-manager (min-width:936px)')&&summaryOwner.includes('grid-template-columns:repeat(8,minmax(0,1fr))'),
+  'Mobile software navigation and manager summary remain compact: shared measured container rows own 2/4/8 metrics without a platform-fixed column override.');
 assert(shell.includes('animationType="fade"')&&shell.includes('Easing.out(Easing.cubic)')&&shell.includes('opacity: .82'),'Native shell transitions must use restrained fade/easing/pressed feedback.');
 assert(bridge.includes("'text/csv'")&&bridge.includes("'text/plain'")&&bridge.includes("'application/json'")&&bridge.includes("'application/octet-stream'"),'Android picker bridge must register common text/data/project MIME classes.');
 assert(shell.includes('nativeStatusMessageScroller')&&shell.includes('scrollTo')&&!shell.includes("maxWidth: '48%'"),'Left status text must use the available width and auto-scroll when it cannot fit.');

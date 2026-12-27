@@ -1,3 +1,7 @@
+# 3.72.112
+
+- Retain the reviewed 3.72.111 implementation and align five historical regression checks with the exact semantic Theme ownership, locally scoped dark states, backward-compatible glass fallback, measured complete KPI rows and theme-owned disabled contrast.
+
 # 3.72.111
 
 - Correct shared Theme component identity, per-mode Gallery preview, focus/pressed/disabled and variant depth consumption, and independent workspace surface ownership. Theme diagnostics now distinguish observed paint, mapped/unused slots and intentionally composed controls.

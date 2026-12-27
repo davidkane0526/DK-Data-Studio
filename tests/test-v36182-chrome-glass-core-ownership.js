@@ -30,7 +30,9 @@ const chromeCss=read('src/styles/theme/integrated-command-chrome.css');
 const componentCss=read('src/styles/theme/component-appearance.css');
 assert(semantic.includes('chromeOwnedIntegrated(el)')&&semantic.includes("if(chromeOwnedIntegrated(el))return '';")&&css.includes('Header-owned command wrappers are transparent composition only.'),'semantic chrome group/component ownership invariant missing');
 assert(semantic.includes('.statusbar-command-cluster')&&semantic.includes('INTEGRATED_CONTAINER_SELECTOR'),'statusbar fusion must be semantic-registry-owned rather than widget-specific material paint');
-assert(componentCss.includes('background-color:color-mix(in srgb,var(--dkui-role-control-surface,var(--dkui-surface)) 30%,transparent);'),'glass fields must use a flat translucent fill rather than an opaque recessed control surface');
+assert(componentCss.includes('background-color:var(--dkui-component-field-surface,color-mix(in srgb,var(--dkui-role-control-surface,var(--dkui-surface)) 30%,transparent));')&&
+  componentCss.split('\n').some(line=>line.includes('[data-dkds-material-recipe="thin-glass"]')&&line.includes('[data-dkds-component-identity="field"]')&&line.includes(':not([data-dkds-field-layout="integrated"],:hover,:focus-visible,:disabled,[aria-disabled="true"],.active,.selected)')&&line.includes('background-color:var(--dkui-component-field-surface,')),
+  'Glass idle fields consume explicitly authored appearance, with the same flat 30% translucent fallback for old themes and without overriding integrated or interaction states.');
 assert(semantic.includes('.dkds-integrated-action-group button')&&componentCss.includes('[data-dkds-component-identity="toolbarAction"]')&&!/dkds-theme-mode-switch>button[^{}]*(?:\.active|aria-pressed)[^{]*\{[^}]*background:/s.test(chromeCss),'theme switch must use semantic toolbarAction state paint instead of Theme-panel-specific root-mode repainting');
 assert(css.includes('.plugin-export-context{')&&css.includes('background:transparent'),'export context metadata must not create an opaque light strip inside dark popovers');
 

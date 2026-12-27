@@ -41,7 +41,9 @@ for(const selector of ['.dksmb-window{','.dksmb-window>.dksvc-head{','.dksmb-nav
 }
 assert(connectivityCss.includes('.dksmb-window{')&&connectivityCss.includes('.dksmb-layout{')&&connectivityCss.includes('.dksmb-connection{'),'Connectivity plugin may retain SMB geometry/layout selectors while Core material roles own paint.');
 
-assert(componentAppearance.includes('[data-dkds-component-variant="primary"]:disabled')&&componentAppearance.includes('color:#fff;-webkit-text-fill-color:#fff'),'Disabled primary commands must retain white labels while Core softens the disabled surface.');
+const disabledVariant=componentAppearance.match(/\[data-dkds-component-identity="toolbarAction"\]\[data-dkds-component-variant\]:is\(:disabled,\[aria-disabled="true"\],\.disabled\)\{([^}]+)\}/)?.[1]||'';
+assert(disabledVariant.includes('background:var(--dkui-disabled-surface);color:var(--dkui-disabled-text)')&&disabledVariant.includes('-webkit-text-fill-color:currentColor')&&disabledVariant.includes('box-shadow:none')&&!disabledVariant.includes('color:#fff'),
+  'Disabled primary and other ToolbarAction variants must use theme-owned disabled contrast and softened state paint, including ARIA-disabled controls.');
 assert(theme.includes("toolbarAction:{")&&theme.includes("active:{surface:LIGHT_EMERALD.softSurface,text:LIGHT_EMERALD.text,border:LIGHT_EMERALD.border,indicator:LIGHT_EMERALD.accent}"),'Light-theme active toolbar actions must use the former bright mint/teal treatment instead of the dark emerald fill.');
 
 assert(resonanceView.includes("const row=units.action.create(host,{id,label,className,variant:variant||undefined,title:title||label,nativeSave:nativeSave||undefined,nativeCopy:nativeCopy||undefined,direct:true})"),'Resonance production presentation must create canonical standalone direct actions through the Action Unit.');
