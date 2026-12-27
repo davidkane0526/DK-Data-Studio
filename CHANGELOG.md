@@ -1,3 +1,7 @@
+# 3.72.113
+
+- Add Pixel, an opt-in light theme with pink keycaps, mint tree rows, and cream secondary actions. Align selected tree rows with their siblings. Existing theme selections, scientific palettes, and dark-mode colors are unchanged.
+
 # 3.72.112
 
 - Retain the reviewed 3.72.111 implementation and align five historical regression checks with the exact semantic Theme ownership, locally scoped dark states, backward-compatible glass fallback, measured complete KPI rows and theme-owned disabled contrast.

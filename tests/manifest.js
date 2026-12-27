@@ -2231,6 +2231,7 @@ module.exports = {
     { "file": "tests/hot-update-connection.test.js", "args": [] },
     { "file": "tests/interactive-tcp-hot-adoption.test.cjs", "args": [] },
     { "file": "tests/main-hot-update-builtins.test.js", "args": [] },
+    { "file": "tests/pixel-theme.test.js", "args": [] },
     { "file": "tests/main-hot-update-additional-providers.test.js", "args": [] },
     {
       "file": "tests/test-v36710-r7j-integrated-chrome-startup.js",
@@ -4494,6 +4495,7 @@ module.exports = {
     { "file": "tests/hot-update-connection.test.js", "args": [] },
     { "file": "tests/interactive-tcp-hot-adoption.test.cjs", "args": [] },
     { "file": "tests/main-hot-update-builtins.test.js", "args": [] },
+    { "file": "tests/pixel-theme.test.js", "args": [] },
     { "file": "tests/main-hot-update-additional-providers.test.js", "args": [] },
     {
       "file": "tests/test-v36710-r7j-integrated-chrome-startup.js",

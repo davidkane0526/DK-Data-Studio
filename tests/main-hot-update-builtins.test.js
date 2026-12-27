@@ -4,7 +4,7 @@ const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
 const owner=(id,version)=>({pluginId:id,version,projectId:'p',tabId:'t',activityId:'a',ownerId:'main',sessionId:'doc',documentGeneration:'g'});
 function moduleApi(p){let api;vm.runInNewContext(read(p),{window:{DKDSPluginModules:{define(_id,_name,value){api=value;}}}});return api;}
 test('audited static provider leases are scoped, single-use, no activation or teardown required',async()=>{
- for(const p of ['scientific-data-contracts','aurora-pop-theme','thin-glass-theme']){
+ for(const p of ['scientific-data-contracts','aurora-pop-theme','thin-glass-theme','pixel-theme']){
   let manifest,activate,registrations=0;
   const DKDSPlugins={define(m,fn){manifest=m;activate=fn;}};vm.runInNewContext(read('src/plugins/'+p+'/plugin.js'),{DKDSPlugins,window:{DKDSPlugins}});
   const instance=await activate({manifest,data:{types:{register(){registrations++;}}},ui:{theme:{register(){registrations++;return {dispose(){throw Error('teardown not allowed');}};}}}});
