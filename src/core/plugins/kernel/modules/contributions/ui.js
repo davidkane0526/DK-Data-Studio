@@ -1,6 +1,6 @@
 'use strict';
 const {state, disabled}=require('../context');
-const {definitionById, defaultPluginIcon, workspaceMeta}=require('../bootstrap');
+const {definitionById, defaultPluginIcon, workspaceMeta, topWorkspaceRows}=require('../bootstrap');
 const {addCleanup}=require('../registry');
 const {renderActivityBar, sortContributions, sortButtons, refreshExportMenuPresentation, refreshToolMenuPresentation, refreshActivityVisibility, chooseFallbackActivity}=require('../activity/shell');
 const {eventOn}=require('../events/history');
@@ -27,7 +27,12 @@ const {pluginHostView}=require('../host-facade');
         refreshActivityVisibility();
       }
     });
-    renderActivityBar();
+    // PresentationModel excludes an activity until its TOP contract exists.
+    // The contract registration refreshes navigation once the entry is visible.
+    const awaitingTopContract=meta.role==='top'&&role==='top'&&
+      (!meta.activity||meta.activity===id)&&String(value.navigation??'')!=='system'&&
+      state.activeActivityId!==id&&!topWorkspaceRows().some(row=>row.pluginId===pluginId||String(row.value?.activity??'')===String(id));
+    if(!awaitingTopContract)renderActivityBar();
     return value;
   }
   function sidebarHost() {
@@ -98,7 +103,12 @@ const {pluginHostView}=require('../host-facade');
     mount.appendChild(button);
     sortButtons(mount);
     addCleanup(pluginId,()=>button.remove());
-    refreshActivityVisibility();
+    if(className==='plugin-menu-item'){
+      // A new menu item inherits the existing activity. Registration is not
+      // a change of activity and must not globally reflow/emit that event.
+      const own=button.dataset.pluginActivity;
+      button.classList.toggle('plugin-activity-hidden',!!own&&own!==String(state.activeActivityId||''));
+    }else refreshActivityVisibility();
     return button;
   }
   function addMainTool(pluginId,spec) {
@@ -141,6 +151,20 @@ const {pluginHostView}=require('../host-facade');
     refreshExportMenuPresentation();
     refreshToolMenuPresentation();
   }
+  const pendingMenuAvailability=new Set();
+  let menuAvailabilityScheduled=false;
+  function scheduleMenuAvailability(menu){
+    pendingMenuAvailability.add(menu);
+    if(menuAvailabilityScheduled)return;
+    menuAvailabilityScheduled=true;
+    queueMicrotask(()=>{
+      menuAvailabilityScheduled=false;
+      const menus=[...pendingMenuAvailability];pendingMenuAvailability.clear();
+      // Every registered item is evaluated before the next paint. A real
+      // context change or menu-will-open still refreshes synchronously.
+      for(const name of menus)refreshMenuAvailability(name);
+    });
+  }
   function ensureMenuAvailabilityEvents(){
     if(menuAvailabilityEventsBound)return;
     menuAvailabilityEventsBound=true;
@@ -161,7 +185,9 @@ const {pluginHostView}=require('../host-facade');
       menuHost.addEventListener('dkds:menu-will-open',()=>refreshMenuAvailability(menu));
     }
     ensureMenuAvailabilityEvents();
-    queueMicrotask(()=>refreshMenuAvailability(menu));
+    if(menu==='export')refreshExportMenuPresentation();
+    if(menu==='tools')refreshToolMenuPresentation();
+    scheduleMenuAvailability(menu);
     addCleanup(pluginId,()=>queueMicrotask(()=>{refreshExportMenuPresentation();refreshToolMenuPresentation();}));
     return button;
   }

@@ -15,7 +15,7 @@ function installStatusDirectEdit(){
   const prefs=()=>window.DKDSPlugins?.statusBar?.preferences;
   const rows=()=>prefs()?.directRows?.()||[];
   let host=null,list=null,mode='',press=null,sortable=null,prior=null,unsubscribe=null,suppress=false,signature='';
-  const popup=new ContextMenu('core.status-direct-edit',{onClose:()=>cleanup()});
+  const popup=new ContextMenu('core.status-direct-edit',{onClose:()=>cleanup(),onEscape:()=>{if(sortable?.active)sortable.cancel();else close(true);}});
   const btn=()=>[...list?.querySelectorAll('[data-status-key]')||[]];
   const find=key=>btn().find(node=>node.dataset.statusKey===key);
   function cancelPress(){if(press)clearTimeout(press.timer);press=null;}

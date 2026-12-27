@@ -1,7 +1,7 @@
 'use strict';
 const {esc, resolveElement, cleanupCall, shortcutHub}=require('../foundation/shortcuts');
 const StyleGate=require('ui/style-ownership-gate');
-const {registerContextMenu,unregisterContextMenu,dismissAllContextMenus}=require('./transient-registry');
+const {registerContextMenu,unregisterContextMenu,dismissAllContextMenus,isTopContextMenu}=require('./transient-registry');
 const CONTEXT_MENU_STYLE_OWNER='core.context-menu';
 const STYLE_SOURCE='src/core/ui/modules/interaction/context-actions.js';
 const menuSet=(el,property,value)=>StyleGate.set(el,property,value,{owner:CONTEXT_MENU_STYLE_OWNER,component:'context-menu',scope:'runtime-context-menu',source:STYLE_SOURCE});
@@ -14,6 +14,7 @@ const menuRemove=(el,property)=>StyleGate.remove(el,property,{owner:CONTEXT_MENU
       this.boundOutsidePointer=this.handleOutsidePointer.bind(this);
       this.boundBlur=this.close.bind(this);
       this.boundScroll=this.handleScroll.bind(this);
+      this.returnFocus=null;
     }
     handleScroll(event){
       // A transient menu is anchored to viewport geometry. If its owning page
@@ -21,6 +22,18 @@ const menuRemove=(el,property)=>StyleGate.remove(el,property,{owner:CONTEXT_MENU
       // control that opened it. Scrolling the menu itself is still allowed.
       if(this.element?.contains?.(event?.target))return;
       this.close();
+    }
+    handleEscape(event){
+      if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229||!this.element?.isConnected||!isTopContextMenu(this))return false;
+      // A pointer-opened context menu can leave focus at its source. Escape
+      // still belongs to the most recently opened transient, not the project,
+      // a parent dialog, or another context menu underneath it.
+      const inside=this.element.contains(document.activeElement),opener=resolveElement(this.spec?.anchor)||this.returnFocus;
+      event.preventDefault();event.stopImmediatePropagation();
+      if(typeof this.spec?.onEscape==='function'){this.spec.onEscape(event);return true;}
+      this.close();
+      if(inside&&opener?.isConnected&&!opener.closest?.('[inert],[hidden]')&&!opener.matches?.(':disabled,[aria-disabled="true"]')&&opener.getClientRects?.().length)opener.focus?.({preventScroll:true});
+      return true;
     }
     handleOutsidePointer(event){
       // The previous implementation closed on *every* window pointerdown in
@@ -36,12 +49,13 @@ const menuRemove=(el,property)=>StyleGate.remove(el,property,{owner:CONTEXT_MENU
       this.close();
     }
     open({x,y,items=[],context={},minWidth=0,maxHeight=0,role='menu'}={}){
-      this.close();
+      this.close();this.returnFocus=document.activeElement;
       const el=document.createElement('div');el.className='dkds-context-menu';el.dataset.owner=this.owner;el.setAttribute('role',String(role||'menu'));menuSet(el,'visibility','hidden');
       if(Number(minWidth)>0)menuSet(el,'min-width',`${Math.ceil(Number(minWidth))}px`);
       if(Number(maxHeight)>0){menuSet(el,'max-height',`${Math.ceil(Number(maxHeight))}px`);menuSet(el,'overflow-y','auto');}
-      for(const item of items){
-        if(typeof item.visible==='function'&&!item.visible(context))continue;if(item.visible===false)continue;
+      const visibleItems=items.filter(item=>item.visible!==false&&(typeof item.visible!=='function'||item.visible(context)));
+      const withIcons=visibleItems.some(item=>item.type!=='separator'&&!!item.icon);
+      for(const item of visibleItems){
         if(item.type==='separator'){const sep=document.createElement('div');sep.className='dkds-context-separator';el.appendChild(sep);continue;}
         const b=document.createElement('button');b.type='button';b.className='dkds-context-item';b.dataset.dkdsComponentIdentity='menuItem';b.dataset.dkdsComponentIdentityOwner='core-context-menu';if(String(role)==='listbox')b.setAttribute('role','option');else b.setAttribute('role','menuitem');b.disabled=typeof item.enabled==='function'?!item.enabled(context):item.enabled===false;
         b.dataset.value=String(item.id??'');
@@ -50,14 +64,15 @@ const menuRemove=(el,property)=>StyleGate.remove(el,property,{owner:CONTEXT_MENU
         if(item.nativeSave)b.dataset.dkdsNativeSave=String(item.nativeSave==='project'?'project':'export');
         if(item.nativeCopy)b.dataset.dkdsNativeCopy='clipboard';
         if(item.selected===true)b.setAttribute('aria-selected','true');
-        b.innerHTML=`${item.icon?`<span>${esc(item.icon)}</span>`:''}<span>${esc(typeof item.label==='function'?item.label(context):item.label||item.id||'')}</span>${item.shortcut?`<kbd>${esc(item.shortcut)}</kbd>`:''}`;
+        b.classList.toggle('dkds-context-has-icon',withIcons);b.classList.toggle('dkds-context-has-shortcut',!!item.shortcut);
+        b.innerHTML=`${withIcons?`<span class="dkds-context-item-icon" aria-hidden="true">${esc(item.icon||'')}</span>`:''}<span class="dkds-context-item-label">${esc(typeof item.label==='function'?item.label(context):item.label||item.id||'')}</span>${item.shortcut?`<kbd>${esc(item.shortcut)}</kbd>`:''}`;
         b.onclick=e=>{e.stopPropagation();if(b.disabled)return;const keepOpen=item.closeOnInvoke===false||this.spec.closeOnInvoke===false;item.onInvoke?.({...context,event:e,item,button:b});if(!keepOpen)this.close();};el.appendChild(b);
       }
       if(!el.children.length)return null;
       el.addEventListener('keydown',event=>{
+        if(event.key==='Escape'){this.handleEscape(event);return;}
         const buttons=[...el.querySelectorAll('.dkds-context-item:not(:disabled)')];if(!buttons.length)return;
         const index=Math.max(0,buttons.indexOf(document.activeElement));
-        if(event.key==='Escape'){event.preventDefault();this.close();return;}
         if(event.key==='ArrowDown'||event.key==='ArrowUp'){
           event.preventDefault();const delta=event.key==='ArrowDown'?1:-1;buttons[(index+delta+buttons.length)%buttons.length].focus({preventScroll:true});
         }
@@ -70,7 +85,7 @@ const menuRemove=(el,property)=>StyleGate.remove(el,property,{owner:CONTEXT_MENU
       globalThis.DKDSMaterialSurface?.apply?.(el,'popover');
       globalThis.DKDSThemeComponentAppearance?.assign?.(el);
       const rect=el.getBoundingClientRect();const left=Math.max(6,Math.min(window.innerWidth-rect.width-6,Number(x)||0));const top=Math.max(6,Math.min(window.innerHeight-rect.height-6,Number(y)||0));menuSet(el,'left',`${left}px`);menuSet(el,'top',`${top}px`);menuRemove(el,'visibility');
-      queueMicrotask(()=>{window.addEventListener('pointerdown',this.boundOutsidePointer,true);window.addEventListener('blur',this.boundBlur,{once:true});document.addEventListener('scroll',this.boundScroll,true);});
+      queueMicrotask(()=>{if(this.element!==el)return;window.addEventListener('pointerdown',this.boundOutsidePointer,true);window.addEventListener('blur',this.boundBlur,{once:true});document.addEventListener('scroll',this.boundScroll,true);});
       return el;
     }
     close(){
@@ -78,7 +93,7 @@ const menuRemove=(el,property)=>StyleGate.remove(el,property,{owner:CONTEXT_MENU
       window.removeEventListener('blur',this.boundBlur);
       document.removeEventListener('scroll',this.boundScroll,true);
       const hadElement=!!this.element;
-      if(this.element){this.element.remove();this.element=null;}unregisterContextMenu(this);
+      if(this.element){this.element.remove();this.element=null;}unregisterContextMenu(this);this.returnFocus=null;
       if(hadElement){try{this.spec.onClose?.();}catch{}}
     }
     dispose(){this.close();}

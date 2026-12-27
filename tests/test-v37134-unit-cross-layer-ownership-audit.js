@@ -9,7 +9,10 @@ const read=rel=>fs.readFileSync(path.join(root,rel),'utf8');
 const audit=require('../tools/quality/unit-runtime-style-ownership');
 const report=audit.audit();
 assert.strictEqual(report.plugins,6,'All current production Unit presentations must be audited.');
-assert.strictEqual(report.layouts,102,'Production Unit Layout census changed; review the cross-layer ownership gate instead of silently changing coverage.');
+// Pulse adds exactly one existing content-row to allocate its three localized
+// actions; all other source-faithful Layout owners and the 41-Unit census remain unchanged.
+assert.strictEqual(report.layouts,103,'Production Unit Layout census changed; review the cross-layer ownership gate instead of silently changing coverage.');
+assert.deepStrictEqual(Object.fromEntries(report.reports.map(r=>[r.plugin,r.layouts])),{'data-center':15,'pulse-analysis':19,'pulse-sampler-tool':15,'resonance-workbench':43,'ter-analysis':5,'transfer-vth-lab':6},'Review each actual production Unit Layout count, not only the total.');
 assert.strictEqual(report.splits,1,'Production SplitPane census changed; review ownership coverage.');
 assert.deepStrictEqual(report.reports.map(row=>row.plugin).sort(),['data-center','pulse-analysis','pulse-sampler-tool','resonance-workbench','ter-analysis','transfer-vth-lab'],'Cross-layer gate must cover every production Unit presentation.');
 assert.strictEqual(report.violations.length,0,audit.format(report));
@@ -25,6 +28,7 @@ assert(sampler.includes('units.field.create(host,{label,unit'),'Pulse Sampler la
 
 const pulse=read('src/plugins/pulse-analysis/unit-presentation.js'),pulseCss=read('src/plugins/pulse-analysis/plugin.css'),pulseMobile=read('src/plugins/pulse-analysis/mobile.css');
 assert(pulse.includes("variant:'file-toolbar',className:'pulse-file-toolbar dkds-toolbar'")&&!pulse.includes("className:'pulse-file-toolbar dkds-toolbar',responsiveTarget:controls"),'Pulse file toolbar must keep one horizontal Unit owner and contribute live intrinsic width instead of a private Drawer breakpoint.');
+assert(pulse.includes("units.layout.create(fileToolbar,{variant:'content-row',className:'pulse-file-actions'")&&pulse.includes("min:'content',preferred:'content',max:'none',grow:1")&&pulse.includes("overflow:'reflow'")&&!pulseCss.includes('.pulse-file-toolbar button{'),'Pulse localized file actions must use the public natural-width/reflow owner rather than equal-width button compression.');
 assert(pulse.includes("variant:'active-file-head',className:'pulse-active-file-head',responsiveTarget:controls,geometry:{padding:'11px 14px 2px'}"),'Pulse active-file head must express accepted detail through the generic Layout Unit.');
 assert(pulse.includes("variant:'form-grid-2',className:'pulse-control-grid'")&&!pulse.includes("variant:'identity',className:'pulse-control-grid'"),'Pulse parameter grid must use the canonical form-grid-2 recipe so Unit Layout remains the single density owner.');
 assert(pulse.includes("variant:'two-card-grid',className:'pulse-results-grid'")&&pulse.includes('responsiveTarget:primaryMain'),'Pulse result grid must use one generic Unit Layout owner measured from projected PRIMARY width.');

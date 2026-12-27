@@ -104,7 +104,7 @@
 .pulse-file-manager-heading button{
   flex:0 0 auto;
 }
-.pulse-file-toolbar button{
+.pulse-file-toolbar>.pulse-file-actions{
   flex:1 1 0;
 }
 .pulse-file-list{
