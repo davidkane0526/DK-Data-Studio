@@ -5,6 +5,13 @@
 #[path="native_recording_encoder.rs"] mod encoder;
 use frames::{bgra_to_nv12,frame_bytes,encoded_dimensions};
 use std::{sync::mpsc::{sync_channel,Receiver},slice};
+#[cfg(test)]
+use std::{sync::atomic::{AtomicU64,Ordering},time::Instant};
+#[cfg(test)]
+static READBACKS:AtomicU64=AtomicU64::new(0);
+#[cfg(test)]
+static READBACK_NS:AtomicU64=AtomicU64::new(0);
+
 use windows::{
     core::{HSTRING,IInspectable,Interface},
     Foundation::TypedEventHandler,
@@ -135,13 +142,18 @@ impl Capture{
     fn read_nv12(&self,frame:&Direct3D11CaptureFrame)->R<Vec<u8>>{
         self.read_current_nv12(frame)?.ok_or("capture resized".into())
     }
+    fn frame_geometry_matches(&self,frame:&Direct3D11CaptureFrame)->R<bool>{
+        let size=frame.ContentSize().map_err(err)?;
+        Ok(size.Width==self.size.Width&&size.Height==self.size.Height)
+    }
     // A same-window geometry change isn't a capture/ownership error. The
     // product may commit earlier frames, but never read/crop the new shape
     // into the fixed-size staging texture or the initial MP4 track.
     fn read_current_nv12(&self,frame:&Direct3D11CaptureFrame)->R<Option<Vec<u8>>>{
-        let size=frame.ContentSize().map_err(err)?;
-        if size.Width!=self.size.Width||size.Height!=self.size.Height{return Ok(None);}
-        let w=size.Width as usize;let h=size.Height as usize;
+        #[cfg(test)]
+        let began=Instant::now();
+        if !self.frame_geometry_matches(frame)?{return Ok(None);}
+        let w=self.size.Width as usize;let h=self.size.Height as usize;
         let surface=frame.Surface().map_err(err)?;
         let access:IDirect3DDxgiInterfaceAccess=surface.cast().map_err(err)?;
         let texture:ID3D11Texture2D=unsafe{access.GetInterface()}.map_err(err)?;
@@ -163,6 +175,11 @@ impl Capture{
             })();
             self.context.Unmap(&self.staging,0);
             converted?;
+        }
+        #[cfg(test)]
+        {
+            READBACK_NS.fetch_add(began.elapsed().as_nanos() as u64,Ordering::Relaxed);
+            READBACKS.fetch_add(1,Ordering::Relaxed);
         }
         Ok(Some(out))
     }

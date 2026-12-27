@@ -401,4 +401,7 @@ test('native recording prepares the exact private encoder before capture and rec
   assert.doesNotMatch(start,/clock\.offer|\.push\(|frame\.Close|thread::sleep/,'startup must not trim or invent frames');
   const tick=worker.slice(worker.indexOf('fn tick(&mut self)'),worker.indexOf('fn pause(&mut self)'));
   assert.match(tick,/SystemRelativeTime\(\)[\s\S]*clock\.offer\(stamp\)\?[\s\S]*\.push\(time,data\)\?/);
+  assert.match(tick,/frame_geometry_matches\(&frame\)\?[\s\S]*clock\.offer\(stamp\)\?[\s\S]*read_current_nv12\(&frame\)\?/,
+    'even throttled frames check dimensions, but only accepted authentic frames are copied');
+  assert.match(tick,/frame\.Close\(\)[\s\S]*self\.owner\.target\(\)\?[\s\S]*\.push\(time,data\)\?/);
 });

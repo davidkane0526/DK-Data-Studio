@@ -499,6 +499,79 @@ fn actual_product_native_recording_controller(){
 }
 
 
+// An A/B captures the same runner-owned animation, same source geometry,
+// same frame rates, same product worker and MF decode. Only the order of
+// the worker's time selection vs the actual readback is varied by CI.
+#[test]
+fn actual_product_readback_ab(){
+    use super::super::{CaptureState,FolderGrant,AttestedMainWindow,NativeTarget,native_recording_directory::NativeDirectoryLease};
+    use std::{sync::Arc,sync::mpsc::{Receiver,TryRecvError}};
+    let mode=env::var("DKDS_PROOF_READBACK_ORDER").expect("proof mode");
+    assert!(matches!(mode.as_str(),"readback-first"|"sample-first"));
+    let output=tempfile::tempdir_in(require_hosted_fixture()).unwrap();
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let capture=CaptureState::default();let folder="d".repeat(32);
+    capture.install_folder(FolderGrant{id:folder.clone(),path:output.path().to_owned(),page:0,
+        native:Some(Arc::new(NativeDirectoryLease::open(output.path(),0).unwrap()))}).unwrap();
+    let worker=HostWorker::spawn().unwrap();
+    fn paint_for(window:&FixtureWindow,d:Duration){
+        let t=Instant::now();let mut prior=u128::MAX;
+        while t.elapsed()<d{
+            let slot=t.elapsed().as_millis()/16;
+            if slot!=prior{
+                prior=slot;
+                let gray=if slot/8%2==0{30+slot%8}else{216+slot%8};
+                if let Some(surface)=window.surface.as_ref(){surface.present_odd_edges(window.hwnd,gray as u32).unwrap();}
+                else{window.paint(gray as u32);}
+            }
+            FixtureWindow::pump();thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fn await_reply(window:&FixtureWindow,rx:Receiver<R<HostReply>>)->HostReply{
+        let until=Instant::now()+Duration::from_secs(20);
+        loop{
+            match rx.try_recv(){
+                Ok(r)=>return r.unwrap(),
+                Err(TryRecvError::Disconnected)=>panic!("worker disconnected"),
+                Err(TryRecvError::Empty)=>{}
+            }
+            assert!(Instant::now()<until,"worker timed out");
+            paint_for(window,Duration::from_millis(20));
+        }
+    }
+    let mut saved=Vec::new();
+    for (fps,(sw,sh)) in [(15,(995,697)),(30,(640,360)),(15,(995,697)),(30,(640,360))]{
+        let target=FixtureWindow::create(instance,&w!("DKDS genuine readback A/B fixture"),0,0,sw,sh).unwrap();
+        paint_for(&target,Duration::from_millis(200));
+        READBACKS.store(0,Ordering::Relaxed);READBACK_NS.store(0,Ordering::Relaxed);
+        let r=capture.reserve_selected_native(0,&folder,NativeTarget::OwnMain(AttestedMainWindow::observe(target.hwnd.0 as usize).unwrap())).unwrap();
+        let id=r.session_id();
+        assert!(matches!(await_reply(&target,worker.request(HostCommand::start(r,"synthetic-readback-ab.mp4".into(),fps)).unwrap()),HostReply::Started(s) if s.id==id));
+        paint_for(&target,Duration::from_secs(5));
+        let reply=await_reply(&target,worker.request(HostCommand::Stop(id)).unwrap());
+        let HostReply::Finished(stats,receipt,written)=reply else{panic!("unexpected terminal {reply:?}")};
+        assert_eq!(stats.accepted,written);assert_eq!((stats.source_width,stats.source_height),(sw as usize,sh as usize));
+        let reads=READBACKS.load(Ordering::Relaxed);let nanos=READBACK_NS.load(Ordering::Relaxed);
+        if mode=="sample-first"{assert_eq!(reads,u64::from(written));}
+        else{assert_eq!(reads,u64::from(written)+stats.dropped);}
+        assert!(stats.dropped>0&&nanos>0);
+        assert!(capture.native.idle()&&receipt.cleanup_error.is_none()&&!receipt.window_resized);
+        let path=receipt.path.unwrap();
+        for (previous,bytes) in &saved{assert_eq!(&fs::read(previous).unwrap(),bytes);}
+        saved.push((path.clone(),fs::read(&path).unwrap()));
+        let _apartment=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
+        let(n,ranges,last)=encoder::decode_luma_samples(&path,stats.width,stats.height,&[(sw as usize/2,sh as usize/2)]).unwrap();
+        assert_eq!(n,written);assert!(ranges[0].0<65&&ranges[0].1>180&&last>40_000_000);
+        let rate=(i64::from(n)-1)*frames::TICKS_PER_SECOND*1000/last;
+        assert!(rate>=if fps==15{12_000}else{27_000},"actual decoded frame rate {rate}");
+        assert!(rate<=i64::from(fps)*1000+700);
+        println!("PRODUCT NATIVE READBACK AB: order={mode} fps={fps} source={sw}x{sh} readbacks={reads} decoded={n} dropped={} decodeMilliFps={rate} readbackNs={nanos} media100ns={last}",stats.dropped);
+    }
+    worker.join_after_shutdown().unwrap();
+}
+
 // Diagnostic control against a real resized Windows fixture; no user HWND,
 // existing file, desktop enumeration or external instrument is ever touched.
 #[test]

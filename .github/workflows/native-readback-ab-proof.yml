@@ -1,0 +1,72 @@
+name: Owned-window native recording readback matched comparison
+on:
+  push:
+    branches: [proof/recording-readback-ab]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/recording-readback-ab' && contains(github.event.head_commit.message, '[native-readback-ab]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Run old and new worker on identical real Windows animation and decode each output
+        shell: pwsh
+        env:
+          DKDS_NATIVE_CAPTURE_PROOF: '1'
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $case='screenshot_ipc::native_recording_engine::proof::actual_product_readback_ab'
+          $worker='src-tauri/src/native_recording_host_worker.rs'
+          $base='5f91ecb05237275b5dfc49ebc47c14bf855a331b'
+          $parent=(git rev-parse HEAD^).Trim()
+          if($parent -cne $base){throw 'Unexpected exact public .58 source parent'}
+          function Compare-One([string]$mode){
+            $env:DKDS_PROOF_READBACK_ORDER=$mode
+            $rows=@(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal $case -- --exact --nocapture --test-threads=1)
+            $code=$LASTEXITCODE
+            $rows|Write-Host
+            if($code -ne 0){throw "Recording comparison failed: $mode"}
+            $pattern="^PRODUCT NATIVE READBACK AB: order=$mode fps=(15|30) source=(995x697|640x360) readbacks=([0-9]+) decoded=([0-9]+) dropped=([0-9]+) decodeMilliFps=([0-9]+) readbackNs=([0-9]+) media100ns=([0-9]+)$"
+            $proof=@($rows|Where-Object {$_ -cmatch $pattern})
+            if($proof.Count -ne 4){throw "Missing genuine comparison: $mode"}
+            $proof|Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            return @($proof|ForEach-Object{if($_ -cmatch $pattern){[pscustomobject]@{fps=[int]$Matches[1];reads=[long]$Matches[3];decoded=[long]$Matches[4];rate=[int]$Matches[6];nanos=[long]$Matches[7];media=[long]$Matches[8]}}})
+          }
+          try{
+            git restore --source=$base -- $worker
+            if($LASTEXITCODE -ne 0){throw 'Unable to stage exact baseline worker'}
+            $expected=(git rev-parse "${base}:${worker}").Trim();$actual=(git hash-object $worker).Trim()
+            # Checkout line endings are canonicalized by git hash-object.
+            if($actual -cne $expected){throw 'Baseline worker identity changed'}
+            $old=Compare-One 'readback-first'
+          }finally {git restore --source=HEAD -- $worker}
+          $new=Compare-One 'sample-first'
+          foreach($fps in @(15,30)){
+            $a=@($old|Where-Object {$_.fps -eq $fps});$b=@($new|Where-Object {$_.fps -eq $fps})
+            if($a.Count -ne 2 -or $b.Count -ne 2){throw 'Incomplete comparison pairs'}
+            $prior=($a|Measure-Object reads -Sum).Sum/($a|Measure-Object decoded -Sum).Sum
+            $current=($b|Measure-Object reads -Sum).Sum/($b|Measure-Object decoded -Sum).Sum
+            if($prior -le 1.05 -or $current -ne 1){throw 'Expected reduction in actual frame readbacks missing'}
+            $oldRatio=($a|Measure-Object nanos -Sum).Sum/($a|Measure-Object media -Sum).Sum/100
+            $newRatio=($b|Measure-Object nanos -Sum).Sum/($b|Measure-Object media -Sum).Sum/100
+            Write-Host "PRODUCT READBACK MATCHED PASS: fps=$fps oldReadbacksPerFrame=$prior newReadbacksPerFrame=$current readbackWallFractionBefore=$oldRatio readbackWallFractionAfter=$newRatio"
+          }
+          # Keep the resize/explicit pause and revoke controls that protect
+          # old media and the exact owner after the early sample filter.
+          $prefix='screenshot_ipc::native_recording_engine::proof::'
+          foreach($regression in @('actual_product_native_recording_resize','actual_product_native_recording_controller','actual_product_native_recording_30fps_startup_order')){
+            & cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal ($prefix+$regression) -- --exact --nocapture --test-threads=1
+            if($LASTEXITCODE -ne 0){throw "Regression failed: $regression"}
+          }

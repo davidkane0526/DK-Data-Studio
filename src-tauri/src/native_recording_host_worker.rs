@@ -124,16 +124,25 @@ impl Session{
         if let Some(frame)=capture.frame()?{
             let sample=(||->R<_>{
                 let stamp=frame.SystemRelativeTime().map_err(super::err)?.Duration;
-                let data=capture.read_current_nv12(&frame)?;
-                Ok((stamp,data))
+                // Check every offered item's physical dimensions, including
+                // frames that won't become samples. Preserve resize sealing.
+                if !capture.frame_geometry_matches(&frame)?{return Ok(Geometry::Resized);}
+                // Select source times before any GPU copy, CPU map, allocation
+                // or NV12 conversion. Dropped frames need no pixel readback.
+                let Some(time)=self.clock.offer(stamp)? else{return Ok(Geometry::Unchanged(None));};
+                let Some(data)=capture.read_current_nv12(&frame)? else{return Ok(Geometry::Resized)};
+                Ok(Geometry::Unchanged(Some((time,data))))
             })();
             let close=frame.Close().map_err(super::err);
-            let (stamp,data)=sample?;close?;
-            // Recheck native ownership after asynchronous readback. Do not
-            // apply synthetic fixture pixel patterns to genuine user frames.
+            let sample=sample?;close?;
+            // Recheck exact native ownership before committing accepted and
+            // discarded samples alike. Normal revoke/resize semantics remain.
             self.owner.target()?;
-            let Some(data)=data else{return Ok(Geometry::Resized)};
-            if let Some(time)=self.clock.offer(stamp)?{
+            let sample=match sample{
+                Geometry::Resized=>return Ok(Geometry::Resized),
+                Geometry::Unchanged(value)=>value,
+            };
+            if let Some((time,data))=sample{
                 self.writer.as_mut().ok_or("recording writer missing")?.push(time,data)?;
                 #[cfg(test)]
                 if self.stats.accepted==1{
