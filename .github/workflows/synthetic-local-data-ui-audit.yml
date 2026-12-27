@@ -1,0 +1,37 @@
+name: Actual signed DKDS synthetic local CSV Data Center UI audit (disposable)
+on:
+  push:
+    branches: [feat/synthetic-local-data-ui-audit]
+permissions:
+  contents: read
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [dkds-electron]
+    runs-on: windows-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify proof parser and install exact public package in fresh hosted profile
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          foreach($script in @('scripts/synthetic-data-ui-audit/MeasurePhysicalVisual.ps1','scripts/synthetic-data-ui-audit/ProbePhysicalVisual.ps1')){
+            $tokens=$null;$errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script),[ref]$tokens,[ref]$errors) | Out-Null
+            if($errors.Count){$errors|ForEach-Object{Write-Host $_.Message};throw 'Visual audit parser failed'}
+          }
+          ./scripts/synthetic-data-ui-audit/MeasurePhysicalVisual.ps1 -Pins ./scripts/current-signed-ui-audit/pins.json -Variant '${{ matrix.variant }}' -DisposableRunner
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-data-native-ui-${{ matrix.variant }}
+          path: ${{ runner.temp }}/synthetic-data-ui-audit-evidence
+          if-no-files-found: warn
