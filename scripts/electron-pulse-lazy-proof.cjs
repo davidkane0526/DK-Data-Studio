@@ -1,0 +1,37 @@
+'use strict';
+const {app}=require('electron');
+const fs=require('node:fs'),path=require('node:path');
+if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||process.env.GITHUB_REF!=='refs/heads/proof/tauri-deferred-phases')throw Error('Hosted isolated Electron proof only');
+const home=path.resolve(process.env.RUNNER_TEMP,'dkds-pulse-lazy-e-'+require('node:crypto').randomUUID());
+fs.mkdirSync(home);app.setPath('userData',home);app.setPath('sessionData',home);app.setAppPath(process.cwd());
+let observed=false;
+app.on('browser-window-created',(_,win)=>{
+ if(observed)return;observed=true;
+ win.webContents.once('did-finish-load',async()=>{
+  try{
+   const result=await win.webContents.executeJavaScript(`(async()=>{
+    const deadline=performance.now()+20000;
+    while(window.DKDSPlugins?.startupState?.().deferredPending!==false&&performance.now()<deadline)await new Promise(r=>setTimeout(r,40));
+    if(window.DKDSPlugins?.startupState?.().deferredPending!==false)throw Error('Catalog incomplete');
+    const ws=window.DKDSPlugins.workspace,prev=ws.super().pluginId,pulse='builtin.pulse-analysis';
+    const root=()=>document.querySelector('#pulseAnalysisPage .dkds-plugin-workbench-root');
+    if(prev===pulse||root()||!window.DKDSPlugins.activities.list().some(row=>row.pluginId===pulse))throw Error('Expected real unloaded inactive TOP');
+    await ws.setSuper(pulse);
+    const mounted=root();
+    if(!mounted||document.querySelector('#pulseAnalysisPage').classList.contains('hidden')||!document.querySelector('#pulseReadPlot')||!document.querySelector('#pulseRawPlot'))throw Error('Electron Pulse SUPER incomplete');
+    await ws.setSuper(prev);await ws.setSuper(pulse);
+    if(root()!==mounted)throw Error('Electron reused Pulse created duplicate Unit');
+    const kernel=(id,args)=>window.DKDSKernel.call(id,args,{source:'view'});
+    const artifact=window.DKDSData.createTable({id:'qa-e-pulse-source',name:'QA pulse source',semanticType:'science.pulse.trace',metadata:{synthetic:true,dataAssignments:[pulse]},columns:[{key:'time',name:'time',values:[0,1,2]},{key:'current',name:'current',values:[1,2,3]}]});
+    await kernel('data.artifacts.upsert',{artifact});
+    for(let n=0;n<100&&!document.querySelector('#pulseFileList .pulse-batch-file-item');n++)await new Promise(r=>setTimeout(r,30));
+    const stored=await kernel('data.artifacts.get',{id:artifact.id});
+    if(!document.querySelector('#pulseFileList .pulse-batch-file-item')||stored?.rowCount!==3||String(stored.columns.find(c=>c.key==='current')?.values)!=='1,2,3')throw Error('Electron Pulse domain DataTable lost');
+    return {pulseUnit:true,sourcePreserved:true,sameInstance:true};
+   })()`);
+   console.log('ELECTRON PULSE LAZY PASS: '+JSON.stringify(result));app.exit(0);
+  }catch(err){console.error(err);app.exit(1);}
+ });
+});
+setTimeout(()=>{console.error('Electron Pulse proof timeout');app.exit(1)},60000).unref();
+require(path.join(process.cwd(),'desktop','main.js'));

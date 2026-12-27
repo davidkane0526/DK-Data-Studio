@@ -350,6 +350,7 @@
       }
 
       function renderRaw() {
+        if(dom&&!$('#pulseFileList'))return;
         const item = active();
         const r = item?.result;
         const sub = $('#pulseRawSubtitle');
@@ -426,6 +427,7 @@
       }
 
       function renderComparison() {
+        if(dom&&!$('#pulseFileList'))return;
         const items = visibleResults();
         if ($('#pulseComparedSummary')) $('#pulseComparedSummary').textContent = `${items.length} 个已分析文件正在显示`;
         if (!items.length) {
@@ -462,6 +464,7 @@
       }
 
       function render() {
+        if(dom&&!$('#pulseFileList'))return;
         if(lease)return;
         renderFileList();
         renderEditor();

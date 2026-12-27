@@ -744,7 +744,40 @@
         const marks=window.__DKDSDeferredProofMarks;
         if(!Array.isArray(marks)||!marks.some(row=>row.stage==='deferred-complete')||window.DKDSPlugins.startupState()?.catalogMissing?.length)
           throw Error('Missing completed actual deferred catalog evidence');
-        await invoke('top_fixture_report',{passed:true,message:'DKDS_DEFERRED_PHASES '+JSON.stringify({documentMs,firstShownMs,workspaceMs,marks})});
+        // Verify actual host workspace transitions on the same renderer.
+        const workspace=window.DKDSPlugins.workspace,pulseId='builtin.pulse-analysis';
+        const root=()=>document.querySelector('#pulseAnalysisPage .dkds-plugin-workbench-root');
+        const initialRoot=root(),previous=workspace.super()?.pluginId;
+        if(!window.DKDSPlugins.activities.list().some(row=>row.pluginId===pulseId&&row.id==='pulse')||!previous)
+          throw Error('Pulse TOP route/previous SUPER missing');
+        const restoredSuper=previous===pulseId;
+        if(restoredSuper&&!initialRoot)throw Error('Saved Pulse SUPER was not mounted at startup');
+        const openStart=performance.now();
+        if(!restoredSuper)await workspace.setSuper(pulseId);
+        const opened=root();
+        if(!opened||document.querySelector('#pulseAnalysisPage')?.classList.contains('hidden')||
+          !['#pulseFileList','#pulseRawPlot','#pulseReadPlot','#pulsePulsePlot'].every(id=>document.querySelector(id))||
+          workspace.super()?.pluginId!==pulseId)throw Error('Actual Pulse SUPER did not construct its complete Unit');
+        const firstOpenMs=Math.round(performance.now()-openStart);
+        if(!restoredSuper){
+          await workspace.setSuper(previous);
+          await workspace.setSuper(pulseId);
+          if(root()!==opened)throw Error('Pulse SUPER reopened with a duplicate/replaced Unit');
+        }
+        const artifact=window.DKDSData.createTable({id:'qa-pulse-lazy-source',name:'QA pulse synthetic trace',semanticType:'science.pulse.trace',
+          metadata:{synthetic:true,dataAssignments:[pulseId]},columns:[
+            {id:'time',key:'time',name:'time',unit:'s',role:'x',values:[0,1,2,3,4,5]},
+            {id:'current',key:'current',name:'current',unit:'A',role:'y',values:[1,2,2,1,3,1]},
+            {id:'voltage',key:'voltage',name:'voltage',unit:'V',role:'y',values:[0,1,1,0,1,0]}
+          ]});
+        const kernel=(id,args={})=>window.DKDSKernel.call(id,args,{source:'view'});
+        await kernel('data.artifacts.upsert',{artifact});
+        const sourceDeadline=performance.now()+4000;
+        while(!document.querySelector('#pulseFileList .pulse-batch-file-item')&&performance.now()<sourceDeadline)await pause(30);
+        if(!document.querySelector('#pulseFileList .pulse-batch-file-item'))throw Error('Pulse domain did not consume actual Core DataTable addition');
+        const stored=await kernel('data.artifacts.get',{id:artifact.id});
+        if(stored?.rowCount!==6||String(stored.columns.find(c=>c.key==='current')?.values)!=='1,2,2,1,3,1')throw Error('Synthetic pulse input changed');
+        await invoke('top_fixture_report',{passed:true,message:'DKDS_DEFERRED_PHASES '+JSON.stringify({documentMs,firstShownMs,workspaceMs,marks,initialMounted:!!initialRoot,restoredSuper,firstOpenMs,pulseUnit:true,sourcePreserved:true})});
         return;
       }
       if(phase==='status-profile-apply'||phase==='status-profile-reopen'){

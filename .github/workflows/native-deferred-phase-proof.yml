@@ -1,4 +1,4 @@
-name: Actual Tauri renderer deferred tool startup attribution
+name: Actual native deferred Pulse Unit workload matched comparison
 on:
   push:
     branches: [proof/tauri-deferred-phases]
@@ -8,9 +8,87 @@ jobs:
   explain:
     if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/tauri-deferred-phases' && contains(github.event.head_commit.message, '[tauri-deferred-phase-proof]')
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - name: Test actual Pulse lazy lifecycle on shared product source
+        run: node --test tests/pulse-analysis-lazy-presentation.test.cjs tests/test-pulse-service-repeatability.js tests/pulse-analysis-hot-update.test.js tests/test-pulse-top-renderer-v3461.js tests/test-v37116-pulse-production-unit-source-parity.js
+      - name: Build and measure eager vs lazy Pulse presentation in the same native Windows runner
+        shell: pwsh
+        run: |
+          $base='5f91ecb05237275b5dfc49ebc47c14bf855a331b'
+          $plugin='src/plugins/pulse-analysis'
+          $features='custom-protocol,top-ci,preview-updater,native-project-sharing,native-window-recording-internal'
+          $root=Join-Path $env:RUNNER_TEMP ('dkds-deferred-'+[guid]::NewGuid())
+          New-Item -ItemType Directory $root|Out-Null
+          $env:DKDS_TOP_QA_PHASE='startup-profile'
+          function Run-Native([string]$mode){
+            & node scripts/prepare-tauri-desktop.cjs | Write-Host
+            if($LASTEXITCODE -ne 0){throw 'Frontend build failed'}
+            & cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features $features | Write-Host
+            if($LASTEXITCODE -ne 0){throw 'Native build failed'}
+            foreach($n in @(1,2,3)){
+              $sample=Join-Path $root "$mode-$n"
+              $profile=Join-Path $sample "webview"
+              $qa=Join-Path $sample "native-zip-fixture"
+              New-Item -ItemType Directory -Force $qa|Out-Null
+              $env:DKDS_TOP_QA_DIR=$qa
+              $env:WEBVIEW2_USER_DATA_FOLDER=$profile
+              $conditions=if($n -eq 1){@('fresh','relaunch')}else{@('fresh')}
+              foreach($condition in $conditions){
+                $stdout=Join-Path $root "$mode-$n-$condition.out"
+                $stderr=Join-Path $root "$mode-$n-$condition.err"
+                $p=Start-Process -FilePath src-tauri/target/release/dkds-tauri-desktop.exe -ArgumentList '--diagnose-startup' -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+                try{if(!$p.WaitForExit(60000)){throw 'Pulse fixture did not terminate'};$p.WaitForExit();Get-Content -LiteralPath $stdout|Write-Host;if($p.ExitCode -ne 0){Get-Content -LiteralPath $stderr|Write-Host;throw "Proof failed: $mode/$n/$condition"}}
+                finally{if(!$p.HasExited){$p.Kill($true)};$p.Dispose()}
+                $line=@(Get-Content -LiteralPath $stdout|Where-Object {$_ -match '^DKDS_DEFERRED_PHASES '})
+                if($line.Count -ne 1){throw 'Missing complete renderer trace'}
+                $row=$line[0].Substring('DKDS_DEFERRED_PHASES '.Length)|ConvertFrom-Json
+                if(!$row.pulseUnit -or !$row.sourcePreserved){throw 'Actual Pulse Unit or source witness missing'}
+                if($condition -eq 'relaunch'){
+                  if(!$row.restoredSuper -or !$row.initialMounted){throw 'Saved Pulse SUPER was not created eagerly'}
+                }elseif($row.restoredSuper -or $row.initialMounted -ne ($mode -eq 'eager')){throw 'Fresh mode did not show expected actual inactive Pulse construction'}
+                Write-Host "NATIVE PULSE MATCHED $mode $n $condition $($line[0])"
+                if($condition -eq 'fresh'){
+                  $start=@($row.marks|Where-Object {$_.stage -eq 'activate-start' -and $_.id -eq 'builtin.pulse-analysis'})
+                  $end=@($row.marks|Where-Object {$_.stage -eq 'activate-end' -and $_.id -eq 'builtin.pulse-analysis'})
+                  $scheduled=@($row.marks|Where-Object stage -eq deferred-scheduled)
+                  $tools=@($row.marks|Where-Object stage -eq tools-enabled)
+                  if($start.Count -ne 1 -or $end.Count -ne 1 -or $scheduled.Count -ne 1 -or $tools.Count -ne 1){throw 'Missing actual fresh background phase'}
+                  [pscustomobject]@{pulseMs=($end[0].ms-$start[0].ms);toolMs=($tools[0].ms-$scheduled[0].ms);firstOpenMs=$row.firstOpenMs}
+                }
+              }
+            }
+          }
+          try{
+            git restore --source=$base -- $plugin
+            if($LASTEXITCODE -ne 0){throw 'Exact baseline plugin not available'}
+            $old=@(Run-Native 'eager')
+          }finally{git restore --source=HEAD -- $plugin}
+          # Force only the native app (not its dependency graph) to embed the
+          # newly generated renderer assets after restoring the candidate.
+          cargo +stable clean --manifest-path src-tauri/Cargo.toml -p dkds-tauri-desktop
+          if($LASTEXITCODE -ne 0){throw 'Unable to clean staged product'}
+          $new=@(Run-Native 'lazy')
+          if($old.Count -ne 3 -or $new.Count -ne 3){throw 'Incomplete timing pairs'}
+          foreach($name in @('pulseMs','toolMs','firstOpenMs')){
+            $a=($old|Sort-Object $name)[1].$name;$b=($new|Sort-Object $name)[1].$name
+            Write-Host "PULSE MATCHED MEDIAN: phase=$name oldMs=$a newMs=$b"
+            if($name -eq 'pulseMs' -and ($a-$b -lt 100 -or $b -gt 0.7*$a)){throw 'Inactive Pulse startup cost did not improve sufficiently'}
+          }
+  electron:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/tauri-deferred-phases' && contains(github.event.head_commit.message, '[tauri-deferred-phase-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,27 +97,9 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
-      - run: node scripts/prepare-tauri-desktop.cjs
-      - run: cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,preview-updater,native-project-sharing,native-window-recording-internal
-      - name: Record actual WebView2 deferred package and activation timing
-        shell: pwsh
+      - run: node node_modules/electron/install.js
+      - run: node scripts/prepare-dev-start.js
+      - shell: pwsh
         run: |
-          $root=Join-Path $env:RUNNER_TEMP ('dkds-deferred-'+[guid]::NewGuid())
-          New-Item -ItemType Directory $root|Out-Null
-          $env:DKDS_TOP_QA_PHASE='startup-profile'
-          foreach($n in @(1,2,3)){
-            $sample=Join-Path $root "sample-$n"
-            $profile=Join-Path $sample "webview"
-            $qa=Join-Path $sample "native-zip-fixture"
-            New-Item -ItemType Directory -Force $qa|Out-Null
-            $env:DKDS_TOP_QA_DIR=$qa
-            $env:WEBVIEW2_USER_DATA_FOLDER=$profile
-            $stdout=Join-Path $root "stdout-$n.log"
-            $stderr=Join-Path $root "stderr-$n.log"
-            $p=Start-Process -FilePath src-tauri/target/release/dkds-tauri-desktop.exe -ArgumentList '--diagnose-startup' -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
-            try{if(!$p.WaitForExit(60000)){throw 'Deferred fixture did not terminate'};$p.WaitForExit();Get-Content -LiteralPath $stdout|Write-Host;if($p.ExitCode -ne 0){Get-Content -LiteralPath $stderr|Write-Host;throw "Proof failed: $n"}}
-            finally{if(!$p.HasExited){$p.Kill($true)};$p.Dispose()}
-            $line=@(Get-Content -LiteralPath $stdout|Where-Object {$_ -match '^DKDS_DEFERRED_PHASES '})
-            if($line.Count -ne 1){throw 'Missing complete renderer trace'}
-            Write-Host "NATIVE DEFERRED SAMPLE $n $($line[0])"
-          }
+          & node_modules/electron/dist/electron.exe scripts/electron-pulse-lazy-proof.cjs
+          if($LASTEXITCODE -ne 0){throw 'Electron actual Pulse Unit regression'}
