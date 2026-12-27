@@ -44,7 +44,9 @@ const scope=read('src/core/ui/modules/scope/plugin-scope.js');
 assert(workspace.includes('class MovableSurface')&&scope.includes('move:spec=>this.trackObject(new MovableSurface'),'generic movable surfaces must be Core layout infrastructure');
 const connectivity=json('src/plugins/connectivity-center/plugin.json');
 assert(connectivity.requiresCore.includes('ui.workspace'),'Connectivity must declare the Core layout dependency used by movable dialogs');
-assert(read('src/plugins/connectivity-center/plugin.js').includes("ctx.ui.layout.move({id:'smb-browser-dialog'"),'SMB dialog must consume Core movable-surface infrastructure');
+const connectivityEntry=read('src/plugins/connectivity-center/plugin.js'),smbPanel=read('src/plugins/connectivity-center/smb-panel.js');
+assert(connectivity.scripts.includes('smb-panel.js')&&connectivityEntry.includes("ctx.modules.require('smbPanel').mount("),'SMB movable surface must be the mounted manifest-listed module.');
+assert(smbPanel.includes("ctx.ui.layout.move({id:'smb-browser-dialog'"),'SMB dialog must consume Core movable-surface infrastructure');
 
 const assets=json('mobile/runtime-assets.json');
 assert.deepEqual(assets.apkAssets,[
