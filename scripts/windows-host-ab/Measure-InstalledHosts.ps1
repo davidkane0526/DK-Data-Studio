@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][string]$SignatureReceipt)
 $ErrorActionPreference='Stop'
+trap { Write-Host $_.ScriptStackTrace; throw }
 if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'davidkane0526/DK-Data-Studio' -or $env:GITHUB_REF -cne 'refs/heads/proof/installed-et-matched' -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0){throw 'Dedicated interactive hosted proof only'}
 $repo='davidkane0526/DK-Data-Studio'
 $pins=Get-Content -Raw (Join-Path $PSScriptRoot 'pins.json')|ConvertFrom-Json -AsHashtable
@@ -62,7 +63,7 @@ function Find-Button([IntPtr]$hwnd,[string]$name){
 function Click-Tool([IntPtr]$hwnd,$node){
     if([BenchmarkWindow]::GetForegroundWindow() -ne $hwnd){$null=[BenchmarkWindow]::SetForegroundWindow($hwnd);Start-Sleep -Milliseconds 50}
     if([BenchmarkWindow]::GetForegroundWindow() -ne $hwnd){return $false}
-    $point=[System.Windows.Point]::new()
+    $point=[System.Windows.Point]::new(0.0,0.0)
     if(!$node.TryGetClickablePoint([ref]$point) -or [double]::IsNaN($point.X) -or [double]::IsNaN($point.Y) -or [double]::IsInfinity($point.X) -or [double]::IsInfinity($point.Y)){return $false}
     $x=[int][Math]::Round($point.X);$y=[int][Math]::Round($point.Y)
     $hit=[BenchmarkWindow]::WindowFromPoint([BenchmarkWindow+Point]::new($x,$y))
