@@ -19,6 +19,32 @@
       catch{window.__DKDS_HOST_KIND__=host;}
     })();
   </script>
+  <!-- Before the painted shell can receive input, preserve only a menu-opening intent.
+       No extra request, command replay, file access or plugin activation on this path. -->
+  <script>
+    (() => {
+      const lifetime=new AbortController(),options={capture:true,signal:lifetime.signal};
+      let pending=null;
+      const clear=()=>{if(pending)pending.removeAttribute('aria-busy');pending=null;};
+      document.addEventListener('click',event=>{
+        if(!event.isTrusted)return;
+        const button=event.target?.closest?.('.topbar .menu-trigger[data-menu-target]');
+        if(!button||button.matches(':disabled,[aria-disabled="true"]')){clear();return;}
+        event.preventDefault();event.stopImmediatePropagation();
+        const again=button===pending;clear();
+        if(!again){pending=button;button.setAttribute('aria-busy','true');}
+      },options);
+      document.addEventListener('keydown',event=>{if(event.isTrusted&&(event.key==='Escape'||event.key==='Tab'))clear();},options);
+      document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();},options);
+      window.addEventListener('pagehide',clear,options);
+      Object.defineProperty(window,'DKDSShellMenuReadiness',{value:Object.freeze({
+        take(){
+          lifetime.abort();const selected=pending;clear();
+          return selected?.isConnected&&!selected.matches(':disabled,[aria-disabled="true"]')&&selected.getClientRects().length?selected:null;
+        }
+      })});
+    })();
+  </script>
   <script>
     (() => {
       const THEME_KEY='dkds.appearance.v1';

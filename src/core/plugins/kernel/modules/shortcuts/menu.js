@@ -137,10 +137,10 @@ const menuOpenings=new WeakMap(),clickOpenings=new WeakMap();
     const overflowMenu=document.querySelector('#contextOverflowMenu');
     const activityMoreBtn=document.querySelector('#activityMoreBtn');
     const activityMoreMenu=document.querySelector('#activityMoreMenu');
+    const pending=window.DKDSShellMenuReadiness?.take?.();let finishPending=null;
     const toggle=(button,menu)=>{
       if(!button||!menu)return;
-      button.addEventListener('click',event=>{
-        event.stopPropagation();
+      const apply=()=>{
         const willOpen=menu.classList.contains('hidden');
         closeOtherCommandMenus(menu);
         document.querySelectorAll('[aria-expanded="true"]').forEach(b=>{if(b!==button)b.setAttribute('aria-expanded','false');});
@@ -153,7 +153,9 @@ const menuOpenings=new WeakMap(),clickOpenings=new WeakMap();
           }
           button.setAttribute('aria-expanded','true');
         }else closeCommandMenu(menu);
-      });
+      };
+      button.addEventListener('click',event=>{event.stopPropagation();apply();});
+      if(button===pending)finishPending=()=>{if(menu.classList.contains('hidden'))apply();};
     };
     // Ordinary shell menus declare their target in HTML, keeping the shell
     // extensible without hard-coding one JavaScript branch per menu.
@@ -217,5 +219,7 @@ const menuOpenings=new WeakMap(),clickOpenings=new WeakMap();
     }else{
       window.addEventListener?.('resize',()=>{reflowContextToolbar();repositionPortaledCommandMenus();},{passive:true});
     }
+    // Adopt only the trusted pre-bind disclosure. Never synthesize a click or activate a leaf.
+    finishPending?.();
   }
 module.exports=Object.freeze({isTypingTarget, dispatchPluginShortcut, TRANSLUCENT_COMMAND_MENU_RECIPES, commandMenuPortalEnabled, prepareCommandMenuForPaint, commandMenuAnchorButton, shellCommandMenus, positionCommandMenuPortal, portalCommandMenu, restoreCommandMenu, closeCommandMenu, closeOtherCommandMenus, repositionPortaledCommandMenus, bindShellOnce});
