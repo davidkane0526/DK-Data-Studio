@@ -1,0 +1,37 @@
+name: Current four signed Windows products UI visual audit (read-only disposable)
+on:
+  push:
+    branches: [feat/current-signed-native-ui-audit]
+permissions:
+  contents: read
+jobs:
+  actual:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [dkds-electron, dkds-tauri, dkts-electron, dkts-tauri]
+    runs-on: windows-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify proof parser and install exact public package in fresh hosted profile
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          foreach($script in @('scripts/current-signed-ui-audit/MeasurePhysicalVisual.ps1','scripts/current-signed-ui-audit/ProbePhysicalVisual.ps1')){
+            $tokens=$null;$errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script),[ref]$tokens,[ref]$errors) | Out-Null
+            if($errors.Count){$errors|ForEach-Object{Write-Host $_.Message};throw 'Visual audit parser failed'}
+          }
+          ./scripts/current-signed-ui-audit/MeasurePhysicalVisual.ps1 -Pins ./scripts/current-signed-ui-audit/pins.json -Variant '${{ matrix.variant }}' -DisposableRunner
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: current-signed-windows-ui-${{ matrix.variant }}
+          path: ${{ runner.temp }}/current-signed-ui-audit-evidence
+          if-no-files-found: warn

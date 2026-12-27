@@ -1,0 +1,46 @@
+{
+  "dkds-electron": {
+    "product": "dkds",
+    "kind": "electron",
+    "version": "3.72.110-a1333",
+    "release": "dkds-windows-v3.72.110-a1333",
+    "sourceCommit": "26f773861f5d60fcc98dc9d210f8a8a986cf6bcc",
+    "url": "https://github.com/davidkane0526/DK-Data-Studio/releases/download/dkds-windows-v3.72.110-a1333/DK-Data-Studio-Setup-3.72.110-a1333-x64.exe",
+    "size": 110754576,
+    "sha256": "3bf870f3697e695656407c17a21083d3a768965ca5e9fb88f31177c9f075f20f",
+    "exe": "DK Data Studio.exe"
+  },
+  "dkds-tauri": {
+    "product": "dkds",
+    "kind": "tauri",
+    "version": "0.1.53",
+    "release": "dkds-tauri-preview-v0.1.53",
+    "sourceCommit": "e490f9c120c2315a1a464beb444de9188a5f29f1",
+    "url": "https://github.com/davidkane0526/DK-Data-Studio/releases/download/dkds-tauri-preview-v0.1.53/DK-Data-Studio-Tauri-Preview-Setup-0.1.53-x64.exe",
+    "size": 21416918,
+    "sha256": "f5ebd86ce6be6ff54c7c133280482555c42a0d3b6c0d1ffb4c607e6c89fcce54",
+    "exe": "dkds-tauri-desktop.exe"
+  },
+  "dkts-electron": {
+    "product": "dkts",
+    "kind": "electron",
+    "version": "0.3.145-a607",
+    "release": "dkts-v0.3.145-a607",
+    "sourceCommit": "181f2441198b01fc4d4e328c308fbe1956cb2ead",
+    "url": "https://github.com/davidkane0526/DK-Test-Studio/releases/download/dkts-v0.3.145-a607/DKTS-Windows-Setup-V0.3.145-a607.exe",
+    "size": 112377960,
+    "sha256": "417d0a19d29156bec7573a0ffd997522c2fa57c37c0e5b953bf95d8528687c03",
+    "exe": "DK Test Studio.exe"
+  },
+  "dkts-tauri": {
+    "product": "dkts",
+    "kind": "tauri",
+    "version": "0.3.175",
+    "release": "dkts-tauri-preview-v0.3.175",
+    "sourceCommit": "1fd624dc3ab2ffafe9e9e85725c01c7338f72657",
+    "url": "https://github.com/davidkane0526/DK-Test-Studio/releases/download/dkts-tauri-preview-v0.3.175/DK-Test-Studio-Tauri-Preview-Setup-0.3.175-x64.exe",
+    "size": 23560878,
+    "sha256": "50f78dfb46699fe9da03e617617bfee1b05850dbce7c249994a3d295885455c6",
+    "exe": "dkds-tauri-desktop.exe"
+  }
+}
