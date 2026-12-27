@@ -118,6 +118,10 @@
       "path": "src/core/ui/modules/grid/controller.js"
     },
     {
+      "id": "ui/dialog/keyboard",
+      "path": "src/core/ui/modules/dialog/keyboard.js"
+    },
+    {
       "id": "ui/dialog/settings",
       "path": "src/core/ui/modules/dialog/settings.js"
     },

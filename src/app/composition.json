@@ -35,6 +35,10 @@
       "path": "src/app/modules/import-directory-runtime.js"
     },
     {
+      "id": "app/import-target-projection",
+      "path": "src/app/modules/import-target-projection.js"
+    },
+    {
       "id": "app/import-workbench",
       "path": "src/app/modules/import-workbench.js"
     },

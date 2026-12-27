@@ -43,7 +43,7 @@ function makeProject(){
   return {
     format:'dk-data-studio-project',
     schemaVersion:3,
-    version:unchanged?tab.savedProject.version:'3.72.114',
+    version:unchanged?tab.savedProject.version:'3.72.115',
     dataModel:dataModel,
     plugins:sections.plugins,
     host:{...sections.host}
@@ -64,25 +64,20 @@ function chooseProjectSaveMode(){
   if(projectName){projectName.textContent=currentName||'未命名项目';projectName.title=currentName||'尚未保存到项目文件';}
   dialog.classList.remove('hidden');
   projectSaveChoicePromise=new Promise(resolve=>{
-    let settled=false;
+    let settled=false,releaseKeyboard;
     const finish=mode=>{
       if(settled)return;settled=true;
       dialog.classList.add('hidden');
-      window.removeEventListener('keydown',onKey,true);
+      releaseKeyboard?.();
       projectSaveChoicePromise=null;
       resolve(mode);
-    };
-    const onKey=e=>{
-      if(e.key==='Escape'){e.preventDefault();finish('cancel');}
-      else if(e.key==='Enter'&&!e.ctrlKey&&!e.metaKey){e.preventDefault();finish('current');}
     };
     currentBtn.onclick=()=>finish('current');
     saveAsBtn.onclick=()=>finish('saveAs');
     cancelBtn.onclick=()=>finish('cancel');
     if(closeBtn)closeBtn.onclick=()=>finish('cancel');
     dialog.onclick=e=>{if(e.target===dialog)finish('cancel');};
-    window.addEventListener('keydown',onKey,true);
-    requestAnimationFrame(()=>currentBtn.focus());
+    releaseKeyboard=window.DKDSUI.host.bindModalKeyboard(dialog,{initial:currentBtn,onCancel:()=>finish('cancel')});
   });
   return projectSaveChoicePromise;
 }

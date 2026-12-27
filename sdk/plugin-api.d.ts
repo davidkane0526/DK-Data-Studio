@@ -416,7 +416,7 @@ export interface DKDSDataImporterSpec {
   createStreamParser?:(file:any,options?:any,inspection?:any)=>DKDSDataImporterStreamParser|null;
 }
 export interface DKDSDialogMeta { label:string; value:any }
-export interface DKDSDialogAction { id:string; label:string; kind?:'primary'|'secondary'|'danger'; autofocus?:boolean }
+export interface DKDSDialogAction { id:string; label:string; kind?:'primary'|'secondary'|'danger'; autofocus?:boolean; disabled?:boolean; nativeSave?:'export' }
 export interface DKDSDialogSpec { tone?:'info'|'warning'|'error'|'success'; title?:string; subtitle?:string; message?:string; detail?:string; detailLabel?:string; detailOpen?:boolean; meta?:DKDSDialogMeta[]; actions?:DKDSDialogAction[]; dismissible?:boolean; dismissOnBackdrop?:boolean; defaultAction?:string; cancelAction?:string; confirmLabel?:string; cancelLabel?:string; okLabel?:string; destructive?:boolean; input?:{type?:'text'|'number'|'select';label?:string;value?:any;placeholder?:string;options?:Array<any>} }
 export interface DKDSDialogRuntime { show(spec?:DKDSDialogSpec):Promise<any>; alert(spec?:DKDSDialogSpec):Promise<any>; confirm(spec?:DKDSDialogSpec):Promise<boolean>; prompt(spec?:DKDSDialogSpec):Promise<string|null> }
 

@@ -11,6 +11,7 @@ const {SplitController, MovableSurface, WorkspaceLayout}=require('../layout/work
 const {ChartSurface, PlotView, PlotViewRegistry}=require('../plot-view/chart');
 const {ViewHost}=require('../workbench/view-host');
 const {GridController,GroupAreaController}=require('../grid/controller');
+const {bindModalKeyboard}=require('../dialog/keyboard');
 const {DialogService, dialogService, SettingsSurface, SettingsRegistry}=require('../dialog/settings');
 const {TableSurface, TableSurfaceRegistry, TableView, TableViewRegistry, globalTableSurfaceRegistry}=require('../table/surfaces');
 const {TooltipService, DeclarativeTooltipRuntime, GroupPlot}=require('../tooltip/group-plot');
@@ -60,6 +61,7 @@ const {installInterfaceAppearance}=require('./interface-appearance');
     version:VERSION,
     host:{
       configure:configureHost,
+      bindModalKeyboard,
       interfaceLayout,
       interfaceIndex:Object.freeze({open:directory.open}),
       navigation:installNavigation(directory.register),

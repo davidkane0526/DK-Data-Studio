@@ -1,3 +1,8 @@
+# 3.72.115
+
+- Keep keyboard focus inside the active dialog; Save As and Cancel now honor the selected action, and Escape restores focus. Native file actions keep their trusted click.
+- Match import queue controls to the staged selection and update open import routing choices when workbenches register, without reopening, reparsing files or changing selection.
+
 # 3.72.114
 
 - Ship the complete Pixel theme with the SDK provider, presentation and state blueprints. The previous Windows candidate did not publish.
