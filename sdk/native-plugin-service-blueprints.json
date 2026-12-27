@@ -166,6 +166,10 @@
       "kind": "theme-provider",
       "rule": "Theme providers remain formal Core services."
     },
+    "theme.supports": {
+      "kind": "theme-provider",
+      "rule": "Providers may query published appearance capabilities before registering optional theme slots."
+    },
     "selection.model": {
       "kind": "state-service",
       "rule": "Selection models are behavior/state, not visual composition."
@@ -357,6 +361,12 @@
     },
     "flexible-import": {
       "services": [],
+      "migrations": []
+    },
+    "pixel-theme": {
+      "services": [
+        "theme"
+      ],
       "migrations": []
     },
     "pulse-analysis": {

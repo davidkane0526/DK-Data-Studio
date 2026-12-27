@@ -36,6 +36,7 @@ const FORMAL_CORE_SERVICE_METHODS=Object.freeze({
   'pages.add':Object.freeze({kind:'host-contribution',rule:'Page lifecycle registration remains a Host service; page contents use Units.'}),
   'topWorkspace.register':Object.freeze({kind:'presentation-contract',rule:'Platform-neutral surface semantics remain a Core presentation service.'}),
   'theme.register':Object.freeze({kind:'theme-provider',rule:'Theme providers remain formal Core services.'}),
+  'theme.supports':Object.freeze({kind:'theme-provider',rule:'Providers may query published appearance capabilities before registering optional theme slots.'}),
   'selection.model':Object.freeze({kind:'state-service',rule:'Selection models are behavior/state, not visual composition.'}),
   'selection.refs':Object.freeze({kind:'state-service',rule:'Selection references are behavior/state, not visual composition.'}),
   'series.register':Object.freeze({kind:'scientific-service',rule:'Series registration remains scientific state infrastructure.'}),

@@ -1537,13 +1537,14 @@ This census is generated from frozen native plugin source and is migration evide
 | `connectivity-center` | 48 | 7 | 21 | 4 |
 | `data-center` | 20 | 2 | 1 | 1 |
 | `flexible-import` | 0 | 0 | 0 | 0 |
+| `pixel-theme` | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 8 | 0 | 0 | 0 |
 | `pulse-import` | 0 | 0 | 0 | 0 |
 | `pulse-sampler-tool` | 1 | 0 | 0 | 0 |
 | `resonance-detector-robust` | 0 | 0 | 0 | 0 |
 | `resonance-workbench` | 37 | 3 | 6 | 5 |
 | `scientific-data-contracts` | 0 | 0 | 0 | 0 |
-| `screen-capture` | 4 | 0 | 2 | 0 |
+| `screen-capture` | 7 | 0 | 2 | 0 |
 | `shell-navigation` | 0 | 0 | 0 | 0 |
 | `standard-transport-algorithms` | 0 | 0 | 0 | 0 |
 | `status-monitor` | 10 | 4 | 5 | 1 |
@@ -1686,6 +1687,10 @@ These policies define mandatory Core chrome. Domain actions may fill only the de
 
 - No visual presentation contribution.
 
+#### pixel-theme
+
+- No visual presentation contribution.
+
 #### pulse-analysis
 
 - Surface `main`: `primary` / `scientific-primary` / priority 100
@@ -1780,6 +1785,7 @@ The `accepted-scientific-v1` preset is a public composition example built only f
 | `connectivity-center` | `foundation-ui` | `layout`, `status`, `popover`, `surface`, `section`, `header`, `toolbar`, `action`, `field`, `check`, `chip`, `note`, `message`, `divider`, `emptyState`, `list`, `dialog`, `menu`, `movableWindow` | `function`, `structure`, `geometry`, `style`, `interaction`, `responsive`, `mobile` |
 | `data-center` | `data-workbench` | `page`, `pageHeader`, `workspace`, `layout`, `surface`, `panel`, `section`, `header`, `toolbar`, `action`, `actionRow`, `tabs`, `field`, `check`, `chip`, `note`, `summary`, `emptyState`, `metric`, `list`, `parameterForm`, `table`, `prime`, `plotView`, `scientificPlot`, `dialog`, `menu`, `portable`, `splitHandle`, `status` | `function`, `structure`, `geometry`, `style`, `interaction`, `responsive`, `mobile` |
 | `flexible-import` | `data-provider` | `provider` | `function` |
+| `pixel-theme` | `theme-provider` | `provider` | `function` |
 | `pulse-analysis` | `scientific-workbench` | `page`, `pageHeader`, `workspace`, `layout`, `surface`, `panel`, `header`, `toolbar`, `action`, `actionRow`, `field`, `check`, `chip`, `note`, `metric`, `summary`, `emptyState`, `list`, `table`, `prime`, `plotView`, `scientificPlot`, `legend`, `portable`, `menu` | `function`, `structure`, `geometry`, `style`, `interaction`, `responsive`, `mobile` |
 | `pulse-import` | `data-provider` | `provider` | `function` |
 | `pulse-sampler-tool` | `scientific-tool` | `page`, `pageHeader`, `workspace`, `layout`, `surface`, `panel`, `header`, `toolbar`, `action`, `actionRow`, `tabs`, `field`, `chip`, `note`, `table`, `scientificPlot`, `prime` | `function`, `structure`, `geometry`, `style`, `interaction`, `responsive`, `mobile` |
@@ -1869,6 +1875,10 @@ The `accepted-scientific-v1` preset is a public composition example built only f
 #### flexible-import
 
 - `import` → `provider` / `data` (role=data-provider)
+
+#### pixel-theme
+
+- `theme` → `provider` / `theme` (role=theme-provider)
 
 #### pulse-analysis
 
@@ -2033,6 +2043,7 @@ This census is generated directly from the frozen native plugin source. It is re
 | `connectivity-center` | 56 | 26 | 8 | 4 | 2 |
 | `data-center` | 3 | 0 | 0 | 0 | 0 |
 | `flexible-import` | 0 | 0 | 0 | 0 | 0 |
+| `pixel-theme` | 0 | 0 | 0 | 0 | 0 |
 | `pulse-analysis` | 0 | 0 | 0 | 1 | 0 |
 | `pulse-import` | 0 | 0 | 0 | 0 | 0 |
 | `pulse-sampler-tool` | 0 | 0 | 0 | 0 | 0 |
@@ -2335,6 +2346,7 @@ Every direct native call that is not a Unit migration must appear here. This clo
 | `pages.add` | `host-contribution` | Page lifecycle registration remains a Host service; page contents use Units. |
 | `topWorkspace.register` | `presentation-contract` | Platform-neutral surface semantics remain a Core presentation service. |
 | `theme.register` | `theme-provider` | Theme providers remain formal Core services. |
+| `theme.supports` | `theme-provider` | Providers may query published appearance capabilities before registering optional theme slots. |
 | `selection.model` | `state-service` | Selection models are behavior/state, not visual composition. |
 | `selection.refs` | `state-service` | Selection references are behavior/state, not visual composition. |
 | `series.register` | `scientific-service` | Series registration remains scientific state infrastructure. |
@@ -2392,6 +2404,10 @@ Every direct native call that is not a Unit migration must appear here. This clo
 #### flexible-import
 
 - Services: none
+
+#### pixel-theme
+
+- Services: `theme`
 
 #### pulse-analysis
 

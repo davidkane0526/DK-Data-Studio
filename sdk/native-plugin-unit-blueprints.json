@@ -484,6 +484,23 @@
         "function"
       ]
     },
+    "pixel-theme": {
+      "kind": "theme-provider",
+      "units": [
+        "provider"
+      ],
+      "regions": [
+        {
+          "id": "theme",
+          "unit": "provider",
+          "variant": "theme",
+          "role": "theme-provider"
+        }
+      ],
+      "parity": [
+        "function"
+      ]
+    },
     "pulse-analysis": {
       "kind": "scientific-workbench",
       "units": [

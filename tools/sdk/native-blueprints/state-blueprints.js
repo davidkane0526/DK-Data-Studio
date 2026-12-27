@@ -49,9 +49,9 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
       'Enter'
     ],
     'counts': {
-      'states': 45,
-      'roles': 7,
-      'a11y': 14,
+      'states': 49,
+      'roles': 8,
+      'a11y': 15,
       'keyboard': 4,
       'unmapped': 0
     }
@@ -83,6 +83,20 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
     }
   },
   'flexible-import': {
+    'channels': [],
+    'roles': [],
+    'tabIndex': [],
+    'aria': [],
+    'keys': [],
+    'counts': {
+      'states': 0,
+      'roles': 0,
+      'a11y': 0,
+      'keyboard': 0,
+      'unmapped': 0
+    }
+  },
+  'pixel-theme': {
     'channels': [],
     'roles': [],
     'tabIndex': [],

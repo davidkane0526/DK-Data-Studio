@@ -477,9 +477,9 @@
         "Enter"
       ],
       "counts": {
-        "states": 34,
-        "roles": 7,
-        "a11y": 14,
+        "states": 49,
+        "roles": 8,
+        "a11y": 15,
         "keyboard": 4,
         "unmapped": 0
       }
@@ -511,6 +511,20 @@
       }
     },
     "flexible-import": {
+      "channels": [],
+      "roles": [],
+      "tabIndex": [],
+      "aria": [],
+      "keys": [],
+      "counts": {
+        "states": 0,
+        "roles": 0,
+        "a11y": 0,
+        "keyboard": 0,
+        "unmapped": 0
+      }
+    },
+    "pixel-theme": {
       "channels": [],
       "roles": [],
       "tabIndex": [],
@@ -1426,9 +1440,9 @@
         }
       ],
       "counts": {
-        "states": 48,
-        "roles": 7,
-        "a11y": 21,
+        "states": 49,
+        "roles": 8,
+        "a11y": 15,
         "keyboard": 4,
         "unmapped": 0
       }
@@ -1649,6 +1663,19 @@
       }
     },
     "flexible-import": {
+      "states": [],
+      "roles": [],
+      "a11y": [],
+      "keyboard": [],
+      "counts": {
+        "states": 0,
+        "roles": 0,
+        "a11y": 0,
+        "keyboard": 0,
+        "unmapped": 0
+      }
+    },
+    "pixel-theme": {
       "states": [],
       "roles": [],
       "a11y": [],
