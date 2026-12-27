@@ -1,7 +1,11 @@
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'davidkane0526/DK-Data-Studio' -or !$env:RUNNER_TEMP){throw 'Disposable hosted Windows only.'}
-$exe=[IO.Path]::GetFullPath((Join-Path $PWD 'node_modules/electron/dist/electron.exe'))
-if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Exact Electron dependency absent'}
+Remove-Item Env:ELECTRON_OVERRIDE_DIST_PATH -ErrorAction SilentlyContinue
+$expected=(& node -p "require('electron/package.json').version").Trim()
+$version=@(& .\node_modules\.bin\electron.cmd --version)
+if($LASTEXITCODE -ne 0 -or -not ($version -contains "v$expected")){throw 'Exact installed Electron runtime unavailable'}
+$exe=[IO.Path]::GetFullPath((& node -p "require('electron')").Trim())
+if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Resolved exact Electron dependency absent'}
 $base=Join-Path $env:RUNNER_TEMP ('dkds-js-proof-'+[Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($base)|Out-Null
 $env:DKDS_JS_FIXTURE_DIR=$base
