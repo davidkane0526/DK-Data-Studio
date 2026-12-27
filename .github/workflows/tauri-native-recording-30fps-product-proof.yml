@@ -1,12 +1,12 @@
 name: Native product 30 FPS recorder startup-order proof
 on:
   push:
-    branches: [feat/tauri-rust-desktop]
+    branches: [feat/tauri-rust-desktop, proof/recorder-deadline-pause]
 permissions:
   contents: read
 jobs:
   actual-native-recording:
-    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/feat/tauri-rust-desktop' && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-native-recording-30fps-product-proof]')
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && (github.ref == 'refs/heads/feat/tauri-rust-desktop' || github.ref == 'refs/heads/proof/recorder-deadline-pause') && github.event_name == 'push' && contains(github.event.head_commit.message, '[tauri-native-recording-30fps-product-proof]')
     runs-on: windows-latest
     timeout-minutes: 35
     env:
@@ -39,7 +39,7 @@ jobs:
           if (@($lines | Where-Object { $_ -ceq 'PRODUCT NATIVE START ORDER LIFECYCLE PASS: even=true odd=true cancel=true reset-during-start=true noOverwrite=true' }).Count -ne 1) { throw 'Product lifecycle receipt missing' }
           $rates | Add-Content -Path $env:GITHUB_STEP_SUMMARY
           $gaps | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-          foreach ($case in @('actual_product_native_recording_controller','actual_product_native_recording_geometry_preflight','actual_owned_odd_hwnd_wgc_padded_mp4')) {
+          foreach ($case in @('actual_product_recording_deadline_and_paused_media','actual_product_native_recording_controller','actual_product_native_recording_geometry_preflight','actual_owned_odd_hwnd_wgc_padded_mp4')) {
             & cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $features ($prefix+$case) -- --exact --nocapture --test-threads=1
             if ($LASTEXITCODE -ne 0) { throw "Existing native recording regression failed: $case" }
           }

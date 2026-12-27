@@ -189,6 +189,27 @@ test('native menu selects real owner session and uses only exact native control,
   assert.deepEqual(Object.keys(choose.args).sort(),['directoryId','name']);
   assert.ok(!calls.some(row=>row.cmd==='capture_recording_frame'||row.cmd==='capture_recording_session'));
 });
+test('a native recorder that auto-commits while paused completes once without a renderer stop',async()=>{
+  let state='recording';const ended=[];
+  const {capture,calls}=load('/src/index.html',true,{onNative:(cmd,args)=>{
+    if(cmd.endsWith('_support'))return nativeSupport;
+    if(cmd.endsWith('_choose'))return {state:'starting',id:'71'};
+    const {action,id}=args.request;assert.equal(id,'71');
+    if(action==='pause')state='paused';
+    else assert.equal(action,'status');
+    return {id,state,...(state==='saved'?{name:'deadline.mp4',path:'C:/test/deadline.mp4'}:{})};
+  }});
+  assert.equal(await capture.startRecording((result,error)=>ended.push({result,error}),{nativeMode:true}),true);
+  await waitFor(()=>capture.recording()?.state==='recording');
+  assert.equal(capture.pauseRecording(),true);
+  await waitFor(()=>capture.recording()?.state==='paused');
+  state='saved';
+  await waitFor(()=>ended.length===1);
+  assert.equal(ended[0].result.path,'C:/test/deadline.mp4');
+  assert.equal(ended[0].result.committed,true);assert.equal(ended[0].error,null);
+  assert.equal(capture.recording(),null);
+  assert.ok(!calls.some(r=>['stop','cancel'].includes(r.args?.request?.action)));
+});
 test('dismissed or unsupported native menu never silently starts WebM; only explicit fallback may',async()=>{
   let choice={state:'dismissed'};
   const {capture,calls}=load('/src/index.html',true,{onNative:(cmd)=>cmd.endsWith('_support')?nativeSupport:choice});
