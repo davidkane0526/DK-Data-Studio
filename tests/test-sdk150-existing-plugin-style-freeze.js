@@ -4,6 +4,10 @@ function digest(root,{include=()=>true}={}){const files=[];function walk(dir){fo
 const blobSha=file=>{const bytes=fs.readFileSync(file),header=Buffer.from('blob '+bytes.length+'\x00');return crypto.createHash('sha1').update(header).update(bytes).digest('hex');};
 const NON_MIGRATING_EXCLUDED=['ter-analysis/','pulse-analysis/','resonance-workbench/','data-center/','pulse-sampler-tool/','transfer-vth-lab/','keithley-4200/','_template/'];
 const EXPECTED_NON_MIGRATING_BLOBS=Object.freeze({
+  // Exact files for the independently selectable built-in Pixel theme.
+  "pixel-theme/README.md":"cb10e8bec29274fb1da48c233a8ab50ea4845540",
+  "pixel-theme/plugin.js":"037a0240316454f002ec3584b8377224f41a9523",
+  "pixel-theme/plugin.json":"58773bc53c5308eeb9e38cbeef7191b0285cb7ab",
   "aurora-pop-theme/plugin.js":"0a680b914e15303b515fc5e290b89fc3efde66c0",
   "aurora-pop-theme/plugin.json":"0ecbbd1123e46490f45e88da0679b4f38e64be43",
   "aurora-pop-theme/README.md":"f74e5d6a4d6df03a868130fc8c11900ecc250dd0",

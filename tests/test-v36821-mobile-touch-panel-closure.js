@@ -48,7 +48,7 @@ assert(nativeWorkspace.includes('--dkds-mobile-right-seam:var(--dkds-canvas-resi
 assert(nativeWorkspace.includes('.dkds-portable-view.dkds-plot-view:is(.is-floating,.is-global-floating)>.dkds-plot-view-content:is(.dkds-scientific-chart-host,.analysis-chart,svg,canvas){width:100%;max-width:100%;height:100%;max-height:100%;min-height:0;flex:1 1 0}') && nativeWorkspace.includes('>.dkds-plot-view-content>:where(.dkds-scientific-chart-host,.analysis-chart,svg,canvas){width:100%;max-width:100%;height:100%;max-height:100%;min-height:0;flex:1 1 0}'),
   'Floating plot views must stretch both direct plot hosts and nested chart nodes to remove the conservative right/bottom dead space.');
 
-assert(nativeShell.includes('.plugin-card-description{min-height:0;padding-left:9px;padding-right:9px;margin-bottom:4px;line-height:1.28;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}') && nativeShell.includes('.plugin-card-body{padding:0 9px 6px}') && nativeShell.includes('.plugin-card-details{padding:6px 9px 7px;line-height:1.42}'),
+assert(nativeShell.includes('.plugin-card-description{min-height:0;padding-left:9px;padding-right:9px;margin:0;line-height:1.28;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}') && nativeShell.includes('.plugin-card-body{padding:0 9px var(--dkds-plugin-card-stack-gap)}') && nativeShell.includes('.plugin-card-details{padding:6px 9px 7px;line-height:1.42}'),
   'Native plugin cards must use the denser portrait card profile instead of leaving tall empty bodies.');
 
 

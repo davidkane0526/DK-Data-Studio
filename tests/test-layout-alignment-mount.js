@@ -115,5 +115,43 @@ module.exports=async page=>{
   assert.deepEqual([startup.inline,startup.cssom,startup.changed,startup.restored],[true,true,true,true],'Computed token handles must remain live at the same theme revision');
   assert.equal(startup.hiddenMutations,0,'Hidden manager must not rebuild its catalogue');
   assert.ok(startup.visibleCards>0,'Opening manager must populate its actual plugin catalogue');
+  // Exercise the actual catalog produced by manager-ui, not a fixture with matching class names.
+  // Compare physical peer edges and parent insets, rather than just computed CSS gap:
+  // a duplicate child margin, offset, or alternate density rule must be caught.
+  for(const width of [1280,860]) {
+    await page.size(width,740);
+    const issues=await page.evaluate(async()=>{
+      const doc=document.documentElement,old=doc.getAttribute('data-dkds-interface-density'),issues=[];
+      const error=(label,actual,expected)=>{if(Math.abs(actual-expected)>.6)issues.push({label,actual,expected})};
+      const visible=el=>el.getClientRects().length>0;
+      try {
+        for(const [density,action,stack] of [['compact',4,6],['default',6,8],['spacious',8,10]]) {
+          doc.dataset.dkdsInterfaceDensity=density;
+          await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          const card=[...document.querySelectorAll('.plugin-manager-card')].find(c=>visible(c)&&c.querySelector('.plugin-theme-profile-actions'));
+          if(!card)throw Error('No rendered theme profile card');
+          for(const row of [document.querySelector('.plugin-manager-header-actions'),card.querySelector('.plugin-theme-profile-actions'),card.querySelector('.plugin-card-actions')]) {
+            const parts=[...row.children].filter(visible).map(n=>n.getBoundingClientRect());
+            let pairs=0;for(let i=1;i<parts.length;i++) {
+              const a=parts[i-1],b=parts[i],dy=(a.y+a.height/2)-(b.y+b.height/2);
+              if(Math.abs(dy)>Math.max(a.height,b.height)/2)continue; // legitimately wrapped line
+              pairs++;error(density+' peer gap',b.left-a.right,action);error(density+' peer center',dy,0);
+            }
+            if(!pairs)throw Error('No visible peer buttons: '+row.className);
+          }
+          const body=card.querySelector('.plugin-card-body');
+          const children=[...body.children].filter(visible).map(n=>n.getBoundingClientRect());
+          for(let i=1;i<children.length;i++)error(density+' vertical stack',children[i].top-children[i-1].bottom,stack);
+          const head=card.querySelector('.plugin-card-head'),hKids=[...head.children].filter(visible);
+          // A header can have additional top padding; only its body-facing seam is shared.
+          error(density+' top seam',children[0].top-Math.max(...hKids.map(n=>n.getBoundingClientRect().bottom)),stack);
+          error(density+' bottom seam',body.getBoundingClientRect().bottom-children.at(-1).bottom,stack);
+        }
+      } finally {if(old===null)doc.removeAttribute('data-dkds-interface-density');else doc.setAttribute('data-dkds-interface-density',old);}
+      return issues;
+    });
+    assert.deepEqual(issues,[],width+'px: real manager control rhythm');
+  }
+
 };
 if(require.main===module)run(__filename);

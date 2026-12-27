@@ -57,4 +57,9 @@ const css=fs.readFileSync(path.join(root,'src/styles/unit/parts-look.css'),'utf8
 assert.match(css,/data-dkds-tree-chrome="folding-tree"\] \.dkds-tree-leaves\[hidden\]\{display:none\}/);
 assert.match(css,/data-dkds-tabs-chrome~="focus-underline"\] \[role="tab"\]:focus-visible/);
 assert.match(css,/data-dkds-action-list-entry="single-line"\][^}]+text-overflow:ellipsis/);
+const stateCss=fs.readFileSync(path.join(root,'src/styles/unit/parts-state.css'),'utf8');
+for(const rule of stateCss.matchAll(/([^{}]+)\{([^{}]+)\}/g)){
+  if(rule[1].includes('.dkds-tree-row')&&rule[1].includes('.selected'))
+    assert.doesNotMatch(rule[2],/margin-inline-start\s*:\s*-|padding-inline-start\s*:/,'Selection must not move a tree row');
+}
 console.log('Navigation styles opt in on canonical parts only; all native semantics and unowned slots remain untouched.');

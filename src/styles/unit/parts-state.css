@@ -105,14 +105,7 @@
 [data-dkds-nav-rail="true"] .dkds-tree-branch{
  border-radius:0
 }
-.dkds-tree-leaves:not([data-dkds-nav-rail="true"] *)>.dkds-tree-row:has(>.dkds-list>.dkds-list-item.selected){
- margin-inline-start:-7px;
- padding-inline-start:7px
-}
-.dkds-tree-group:not([data-dkds-nav-rail="true"] *)>.dkds-tree-row:has(>.dkds-list>.dkds-list-item.selected){
- margin-inline-start:-11px;
- padding-inline-start:11px
-}
+/* Keep selected and unselected siblings on the same tree guides. Selection is paint only. */
 .dkds-tree-row:not([data-dkds-nav-rail="true"] *).dkds-tree-row:has(>.dkds-list>.dkds-list-item.selected)::before{
  content:none
 }

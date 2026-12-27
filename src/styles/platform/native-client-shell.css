@@ -166,7 +166,7 @@ html[data-dkds-host="mobile"].react-native-client .plugin-manager-stat span{font
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-stat strong{font-size:16px}
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-toolbar-card{
   display:grid;
-  padding:7px 8px;gap:6px 8px;
+  padding:7px 8px;gap:var(--plugin-action-gap,6px);
   grid-template-columns:minmax(220px,1.6fr) minmax(118px,.72fr) minmax(118px,.72fr) auto auto auto;
   grid-template-areas:"search status type count refresh install";
   align-items:center
@@ -206,10 +206,10 @@ html[data-dkds-host="mobile"].react-native-client .plugin-manager-section-list{g
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-grid.plugin-manager-grid--compact,
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-section-list.plugin-manager-grid--compact{grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-card{padding:0;border-radius:9px;max-width:100%}
-html[data-dkds-host="mobile"].react-native-client .plugin-card-head{grid-template-columns:34px minmax(0,1fr) auto;gap:7px;padding:8px 9px 6px}
+html[data-dkds-host="mobile"].react-native-client .plugin-card-head{grid-template-columns:34px minmax(0,1fr) auto;gap:7px;padding:8px 9px var(--dkds-plugin-card-stack-gap)}
 html[data-dkds-host="mobile"].react-native-client .plugin-card-icon{width:32px;height:32px}
-html[data-dkds-host="mobile"].react-native-client .plugin-card-description{min-height:0;padding-left:9px;padding-right:9px;margin-bottom:4px;line-height:1.28;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-html[data-dkds-host="mobile"].react-native-client .plugin-card-body{padding:0 9px 6px}
+html[data-dkds-host="mobile"].react-native-client .plugin-card-description{min-height:0;padding-left:9px;padding-right:9px;margin:0;line-height:1.28;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+html[data-dkds-host="mobile"].react-native-client .plugin-card-body{padding:0 9px var(--dkds-plugin-card-stack-gap)}
 html[data-dkds-host="mobile"].react-native-client .plugin-card-details{padding:6px 9px 7px;line-height:1.42}
 html[data-dkds-host="mobile"].react-native-client .plugin-card-footer{min-height:0;padding:4px 9px 5px;gap:5px;align-items:flex-start}
 html[data-dkds-host="mobile"].react-native-client .plugin-card-meta{min-width:0;flex:1 1 118px;gap:4px}
@@ -331,10 +331,10 @@ html[data-dkds-host="mobile"].react-native-client .dkds-toolbar[data-dkds-toolba
   display:grid;grid-template-rows:auto auto;align-items:stretch;overflow:visible;flex-flow:initial
 }
 
-html[data-dkds-host="mobile"].react-native-client .plugin-card-body{padding:0 9px 7px}
+html[data-dkds-host="mobile"].react-native-client .plugin-manager-card{--dkds-plugin-card-stack-gap:var(--plugin-action-gap,6px)}
 html[data-dkds-host="mobile"].react-native-client .plugin-capability-row{gap:4px}
 html[data-dkds-host="mobile"].react-native-client .plugin-capability-chip{padding:2px 5px}
-html[data-dkds-host="mobile"].react-native-client .plugin-card-actions{gap:4px}
+html[data-dkds-host="mobile"].react-native-client .plugin-card-actions{gap:var(--plugin-action-gap,6px)}
 html[data-dkds-host="mobile"].react-native-client .plugin-card-actions button{padding-inline:7px}
 html[data-dkds-host="mobile"].react-native-client .plugin-manager-card .plugin-card-id{margin-top:2px}
 
