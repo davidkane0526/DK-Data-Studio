@@ -60,12 +60,22 @@ function fixture({url='http://tauri.localhost/src/index.html',name='测量.csv',
   };
   const foundation={chooseImportProvider:()=>provider, providerForImportItem:()=>provider,
     importActiveItem:()=>null, importScope:()=>null,setStatus:value=>statuses.push(value)};
-  context.module={exports:{}};
-  vm.runInContext('(function(module,exports){\n'+read('app/modules/import-directory-runtime.js')+'\n})(module,module.exports);',context,{filename:'app/modules/import-directory-runtime.js'});
-  const directoryRuntime=context.module.exports;
-  context.require=name=>({
-    './context':{$,state},'./import-stream-runtime':stream,'./import-host-files':hostFiles,'./import-directory-runtime':directoryRuntime,'./foundation':foundation
-  })[name];
+  // Load the real, scoped modules exactly as the bundled renderer does. An
+  // unexpected dependency must fail here, not as a later destructuring error.
+  const loadScoped=file=>{
+    context.module={exports:{}};
+    vm.runInContext('(function(module,exports){\n'+read(file)+'\n})(module,module.exports);',context,{filename:file});
+    return context.module.exports;
+  };
+  const modules={
+    './context':{$,state},'./import-stream-runtime':stream,'./import-host-files':hostFiles,'./foundation':foundation,
+    './import-directory-runtime':loadScoped('app/modules/import-directory-runtime.js'),
+    './import-target-projection':loadScoped('app/modules/import-target-projection.js')
+  };
+  context.require=name=>{
+    assert.ok(Object.hasOwn(modules,name),'Unmapped production workbench dependency: '+name);
+    return modules[name];
+  };
   context.module={exports:{}};
   run('app/modules/import-workbench.js');
   const app=context.module.exports.configure({projects:{openProjectPayload(){projectOpens++;}}});
