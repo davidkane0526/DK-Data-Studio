@@ -47,6 +47,39 @@ public static class SignedPhysical {
  public static IntPtr Dpi(){var old=SetThreadDpiAwarenessContext(new IntPtr(-4));Require(old!=IntPtr.Zero,"Physical DPI unavailable");return old;}
  public static void RestoreDpi(IntPtr old){if(old!=IntPtr.Zero)SetThreadDpiAwarenessContext(old);}
  public static IntPtr Foreground(){return GetForegroundWindow();}
+ [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h,EnumProc cb,IntPtr l);
+ [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+ [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr child);
+ [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+ [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GUIINFO info);
+ [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,INPUT[] inputs,int size);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,UIntPtr w,StringBuilder text,uint flags,uint timeout,out UIntPtr result);
+ [StructLayout(LayoutKind.Sequential)] struct GUIINFO {public uint size,flags;public IntPtr active,focus,capture,menu,moveSize,caret;public RECT rect;}
+ [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT {public ushort vk,scan;public uint flags,time;public UIntPtr extra;}
+ [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT {public int x,y;public uint data,flags,time;public UIntPtr extra;}
+ [StructLayout(LayoutKind.Explicit)] struct INPUTDATA {[FieldOffset(0)] public KEYBDINPUT key;[FieldOffset(0)] public MOUSEINPUT mouse;}
+ [StructLayout(LayoutKind.Sequential)] struct INPUT {public uint type;public INPUTDATA data;}
+ static string ClassOf(IntPtr h){var b=new StringBuilder(128);GetClassName(h,b,b.Capacity);return b.ToString();}
+ static string Chain(IntPtr dialog,IntPtr h){var a=new List<string>();for(int i=0;i<12&&h!=IntPtr.Zero&&h!=dialog;i++,h=GetParent(h))a.Add(ClassOf(h));return String.Join("/",a);}
+ static string ControlText(IntPtr h){var b=new StringBuilder(2048);UIntPtr n;Require(SendMessageTimeout(h,0x000D,(UIntPtr)(uint)b.Capacity,b,2,500,out n)!=IntPtr.Zero,"Exact native control text unavailable");return b.ToString();}
+ static IntPtr DialogFocus(IntPtr dialog){uint actual;uint t=GetWindowThreadProcessId(dialog,out actual);var g=new GUIINFO();g.size=(uint)Marshal.SizeOf(typeof(GUIINFO));Require(t!=0&&GetGUIThreadInfo(t,ref g),"Native dialog focus unavailable");return g.focus;}
+ static void ClickDialogChild(IntPtr app,uint pid,IntPtr dialog,IntPtr child){
+  Require(FileDialog(app,pid)==dialog&&child!=IntPtr.Zero&&IsWindowVisible(child)&&IsWindowEnabled(child)&&GetAncestor(child,2)==dialog,"Exact visible owned file dialog child unavailable");RECT r;Require(GetWindowRect(child,out r)&&r.R>r.L&&r.B>r.T,"Exact control rectangle unavailable");int x=(r.L+r.R)/2,y=(r.T+r.B)/2;var hit=WindowFromPoint(new POINT{X=x,Y=y});Require(hit==child||IsChild(child,hit),"Exact control covered");Require(SetCursorPos(x,y)&&FileDialog(app,pid)==dialog,"Native file dialog focus changed");mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);}
+ public static string NativeFileSelect(IntPtr app,uint pid,IntPtr dialog,string value){
+  Require(FileDialog(app,pid)==dialog&&!String.IsNullOrWhiteSpace(value)&&value.Length<1024,"Exact reviewed native file path required");
+  var fields=new List<IntPtr>();var buttons=new List<IntPtr>();var shape=new List<string>();int count=0;
+  EnumChildWindows(dialog,(h,_)=>{if(++count>250)return false;if(!IsWindowVisible(h)||!IsWindowEnabled(h)||GetAncestor(h,2)!=dialog)return true;string cls=ClassOf(h),chain=Chain(dialog,h);int id=GetDlgCtrlID(h);
+   if(cls=="Edit"||cls=="Button")shape.Add(cls+":"+id+":"+chain);
+   if(cls=="Edit"&&(id==1148||(id==1001&&chain.IndexOf("ComboBox",StringComparison.OrdinalIgnoreCase)>=0))&&chain.IndexOf("Search",StringComparison.OrdinalIgnoreCase)<0&&chain.IndexOf("Address",StringComparison.OrdinalIgnoreCase)<0&&chain.IndexOf("Breadcrumb",StringComparison.OrdinalIgnoreCase)<0)fields.Add(h);
+   if(cls=="Button"&&id==1){string n=ControlText(h).Replace("&","");if(n=="Open"||n=="打开"||n=="打开(O)")buttons.Add(h);}
+   return true;},IntPtr.Zero);
+  Require(count<=250&&fields.Count==1&&buttons.Count==1,"Exact native filename/Open not unique: "+fields.Count+"/"+buttons.Count+" shape="+String.Join(";",shape));
+  IntPtr field=fields[0];ClickDialogChild(app,pid,dialog,field);Thread.Sleep(180);Require(DialogFocus(dialog)==field,"Actual filename edit not focused");
+  keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0x41,0,0,UIntPtr.Zero);keybd_event(0x41,0,2,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);
+  foreach(char unit in value){Require(FileDialog(app,pid)==dialog&&DialogFocus(dialog)==field,"Actual filename focus changed");var inputs=new INPUT[2];inputs[0].type=1;inputs[0].data.key.scan=unit;inputs[0].data.key.flags=4;inputs[1]=inputs[0];inputs[1].data.key.flags=6;Require(SendInput(2,inputs,Marshal.SizeOf(typeof(INPUT)))==2,"Exact Unicode input incomplete");}
+  Thread.Sleep(180);Require(DialogFocus(dialog)==field&&ControlText(field)==value,"Exact actual filename text mismatch");
+  string witness="filename id="+GetDlgCtrlID(field)+" chain="+Chain(dialog,field);ClickDialogChild(app,pid,dialog,buttons[0]);return witness;
+ }
  public static IntPtr FileDialog(IntPtr root,uint pid){var h=GetForegroundWindow();uint hp,rp;var b=new StringBuilder(128);if(h==IntPtr.Zero||h==root||!IsWindowVisible(h)||GetWindowThreadProcessId(root,out rp)==0||rp!=pid||GetWindowThreadProcessId(h,out hp)==0||GetClassName(h,b,b.Capacity)<=0||b.ToString()!="#32770"||GetAncestor(h,2)!=h)return IntPtr.Zero;var owner=GetWindow(h,4);return (hp==pid&&(owner==root||owner==IntPtr.Zero)||owner==root)?h:IntPtr.Zero;}
  public static string Title(IntPtr h){var b=new StringBuilder(256);GetWindowText(h,b,b.Capacity);return b.ToString();}
  public static IntPtr Main(uint pid){var list=new List<IntPtr>();EnumWindows((h,_)=>{RECT r;if(Owned(h,pid)&&(String.Equals(Title(h),"DK Test Studio",StringComparison.OrdinalIgnoreCase)||String.Equals(Title(h),"DK Test Studio (Tauri preview)",StringComparison.OrdinalIgnoreCase)||String.Equals(Title(h),"DK Data Studio",StringComparison.OrdinalIgnoreCase)||String.Equals(Title(h),"DK Data Studio (Tauri preview)",StringComparison.OrdinalIgnoreCase))&&GetClientRect(h,out r)&&r.R-r.L>=800&&r.B-r.T>=500)list.Add(h);return true;},IntPtr.Zero);return list.Count==1?list[0]:IntPtr.Zero;}
@@ -286,22 +319,34 @@ function Choose-ExactPluginFile([IntPtr]$h,[int[]]$target){
  $deadline=[DateTime]::UtcNow.AddSeconds(18);$dialog=[IntPtr]::Zero
  do{$dialog=[SignedPhysical]::FileDialog($h,$pidValue);if($dialog -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 160}while([DateTime]::UtcNow -lt $deadline)
  if($dialog -eq [IntPtr]::Zero){throw 'Exact app-owned standard native file chooser not observed'}
- $base=[System.Windows.Automation.AutomationElement]::FromHandle($dialog)
- if(!$base -or $base.Current.NativeWindowHandle -ne $dialog.ToInt64()){throw 'Native file chooser accessibility root mismatch'}
- $all=$base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
- if($all.Count -gt 500){throw 'Unexpected native file chooser hierarchy'}
- $edits=@();$buttons=@()
- foreach($item in $all){
-  try{$c=$item.Current;if($c.IsOffscreen -or !$c.IsEnabled){continue};if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and ($c.AutomationId -eq '1148' -or $c.Name -in @('File name:','File name','文件名:','文件名：','文件名'))){$edits+= $item};if($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $c.Name -in @('Open','打开','打开(O)')){$buttons+= $item}}catch [System.Windows.Automation.ElementNotAvailableException]{}
+ $edits=@();$buttons=@();$summary=@()
+ $uiaDeadline=[DateTime]::UtcNow.AddSeconds(8)
+ do{
+  if([SignedPhysical]::FileDialog($h,$pidValue) -ne $dialog){throw 'Exact native file chooser foreground changed'}
+  $base=[System.Windows.Automation.AutomationElement]::FromHandle($dialog)
+  if(!$base -or $base.Current.NativeWindowHandle -ne $dialog.ToInt64()){throw 'Native file chooser accessibility root mismatch'}
+  $all=$base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  if($all.Count -gt 500){throw 'Unexpected native file chooser hierarchy'}
+  $edits=@();$buttons=@();$summary=@()
+  foreach($item in $all){
+   try{$c=$item.Current;if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit -or $c.ControlType -eq [System.Windows.Automation.ControlType]::Button){$summary+= @("$($c.ControlType.ProgrammaticName):$($c.AutomationId):$($c.Name):off=$($c.IsOffscreen)")};if($c.IsOffscreen -or !$c.IsEnabled){continue};if($c.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and ($c.AutomationId -eq '1148' -or $c.Name -in @('File name:','File name','文件名:','文件名：','文件名'))){$edits+= $item};if($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $c.Name -in @('Open','打开','打开(O)')){$buttons+= $item}}catch [System.Windows.Automation.ElementNotAvailableException]{}
+  }
+  if($edits.Count -eq 1 -and $buttons.Count -eq 1){break}
+  Start-Sleep -Milliseconds 400
+ }while([DateTime]::UtcNow -lt $uiaDeadline)
+ if($edits.Count -eq 1 -and $buttons.Count -eq 1){
+  $value=$null;$invoke=$null
+  if(!$edits[0].TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly -or !$buttons[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)){throw 'Exact file chooser UIA actions unavailable'}
+  if([SignedPhysical]::FileDialog($h,$pidValue) -ne $dialog){throw 'File chooser foreground changed'}
+  $value.SetValue($ThemePlugin)
+  if($value.Current.Value -cne $ThemePlugin -or [SignedPhysical]::FileDialog($h,$pidValue) -ne $dialog){throw 'Exact selected diagnostic path or owner changed'}
+  Write-Host "PASS actual native file chooser selected reviewed 86437-byte diagnostic ZIP via UIA, title=$([SignedPhysical]::Title($dialog))"
+  $invoke.Invoke()
+ }else{
+  Write-Host ('Actual native file chooser UIA limited; diagnostic bounded shape: '+(@($summary|Select-Object -First 24)-join ';'))
+  $witness=[SignedPhysical]::NativeFileSelect($h,$pidValue,$dialog,$ThemePlugin)
+  Write-Host "PASS actual native file chooser selected reviewed diagnostic ZIP by exact owned Win32 filename edit, $witness"
  }
- if($edits.Count -ne 1 -or $buttons.Count -ne 1){throw "Exact native file name/Open control not unique: $($edits.Count)/$($buttons.Count)"}
- $value=$null;$invoke=$null
- if(!$edits[0].TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly -or !$buttons[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)){throw 'Exact file chooser UIA actions unavailable'}
- if([SignedPhysical]::FileDialog($h,$pidValue) -ne $dialog){throw 'File chooser foreground changed'}
- $value.SetValue($ThemePlugin)
- if($value.Current.Value -cne $ThemePlugin -or [SignedPhysical]::FileDialog($h,$pidValue) -ne $dialog){throw 'Exact selected diagnostic path or owner changed'}
- Write-Host "PASS actual native file chooser selected reviewed 86437-byte diagnostic ZIP, title=$([SignedPhysical]::Title($dialog))"
- $invoke.Invoke()
  $deadline=[DateTime]::UtcNow.AddSeconds(25)
  do{if([SignedPhysical]::Foreground() -eq $h){$rows=Read-Items $h;$exact=@($rows|Where-Object {$_.name -ceq 'com.dkds.theme.control-inspector'});$version=@($rows|Where-Object {$_.name -ceq 'Control Inspector · 控件诊断 v1.0.0'});$type=@($rows|Where-Object {$_.name -ceq 'theme'});if($exact.Count -and $version.Count -and $type.Count){return}};Start-Sleep -Milliseconds 150}while([DateTime]::UtcNow -lt $deadline)
  if([SignedPhysical]::Foreground() -eq $h){Capture $h 'diagnostic-confirm-unverified' $target}
@@ -345,7 +390,7 @@ try{
  if($Product -eq 'dkts'){Attempt 'default-flow-context' {Exact-RightClickFlow $root $target 'default-flow-context'}}
  Attempt 'default-dark' {
   Click-Label $root 'theme';Capture $root 'default-theme-menu' $target;Click-Label $root 'dark';Capture $root 'default-dark' $target
-  Click-Label $root 'theme';Click-Label $root 'light';Capture $root 'default-restored-light' $target
+  Click-Label $root 'light';Click-Label $root 'theme';Capture $root 'default-restored-light' $target
  }
  Apply-ExactDiagnostic $root $target
  Capture $root 'diagnostic-light-shell' $target
@@ -358,7 +403,7 @@ try{
  }
  Attempt 'diagnostic-settings' {Click-Label $root 'manage';Capture $root 'diagnostic-manage' $target;Click-Label $root 'interface';Capture $root 'diagnostic-interface' $target;Click-Label $root 'settingClose'}
  Attempt 'diagnostic-dark' {
-  Click-Label $root 'theme';Capture $root 'diagnostic-theme-menu' $target;Click-Label $root 'dark';$null=Wait-Label $root 'diagnosticDark'
+  Click-Label $root 'theme';Capture $root 'diagnostic-theme-menu' $target;Click-Label $root 'dark';$null=Wait-Label $root 'diagnosticDark';Click-Label $root 'theme'
   Capture $root 'diagnostic-dark-shell' $target
   if($Product -eq 'dkts'){Attempt 'diagnostic-dark-dc-settings' {Toggle-ExactPage $root '设置 · DC 测试' '数据图 · DC 测试' 'diagnostic-dark-dc-settings' $target}}
   Click-Label $root 'manage';Click-Label $root 'pluginManager';$null=Wait-Label $root 'pluginSearch';Capture $root 'diagnostic-dark-plugins' $target;Click-Label $root 'home'
