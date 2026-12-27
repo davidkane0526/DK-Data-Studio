@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -68,6 +68,9 @@ jobs:
             $newRatio=($b|Measure-Object nanos -Sum).Sum/($b|Measure-Object media -Sum).Sum/100
             Write-Host "PRODUCT READBACK MATCHED PASS: fps=$fps oldReadbacksPerFrame=$prior newReadbacksPerFrame=$current readbackWallFractionBefore=$oldRatio readbackWallFractionAfter=$newRatio oldDecodeMilliFps=$oldRate newDecodeMilliFps=$newRate"
           }
+          $streamCase='screenshot_ipc::native_recording_engine::encoder::handle_stream::tests::delayed_stream_release_is_bounded_without_publishing_partial_files'
+          & cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features top-ci,preview-updater,native-project-sharing,native-window-recording-internal $streamCase -- --exact --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Bounded MF stream finalization test failed'}
           # Keep the resize/explicit pause and revoke controls that protect
           # old media and the exact owner after the early sample filter.
           $prefix='screenshot_ipc::native_recording_engine::proof::'
