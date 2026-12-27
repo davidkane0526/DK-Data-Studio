@@ -670,6 +670,7 @@
     $('#pluginManagerFilter').onchange=e=>{state.filter=e.target.value||'all';renderList({scroll:'top'});};
     $('#pluginManagerTypeFilter').onchange=e=>{state.typeFilter=e.target.value||'all';renderList({scroll:'top'});};
     window.DKDSPluginAuthoringUI?.configure?.({host:state.host,refresh:refreshManager});
+    window.DKDSElectronJsAuthoringUI?.configure?.({host:state.host});
     $('#pluginManagerInstallBtn').onclick=async()=>{
       try{
         const installed=await window.DKDSPlugins.external.install();

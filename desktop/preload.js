@@ -17,6 +17,8 @@ const withSaveIntent=(kind,payload={})=>{
   return intent?{...clean,__dkdsNativeSaveIntent:intent}:null;
 };
 
+const jsDraftBridge=require('./preload-modules/js-draft-intent').createJsDraftBridge({ipcRenderer,document,eligible:process.isMainFrame&&location.protocol==='file:'&&/\/src\/index\.html$/.test(location.pathname),authorizeSave:payload=>withSaveIntent('export',payload)});
+
 // One exact trusted local click authorizes starting the native browser or
 // requesting the framework-owned current-project consent. Page scripts
 // cannot manufacture an isTrusted event or reuse the consumed intent.
@@ -61,6 +63,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   ...hotOwnerBridge,
   ...mainHotBridge,
   ...smbPickerBridge,
+  ...jsDraftBridge,
   interfaceLayout: Object.freeze({
     request:(action,value)=>ipcRenderer.invoke('interface:layout',action,value),
     listen:callback=>{

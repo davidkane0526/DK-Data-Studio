@@ -11,7 +11,8 @@ const MAX_SOURCE_BYTES=4*1024*1024;
 const SESSION_TTL_MS=30*60*1000;
 const PYTHON_FILES=['dkds_source_import.py','dkds_source_workflow.py','dkds_table_transform.py','dkds_table_transform_task.py','dkds_plugin_gen.py','dkds_portable_task.py'];
 
-function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,identify}){
+function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,identify,builtinPluginIds}){
+  const jsDraft=require('./plugin-js-draft-runtime').createJsDraftRuntime({app,dialog,nativeSaveRuntime,nativeDialogBroker,identify,builtinPluginIds});
   const sessions=new Map();
   let pythonCache=null;
   let toolRootCache='';
@@ -188,6 +189,7 @@ function createPluginAuthoringRuntime({app,appRoot,dialog,nativeSaveRuntime,nati
   function ownerFor(event){const owner=identify?.(event);if(!owner)throw Error('Plugin authoring requires the current main document.');return owner;}
   function ownedSession(event,token){const row=session(token);if(!sameOwner(row.owner,ownerFor(event)))throw Error('Plugin authoring document changed.');return row;}
   function installIpc(ipcMain){
+    jsDraft.installIpc(ipcMain);
     ipcMain.handle('plugins:authoringStatus',async()=>({available:!!resolvePython(),python:resolvePython(),sourceExecuted:false,runtimePythonRequired:false}));
     ipcMain.handle('plugins:authoringSelectSource',async(event)=>{
       try{

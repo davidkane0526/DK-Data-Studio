@@ -129,7 +129,7 @@ const nativeDialogBroker=createNativeDialogBroker({BrowserWindow,logger:console}
 const confirmGeneratedPlugin=createConfirmWindow({BrowserWindow,appRoot:APP_ROOT});
 const nativeSaveRuntime=createNativeSaveRuntime({session,nativeDialogBroker});
 const sdkExportRuntime=createSdkExportRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker});
-const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,identify:identifyPluginDocument});
+const pluginAuthoringRuntime=createPluginAuthoringRuntime({app,appRoot:APP_ROOT,dialog,nativeSaveRuntime,nativeDialogBroker,pluginInstallPlan,commitPluginInstall,identify:identifyPluginDocument,builtinPluginIds:pluginPackageRuntime.builtinPluginIds});
 nativeSaveRuntime.installIntentTrace(ipcMain);
 
 const shutdownRuntime=createShutdownRuntime({app,
