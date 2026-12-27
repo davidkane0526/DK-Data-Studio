@@ -139,6 +139,14 @@ module.exports=async page=>{
             }
             if(!pairs)throw Error('No visible peer buttons: '+row.className);
           }
+          // A refresh action on just one metric must not displace its count or
+          // change its baseline / parent insets relative to the other metrics.
+          const metrics=[...document.querySelectorAll('.plugin-manager-summary .plugin-manager-stat')].filter(visible).map(el=>{
+            const b=el.getBoundingClientRect(),v=el.querySelector('strong').getBoundingClientRect();
+            return [b.height,v.top-b.top,b.bottom-v.bottom];
+          });
+          if(metrics.length!==8)throw Error('Missing the actual eight summary metrics');
+          for(const row of metrics.slice(1))row.forEach((n,i)=>error(density+' shared KPI height/count inset '+i,n,metrics[0][i]));
           const body=card.querySelector('.plugin-card-body');
           const children=[...body.children].filter(visible).map(n=>n.getBoundingClientRect());
           for(let i=1;i<children.length;i++)error(density+' vertical stack',children[i].top-children[i-1].bottom,stack);

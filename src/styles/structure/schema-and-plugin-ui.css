@@ -417,7 +417,6 @@ button.wide{margin-top:6px;min-height:30px;padding-top:4px;padding-bottom:4px;}
 }
 .main-legend-bar::-webkit-scrollbar{height:4px;}
 .analysis-page-header .analysis-subtitle{margin-top:5px;}
-.analysis-page-header>button,.analysis-page-header .plugin-manager-header-actions button{min-height:34px;padding:5px 11px;}
 
 @media(max-width:1450px){
   .topbar-primary .brand{min-width:126px;--dkds-shell-brand-padding-end:10px}
@@ -496,13 +495,6 @@ textarea:not(.dkds-field-control):not(.dkds-analysis-workbench *):not(.schema-pa
 .plugin-card-title-line h3{line-height:1.35}
 /* Core Plugin Manager layout. Theme paint is supplied by dkds.theme;
    this structure owner intentionally precedes the Theme layer. */
-.plugin-manager-header-actions{
-  display:flex;
-  align-items:center;
-  justify-content:flex-end;
-  gap:var(--plugin-action-gap,6px);
-  flex-wrap:wrap;
-}
 .plugin-manager-body{
   width:100%;
   max-width:none;
@@ -518,6 +510,9 @@ textarea:not(.dkds-field-control):not(.dkds-analysis-workbench *):not(.schema-pa
 /* The eight summary metrics are a fixed group. Use complete rows at the
    actual available width rather than auto-fit's orphaned last card. */
 .plugin-manager-summary{
+  /* Every metric reserves the actual optional label-action slot, so a
+     single refresh button cannot displace its value or resize its row. */
+  --dkds-metric-label-action-size:24px;
   display:grid;
   grid-template-columns:repeat(2,minmax(0,1fr));
   gap:8px;
@@ -536,9 +531,9 @@ textarea:not(.dkds-field-control):not(.dkds-analysis-workbench *):not(.schema-pa
   gap:4px;
   padding:9px 10px;
 }
-.plugin-manager-stat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.plugin-manager-stat-head{min-block-size:var(--dkds-metric-label-action-size);display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .plugin-manager-stat span{font-size:var(--plugin-font-meta,11px)}
-.plugin-manager-summary-refresh{width:24px;min-width:24px;height:24px;min-height:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;line-height:1}
+.plugin-manager-summary-refresh{width:var(--dkds-metric-label-action-size);min-width:var(--dkds-metric-label-action-size);height:var(--dkds-metric-label-action-size);min-height:var(--dkds-metric-label-action-size);padding:0;display:inline-flex;align-items:center;justify-content:center;line-height:1}
 .plugin-manager-summary-refresh-icon{width:15px;height:15px;flex-shrink:0}
 .plugin-manager-stat strong{font-size:22px;line-height:1;font-variant-numeric:tabular-nums}
 .plugin-manager-toolbar-card{
