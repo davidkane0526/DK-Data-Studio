@@ -47,6 +47,7 @@ public static class SignedPhysical {
  public static IntPtr Dpi(){var old=SetThreadDpiAwarenessContext(new IntPtr(-4));Require(old!=IntPtr.Zero,"Physical DPI unavailable");return old;}
  public static void RestoreDpi(IntPtr old){if(old!=IntPtr.Zero)SetThreadDpiAwarenessContext(old);}
  public static IntPtr Foreground(){return GetForegroundWindow();}
+ public static IntPtr ConfirmChild(IntPtr root,uint pid){var h=GetForegroundWindow();return h!=root&&Owned(h,pid)&&Title(h)=="安装插件"&&(GetWindow(h,4)==root||GetAncestor(h,3)==root)?h:IntPtr.Zero;}
  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h,EnumProc cb,IntPtr l);
  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent,IntPtr child);
@@ -129,6 +130,8 @@ $names=[ordered]@{
  diagnosticLight=@('主题：Control Inspector · 控件诊断 · 亮色')
  diagnosticDark=@('主题：Control Inspector · 控件诊断 · 暗色')
  confirmInstall=@('安装插件')
+ confirmNative=@('安装')
+ cancel=@('取消')
  applyTheme=@('应用主题')
  activeTheme=@('当前主题')
  themeTest=@('主题测试','Theme Test')
@@ -325,7 +328,7 @@ function Choose-ExactPluginFile([IntPtr]$h,[int[]]$target){
   if([SignedPhysical]::FileDialog($h,$pidValue) -ne $dialog){throw 'Exact native file chooser foreground changed'}
   $base=[System.Windows.Automation.AutomationElement]::FromHandle($dialog)
   if(!$base -or $base.Current.NativeWindowHandle -ne $dialog.ToInt64()){throw 'Native file chooser accessibility root mismatch'}
-  $all=$base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+  try{$all=$base.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)}catch{Write-Host 'Native chooser UIA provider unavailable; use exact Win32 control witness.';break}
   if($all.Count -gt 500){throw 'Unexpected native file chooser hierarchy'}
   $edits=@();$buttons=@();$summary=@()
   foreach($item in $all){
@@ -348,16 +351,53 @@ function Choose-ExactPluginFile([IntPtr]$h,[int[]]$target){
   Write-Host "PASS actual native file chooser selected reviewed diagnostic ZIP by exact owned Win32 filename edit, $witness"
  }
  $deadline=[DateTime]::UtcNow.AddSeconds(25)
- do{if([SignedPhysical]::Foreground() -eq $h){$rows=Read-Items $h;$exact=@($rows|Where-Object {$_.name -ceq 'com.dkds.theme.control-inspector'});$version=@($rows|Where-Object {$_.name -ceq 'Control Inspector · 控件诊断 v1.0.0'});$type=@($rows|Where-Object {$_.name -ceq 'theme'});if($exact.Count -and $version.Count -and $type.Count){return}};Start-Sleep -Milliseconds 150}while([DateTime]::UtcNow -lt $deadline)
+ do{
+  $confirmation=if($Kind -eq 'tauri'){[SignedPhysical]::ConfirmChild($h,$pidValue)}elseif([SignedPhysical]::Foreground() -eq $h){$h}else{[IntPtr]::Zero}
+  if($confirmation -ne [IntPtr]::Zero){
+   $rows=Read-Items $confirmation
+   $id=@($rows|Where-Object {$_.name -ceq 'com.dkds.theme.control-inspector'})
+   $version=@($rows|Where-Object {$_.name -ceq 'Control Inspector · 控件诊断 v1.0.0'})
+   $api=@($rows|Where-Object {$_.name -ceq '1.19.0'})
+   # Tauri's separate host-owned confirmation presents name/version, ID and API; Electron dialog also presents type.
+   $type=@($rows|Where-Object {$_.name -ceq 'theme'})
+   if($id.Count -and $version.Count -and $api.Count -and ($Kind -eq 'tauri' -or $type.Count)){return $confirmation}
+  }
+  Start-Sleep -Milliseconds 180
+ }while([DateTime]::UtcNow -lt $deadline)
  if([SignedPhysical]::Foreground() -eq $h){Capture $h 'diagnostic-confirm-unverified' $target}
- throw 'Exact diagnostic install confirmation identity/type/version not observed'
+ elseif($Kind -eq 'tauri' -and [SignedPhysical]::ConfirmChild($h,$pidValue) -ne [IntPtr]::Zero){$child=[SignedPhysical]::ConfirmChild($h,$pidValue);$g=[SignedPhysical]::Geometry($child,$pidValue);Capture $child 'diagnostic-confirm-unverified' @([int]$g[2],[int]$g[3])}
+ throw 'Exact diagnostic install confirmation identity/version/API not observed'
+}
+function Confirm-ExactElectronInstall([IntPtr]$h){
+ $rows=Read-Items $h
+ $id=@($rows|Where-Object {$_.name -ceq 'com.dkds.theme.control-inspector' -and $_.type -eq 'ControlType.Text'})
+ $version=@($rows|Where-Object {$_.name -ceq 'Control Inspector · 控件诊断 v1.0.0' -and $_.type -eq 'ControlType.Text'})
+ $cancel=@((Label-Rows $rows 'cancel')|Where-Object {$_.enabled -and $_.type -eq 'ControlType.Button'})
+ if($id.Count -ne 1 -or $version.Count -ne 1 -or $cancel.Count -ne 1){throw 'Exact Electron confirmation meta/CANCEL not unique'}
+ $c=$cancel[0].rect
+ $match=@((Label-Rows $rows 'confirmInstall')|Where-Object {$_.enabled -and $_.type -eq 'ControlType.Button' -and [Math]::Abs($_.rect.Y-$c.Y) -le 2 -and [Math]::Abs($_.rect.Height-$c.Height) -le 2 -and $_.rect.X -ge ($c.X+$c.Width) -and $_.rect.X-($c.X+$c.Width) -le 30 -and $_.rect.Y -gt ($id[0].rect.Y+$id[0].rect.Height)})
+ if($match.Count -ne 1){throw 'No exact Install peer beside the modal Cancel below plugin meta'}
+ $r=$match[0].rect
+ $fresh=Read-Items $h
+ if(!@($fresh|Where-Object {$_.name -ceq 'com.dkds.theme.control-inspector'}).Count -or !@($fresh|Where-Object {$_.name -ceq 'Control Inspector · 控件诊断 v1.0.0'}).Count -or !@((Label-Rows $fresh 'cancel')|Where-Object {$_.enabled -and $_.rect.X -eq $c.X -and $_.rect.Y -eq $c.Y}).Count -or !@((Label-Rows $fresh 'confirmInstall')|Where-Object {$_.enabled -and $_.rect.X -eq $r.X -and $_.rect.Y -eq $r.Y -and $_.rect.Width -eq $r.Width -and $_.rect.Height -eq $r.Height}).Count){throw 'Exact modal Install and reviewed meta changed'}
+ [SignedPhysical]::Click($h,$pidValue,[int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2));Start-Sleep -Milliseconds 300
 }
 function Apply-ExactDiagnostic([IntPtr]$h,[int[]]$target){
  Click-Label $h 'manage';$null=Wait-Label $h 'pluginManager' -Action
  Click-Label $h 'pluginManager';$null=Wait-Label $h 'pluginInstall' -Action
- Choose-ExactPluginFile $h $target
- Capture $h 'diagnostic-confirm' $target
- Click-Label $h 'confirmInstall'
+ $confirmation=Choose-ExactPluginFile $h $target
+ if($Kind -eq 'tauri'){
+  $g=[SignedPhysical]::Geometry($confirmation,$pidValue);Capture $confirmation 'diagnostic-confirm' @([int]$g[2],[int]$g[3])
+  if([SignedPhysical]::ConfirmChild($h,$pidValue) -ne $confirmation){throw 'Exact Tauri host-owned installation confirmation changed'}
+  Click-Label $confirmation 'confirmNative'
+ }else{
+  if($confirmation -ne $h){throw 'Unexpected Electron confirmation host'}
+  Capture $h 'diagnostic-confirm' $target
+  Confirm-ExactElectronInstall $h
+ }
+ $deadline=[DateTime]::UtcNow.AddSeconds(20)
+ do{if([SignedPhysical]::Foreground() -eq $h){break};Start-Sleep -Milliseconds 180}while([DateTime]::UtcNow -lt $deadline)
+ if([SignedPhysical]::Foreground() -ne $h){throw 'Main owner did not resume after reviewed diagnostic installation'}
  $null=Wait-Label $h 'pluginSearch'
  Set-PluginSearch $h 'Control Inspector'
  $deadline=[DateTime]::UtcNow.AddSeconds(25)
