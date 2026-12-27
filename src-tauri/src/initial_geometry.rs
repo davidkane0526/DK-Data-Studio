@@ -42,9 +42,26 @@ fn fit(work: Rect, dpi: u32, chrome: (i32, i32)) -> Option<Rect> {
     })
 }
 
+/// The shared logical minimum is 860x640. Work area and actual client
+/// sizes are physical pixels here: convert the desired DIPs exactly once.
+fn fit_minimum(work: Rect, dpi: u32, chrome: (i32, i32), current_client: (i32, i32)) -> Option<(u32,u32)> {
+    if dpi == 0 || dpi > 960 || current_client.0 <= 0 || current_client.1 <= 0 { return None; }
+    let scale = |dip: i64| (dip * i64::from(dpi) + 48) / 96;
+    let axis = |a: i32, b: i32, desired_dip: i64, frame: i32, current: i32| {
+        let area = i64::from(b) - i64::from(a);
+        if area <= 0 { return None; }
+        let desired = scale(desired_dip);
+        let frame = i64::from(frame.max(0));
+        let usable = if desired + frame <= area { desired } else { (area - frame - scale(16)).max(1) };
+        u32::try_from(usable.min(i64::from(current))).ok()
+    };
+    Some((axis(work.left,work.right,860,chrome.0,current_client.0)?,
+          axis(work.top,work.bottom,640,chrome.1,current_client.1)?))
+}
+
 #[cfg(windows)]
 mod native {
-    use super::{fit, Rect};
+    use super::{fit, fit_minimum, Rect};
     use std::cell::Cell;
     use windows::Win32::{
         Foundation::{HWND, RECT},
@@ -54,13 +71,14 @@ mod native {
         UI::{
             HiDpi::GetDpiForWindow,
             WindowsAndMessaging::{
-                GetClientRect, GetWindowRect, IsWindowVisible, SetWindowPos, SWP_NOACTIVATE,
+                GetClientRect, GetWindowRect, IsIconic, IsWindowVisible, SetWindowPos, SWP_NOACTIVATE,
                 SWP_NOSENDCHANGING, SWP_NOZORDER,
             },
         },
     };
     thread_local! {
         static FITTED: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+        static MINIMUM: Cell<(HWND,u32,u32)> = const { Cell::new((HWND(std::ptr::null_mut()),0,0)) };
     }
     fn snapshot(hwnd: HWND) -> Option<(Rect, Rect, RECT, u32)> {
         let mut current = RECT::default();
@@ -135,6 +153,24 @@ mod native {
         }
     }
 
+    pub(super) fn refresh_minimum(hwnd: HWND, set: impl FnOnce(u32,u32)->bool) {
+        // These existing hosted fixtures select their own explicit geometry.
+        #[cfg(feature = "top-ci")]
+        if matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("shell-parity"|"native-recording-ui-proof")) { return; }
+        if hwnd.is_invalid() || unsafe { IsIconic(hwnd) }.as_bool() { return; }
+        let Some((current,work,client,dpi)) = snapshot(hwnd) else { return; };
+        let chrome=(current.right.saturating_sub(current.left).saturating_sub(client.right),
+                    current.bottom.saturating_sub(current.top).saturating_sub(client.bottom));
+        let Some((w,h))=fit_minimum(work,dpi,chrome,(client.right,client.bottom)) else { return; };
+        let next=(hwnd,w,h);
+        if MINIMUM.get()==next { return; }
+        // Cache before setting the constraint in case the native host emits a
+        // synchronous resize event. The current client cap avoids a resize
+        // or bounds reset on monitor changes.
+        MINIMUM.set(next);
+        if !set(w,h) { MINIMUM.set((HWND::default(),0,0)); }
+    }
+
     // Hosted acceptance only. Samples operating-system RECT and work area
     // both before the first ShowWindow and again after renderer handoff.
     pub(super) fn probe(hwnd: HWND, phase: &str) {
@@ -159,6 +195,8 @@ pub fn fit_hidden_main(hwnd: windows::Win32::Foundation::HWND) {
     native::apply(hwnd);
 }
 #[cfg(windows)]
+pub fn refresh_main_minimum(hwnd: windows::Win32::Foundation::HWND,set: impl FnOnce(u32,u32)->bool) { native::refresh_minimum(hwnd,set); }
+#[cfg(windows)]
 pub fn probe_main(hwnd: windows::Win32::Foundation::HWND, phase: &str) {
     native::probe(hwnd, phase);
 }
@@ -166,6 +204,19 @@ pub fn probe_main(hwnd: windows::Win32::Foundation::HWND, phase: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_minimum_uses_real_dpi_and_small_work_area_without_growing_restored_client() {
+        let large=Rect{left:-2400,top:0,right:0,bottom:1600};
+        assert_eq!(fit_minimum(large,96,(0,0),(1000,800)),Some((860,640)));
+        assert_eq!(fit_minimum(large,120,(0,0),(2000,1200)),Some((1075,800)));
+        assert_eq!(fit_minimum(large,144,(16,40),(2000,1200)),Some((1290,960)));
+        let small=Rect{left:0,top:40,right:1280,bottom:698};
+        assert_eq!(fit_minimum(small,120,(0,0),(1250,638)),Some((1075,638)));
+        assert_eq!(fit_minimum(small,120,(16,39),(1250,638)),Some((1075,599)));
+        assert_eq!(fit_minimum(large,120,(0,0),(1000,600)),Some((1000,600)));
+        assert_eq!(fit_minimum(large,0,(0,0),(1000,600)),None);
+        assert_eq!(fit_minimum(large,96,(0,0),(0,600)),None);
+    }
     #[test]
     fn exact_logical_client_on_large_monitor_at_100_125_150() {
         let area = Rect {

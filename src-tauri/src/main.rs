@@ -715,8 +715,15 @@ fn main() {
             #[cfg(windows)]
             tauri::WindowEvent::Resized(_) if window.label()=="main" => {
                 window.state::<screenshot_ipc::CaptureState>().native_main_visibility_changed(window);
+                if let Ok(hwnd)=window.hwnd(){crate::initial_geometry::refresh_main_minimum(hwnd,|w,h|window.set_min_size(Some(tauri::PhysicalSize::new(w,h))).is_ok());}
+            }
+            #[cfg(windows)]
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::ScaleFactorChanged { .. } if window.label()=="main" =>{
+                if let Ok(hwnd)=window.hwnd(){crate::initial_geometry::refresh_main_minimum(hwnd,|w,h|window.set_min_size(Some(tauri::PhysicalSize::new(w,h))).is_ok());}
             }
             tauri::WindowEvent::Focused(_) if window.label()=="main" || window.label().starts_with(activity_session::LABEL_PREFIX) => {
+                #[cfg(windows)]
+                if window.label()=="main"{if let Ok(hwnd)=window.hwnd(){crate::initial_geometry::refresh_main_minimum(hwnd,|w,h|window.set_min_size(Some(tauri::PhysicalSize::new(w,h))).is_ok());}}
                 window.state::<activity_observation::Broker>().invalidate();
                 window.state::<activity_presentation_action::Broker>().invalidate();
             }

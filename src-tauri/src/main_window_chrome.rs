@@ -111,6 +111,7 @@ fn show_first_frame(window: &WebviewWindow, custom: bool) -> Result<(), String> 
     #[cfg(windows)]
     if let Some(hwnd)=startup_hwnd {
         crate::initial_geometry::fit_hidden_main(hwnd);
+        crate::initial_geometry::refresh_main_minimum(hwnd,|w,h|window.set_min_size(Some(tauri::PhysicalSize::new(w,h))).is_ok());
         crate::initial_geometry::probe_main(hwnd,"before-frame");
     }
     window.show().map_err(|e| e.to_string())?;
