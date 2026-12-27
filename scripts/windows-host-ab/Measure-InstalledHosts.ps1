@@ -156,8 +156,10 @@ function Sample([string]$kind,[int]$index){
         if($memory.Count -ne 3 -or @($memory|Where-Object {$_.Processes -lt 2}).Count){throw 'Incomplete multi-process memory accounting'}
         $median=($memory|Sort-Object WorkingSetBytes)[1]
         if($TraceTauri -and $kind -eq 'tauri'){
-            $trace=Join-Path $env:TEMP ("dkds-startup-"+$child.Id+".tsv")
-            if(!(Test-Path -LiteralPath $trace -PathType Leaf)){throw 'Expected exact native startup trace missing'}
+            $traceName="dkds-startup-"+$child.Id+".tsv"
+            $traces=@(@($env:TMP,$env:TEMP,[IO.Path]::GetTempPath(),$orig['TMP'],$orig['TEMP'])|Where-Object {$_}|ForEach-Object {Join-Path $_ $traceName}|Select-Object -Unique|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf})
+            if($traces.Count -ne 1){throw 'Expected unique exact native startup trace missing'}
+            $trace=$traces[0]
             $native=@{};$web=@{}
             $nativeNames=@('rust-entry','before-tauri-run','host-setup','entry-navigation','custom-frame-shown','fallback-frame-shown','workspace-ready','native-cover-shown','native-cover-cleared','tauri-builder-returned')
             $webNames=@('web-js-entry','web-builtin-start','web-builtin-end','web-external-start','web-external-end','web-critical-activation-end','web-super-selection-end','web-activation-end','web-snapshot-end','web-project-mounted','web-first-render-start','web-first-render-end','web-workspace-ready')
