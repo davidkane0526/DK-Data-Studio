@@ -64,31 +64,39 @@ fn convert<const PAD:bool>(source:&[u8],pitch:usize,width:usize,height:usize,
     }
 }
 #[derive(Debug)]
-pub(super) struct FrameClock {period:i64, first:Option<i64>, last:Option<i64>, seen:Option<i64>, pub(super) dropped:u64}
+pub(super) struct FrameClock {period:i64, first:Option<i64>, last_media:Option<i64>, seen:Option<i64>, excluded:i64, pub(super) dropped:u64}
 impl FrameClock {
     pub(super) fn new(fps:u32)->Result<Self,String>{
         if ![15,30,60].contains(&fps) {return Err("invalid requested recording fps".into());}
-        Ok(Self{period:TICKS_PER_SECOND/i64::from(fps),first:None,last:None,seen:None,dropped:0})
+        Ok(Self{period:TICKS_PER_SECOND/i64::from(fps),first:None,last_media:None,seen:None,excluded:0,dropped:0})
     }
     pub(super) fn period(&self)->i64{self.period}
-    // Preserve actual source times, never fabricate frames or rewrite timing.
+    // QPC frame times use 100 ns units. A pause before the first accepted
+    // frame cannot be charged against a timeline that has not started.
+    pub(super) fn exclude_pause(&mut self,duration:std::time::Duration)->Result<(),String>{
+        if self.first.is_some(){
+            let ticks=i64::try_from(duration.as_nanos()/100).map_err(|_|"pause duration overflow")?;
+            self.excluded=self.excluded.checked_add(ticks).ok_or("pause duration overflow")?;
+        }
+        Ok(())
+    }
+    // Preserve real source intervals outside an explicit user pause.
     pub(super) fn offer(&mut self,qpc:i64)->Result<Option<i64>,String>{
         if qpc<0{return Err("invalid capture timestamp".into());}
         if self.seen.is_some_and(|seen|qpc<seen){return Err("capture time reversed".into());}
         self.seen=Some(qpc);
         let first=*self.first.get_or_insert(qpc);
-        let elapsed=qpc.checked_sub(first).ok_or("capture time overflow")?;
+        let elapsed=qpc.checked_sub(first).and_then(|v|v.checked_sub(self.excluded)).ok_or("capture time overflow")?;
         // At most one authentic source frame per nominal time slot. The
         // deadline is anchored to first capture, not the last accepted frame:
         // near-boundary source jitter must not accumulate long-term drift.
-        if let Some(last)=self.last {
-            let previous=last.checked_sub(first).ok_or("capture time overflow")?;
-            if elapsed/self.period<=previous/self.period {
+        if let Some(previous)=self.last_media {
+            if elapsed<0 || elapsed/self.period<=previous/self.period {
                 self.dropped=self.dropped.checked_add(1).ok_or("drop count overflow")?;
                 return Ok(None);
             }
         }
-        self.last=Some(qpc);
+        self.last_media=Some(elapsed);
         Ok(Some(elapsed))
     }
 }
@@ -152,6 +160,21 @@ mod tests {
         assert_eq!(c.offer(t+3*p+42).unwrap(),Some(3*p+42));
         assert!(c.offer(t).is_err());assert_eq!(c.dropped,1);
         assert!(FrameClock::new(0).is_err());
+    }
+    #[test]fn deliberate_pauses_only_are_removed_from_media_time(){
+        use std::time::Duration;
+        let mut c=FrameClock::new(30).unwrap();let t=70_000_000;let p=c.period();
+        c.exclude_pause(Duration::from_secs(1)).unwrap(); // before the first frame
+        assert_eq!(c.offer(t).unwrap(),Some(0));
+        assert_eq!(c.offer(t+p).unwrap(),Some(p));
+        c.exclude_pause(Duration::from_secs(2)).unwrap();
+        assert_eq!(c.offer(t+2*p).unwrap(),None); // stale early frame
+        assert_eq!(c.offer(t+20_000_000+2*p+92).unwrap(),Some(2*p+92));
+        c.exclude_pause(Duration::from_millis(500)).unwrap();
+        assert_eq!(c.offer(t+25_000_000+2*p+93).unwrap(),None); // same slot
+        assert_eq!(c.offer(t+25_000_000+7*p+57).unwrap(),Some(7*p+57)); // real source gap
+        assert_eq!(c.dropped,2);
+        assert!(c.offer(t+25_000_000+5*p).is_err()); // raw QPC still monotonic
     }
     #[test]fn jittered_source_retains_anchored_deadlines(){
         let mut c=FrameClock::new(15).unwrap();let t=90_000_000;let p=c.period();

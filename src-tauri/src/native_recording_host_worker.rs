@@ -19,18 +19,27 @@ pub(in crate::screenshot_ipc) struct Stats{
     pub thread:u32,pub width:usize,pub height:usize,
     pub source_width:usize,pub source_height:usize,
 }
-#[derive(Debug)]
+#[derive(Debug,Clone)]
 pub(in crate::screenshot_ipc) struct PublishedPath{
     pub name:String,pub path:Option<PathBuf>,
     // Rename happened; even if the exact gate's cleanup ACK fails, never
     // represent this as an uncommitted/cancelled file.
     pub cleanup_error:Option<String>,
 }
-#[derive(Debug)]
+#[derive(Debug,Clone)]
 pub(in crate::screenshot_ipc) enum HostReply{
     Started(Stats),Active(Stats),Finished(Stats,PublishedPath,u32),
     Cancelled(u64),Idle,Failed(u64,String),Shutdown,
     Preflight{width:usize,height:usize,supported:bool},
+}
+impl HostReply{
+    fn terminal_id(&self)->Option<u64>{
+        match self {
+            Self::Finished(s,_,_)=>Some(s.id),
+            Self::Failed(id,_)|Self::Cancelled(id)=>Some(*id),
+            _=>None,
+        }
+    }
 }
 pub(in crate::screenshot_ipc) struct StartTicket{reservation:Option<NativeReservation>}
 impl StartTicket{
@@ -73,7 +82,7 @@ impl Drop for Owner{fn drop(&mut self){let _=self.ack();}}
 
 struct Session{
     capture:Option<Capture>,writer:Option<encoder::Encoder>,owner:Owner,
-    clock:frames::FrameClock,stats:Stats,name:String,began:Instant,
+    clock:frames::FrameClock,stats:Stats,name:String,began:Instant,paused_at:Option<Instant>,
 }
 impl Session{
     fn start(reservation:NativeReservation,requested_name:String,fps:u32)->R<Self>{
@@ -105,11 +114,10 @@ impl Session{
         let id=owner.get().session_id();
         Ok(Self{capture:Some(capture),writer:Some(writer),owner,clock,name,
             stats:Stats{id,phase:Phase::Recording,accepted:0,last_qpc:0,dropped:0,
-                thread:unsafe{GetCurrentThreadId()},width,height,source_width,source_height},began:Instant::now()})
+                thread:unsafe{GetCurrentThreadId()},width,height,source_width,source_height},began:Instant::now(),paused_at:None})
     }
     fn tick(&mut self)->R<()>{
         self.owner.target()?;
-        if self.began.elapsed()>=LIMIT{return Err("原生录屏已达到时间限制。".into());}
         let Some(capture)=self.capture.as_ref() else{return Ok(())};
         if let Some(frame)=capture.frame()?{
             let sample=(||->R<_>{
@@ -138,16 +146,22 @@ impl Session{
     fn pause(&mut self)->R<Stats>{
         self.owner.target()?;
         if self.stats.phase!=Phase::Recording{return Err("当前未录屏。".into());}
+        self.paused_at=Some(Instant::now());
         self.capture.take(); // no WGC while paused
         self.stats.phase=Phase::Paused;Ok(self.stats.clone())
     }
     fn resume(&mut self)->R<Stats>{
         if self.stats.phase!=Phase::Paused{return Err("录屏未暂停。".into());}
+        // WGC timestamps and Instant are monotonic. Keep real capture jitter,
+        // but remove deliberate pauses from the exported media timeline.
+        let restart=Instant::now();
         let capture=Capture::start(self.owner.target()?)?;
         if (capture.size.Width as usize,capture.size.Height as usize)!=(self.stats.source_width,self.stats.source_height)||
            capture.encoded_size!=(self.stats.width,self.stats.height){
             return Err("录屏窗口尺寸已变化。".into());
         }
+        let paused=self.paused_at.take().ok_or("missing recording pause timestamp")?;
+        self.clock.exclude_pause(restart.duration_since(paused))?;
         self.capture=Some(capture);
         self.stats.phase=Phase::Recording;Ok(self.stats.clone())
     }
@@ -186,12 +200,20 @@ impl Session{
 }
 impl Drop for Session{fn drop(&mut self){let _=self.cleanup();}}
 
+// Auto-stop and a user stop share finalization, owner revalidation and atomic
+// no-replace publish. Keep just the terminal receipt: the renderer may poll
+// after the writer is gone or send a final action racing this transition.
+fn finish(session:Session)->HostReply{
+    let id=session.stats.id;
+    session.stop().unwrap_or_else(|e|HostReply::Failed(id,e))
+}
+
 fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
     let _apartment=match Apartment::start(){Ok(x)=>x,Err(e)=>{let _=started.send(Err(e));return;}};
     let _mf=match encoder::Mf::start(){Ok(x)=>x,Err(e)=>{let _=started.send(Err(e));return;}};
     if started.send(Ok(())).is_err(){return;}
     let mut active:Option<Session>=None;
-    let mut failed:Option<(u64,String)>=None;
+    let mut terminal:Option<HostReply>=None;
     while live.load(Ordering::Acquire){
         match rx.recv_timeout(POLL){
             Ok((command,reply))=>{
@@ -206,7 +228,7 @@ fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
                             }
                             let session=Session::start(ticket.take(),name,fps)?;
                             let stats=session.stats.clone();active=Some(session);
-                            failed=None;unclaimed_start=true;Ok(HostReply::Started(stats))
+                            terminal=None;unclaimed_start=true;Ok(HostReply::Started(stats))
                         }
                         HostCommand::Preflight(target)=>{
                             if active.is_some(){return Err("已有原生录屏。".into());}
@@ -216,14 +238,21 @@ fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
                             Ok(HostReply::Preflight{width,height,supported})
                         }
                         HostCommand::Status=>Ok(if let Some(s)=active.as_ref(){HostReply::Active(s.stats.clone())}
-                            else if let Some((id,e))=failed.as_ref(){HostReply::Failed(*id,e.clone())}else{HostReply::Idle}),
+                            else{terminal.clone().unwrap_or(HostReply::Idle)}),
                         HostCommand::Shutdown=>{
                             quit=true;
                             if let Some(mut session)=active.take(){session.cleanup()?;}
                             Ok(HostReply::Shutdown)
                         }
                         HostCommand::Pause(id)|HostCommand::Resume(id)|HostCommand::Stop(id)|HostCommand::Cancel(id)=>{
-                            if active.as_ref().map(|s|s.stats.id)!=Some(id){return Err("录屏会话已失效。".into());}
+                            if active.as_ref().map(|s|s.stats.id)!=Some(id){
+                                if active.is_none(){
+                                    if let Some(receipt)=terminal.as_ref().filter(|r|r.terminal_id()==Some(id)){
+                                        return Ok(receipt.clone());
+                                    }
+                                }
+                                return Err("录屏会话已失效。".into());
+                            }
                             match command{
                                 HostCommand::Pause(_)|HostCommand::Resume(_)=>{
                                     let outcome=if matches!(command,HostCommand::Pause(_)){active.as_mut().unwrap().pause()}else{active.as_mut().unwrap().resume()};
@@ -232,18 +261,21 @@ fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
                                         Err(e)=>{
                                             let cleanup=active.take().unwrap().cleanup();
                                             let reason=match cleanup{Ok(())=>e,Err(cleanup)=>format!("{e}; 录屏清理确认失败：{cleanup}")};
-                                            failed=Some((id,reason.clone()));
+                                            terminal=Some(HostReply::Failed(id,reason.clone()));
                                             Err(reason)
                                         }
                                     }
                                 },
-                                HostCommand::Stop(_)=>active.take().unwrap().stop(),
+                                HostCommand::Stop(_)=>Ok(finish(active.take().unwrap())),
                                 HostCommand::Cancel(_)=>active.take().unwrap().cancel(),
                                 _=>unreachable!(),
                             }
                         }
                     }
                 })();
+                if let Ok(receipt)=&result{
+                    if receipt.terminal_id().is_some(){terminal=Some(receipt.clone());}
+                }
                 if reply.send(result).is_err()&&unclaimed_start{active.take();}
                 if quit{break;}
             }
@@ -251,11 +283,15 @@ fn run(rx:Receiver<Request>,started:SyncSender<R<()>>,live:Arc<AtomicBool>){
             Err(RecvTimeoutError::Timeout)=>{}
         }
         if !live.load(Ordering::Acquire){break;}
-        if let Some(session)=active.as_mut(){
+        // This wall-time bound remains active while paused, leaving headroom
+        // to finalize before the independent private-stream age/size limits.
+        if active.as_ref().is_some_and(|s|s.began.elapsed()>=LIMIT){
+            terminal=Some(finish(active.take().unwrap()));
+        }else if let Some(session)=active.as_mut(){
             if let Err(e)=session.tick(){
                 let id=session.stats.id;
                 let cleanup=active.take().unwrap().cleanup();
-                failed=Some((id,match cleanup{Ok(())=>e,Err(cleanup)=>format!("{e}; 录屏清理确认失败：{cleanup}")}));
+                terminal=Some(HostReply::Failed(id,match cleanup{Ok(())=>e,Err(cleanup)=>format!("{e}; 录屏清理确认失败：{cleanup}")}));
             }
         }
     }
