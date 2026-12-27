@@ -3241,6 +3241,82 @@
         }
       }
     },
+    "pixel-theme": {
+      "unit": {
+        "kind": "theme-provider",
+        "units": [
+          "provider"
+        ],
+        "regions": [
+          {
+            "id": "theme",
+            "unit": "provider",
+            "variant": "theme",
+            "role": "theme-provider"
+          }
+        ],
+        "parity": [
+          "function"
+        ]
+      },
+      "geometry": [],
+      "services": {
+        "services": [
+          "theme"
+        ],
+        "migrations": []
+      },
+      "presentation": {
+        "surfaces": [],
+        "contributions": []
+      },
+      "state": {
+        "channels": [],
+        "roles": [],
+        "tabIndex": [],
+        "aria": [],
+        "keys": [],
+        "counts": {
+          "states": 0,
+          "roles": 0,
+          "a11y": 0,
+          "keyboard": 0,
+          "unmapped": 0
+        }
+      },
+      "structure": {
+        "buttons": [],
+        "inputs": [],
+        "selects": [],
+        "textareas": [],
+        "tables": [],
+        "dynamicElements": [],
+        "markers": {},
+        "checks": [],
+        "counts": {
+          "buttons": 0,
+          "inputs": 0,
+          "selects": 0,
+          "textareas": 0,
+          "checks": 0,
+          "tables": 0,
+          "dynamicElements": 0
+        }
+      },
+      "stateCensus": {
+        "states": [],
+        "roles": [],
+        "a11y": [],
+        "keyboard": [],
+        "counts": {
+          "states": 0,
+          "roles": 0,
+          "a11y": 0,
+          "keyboard": 0,
+          "unmapped": 0
+        }
+      }
+    },
     "pulse-analysis": {
       "unit": {
         "kind": "scientific-workbench",

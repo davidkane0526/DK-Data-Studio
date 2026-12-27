@@ -1191,6 +1191,25 @@
         "dynamicElements": 0
       }
     },
+    "pixel-theme": {
+      "buttons": [],
+      "inputs": [],
+      "selects": [],
+      "textareas": [],
+      "tables": [],
+      "dynamicElements": [],
+      "markers": {},
+      "checks": [],
+      "counts": {
+        "buttons": 0,
+        "inputs": 0,
+        "selects": 0,
+        "textareas": 0,
+        "checks": 0,
+        "tables": 0,
+        "dynamicElements": 0
+      }
+    },
     "pulse-analysis": {
       "buttons": [],
       "inputs": [],

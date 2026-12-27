@@ -97,6 +97,20 @@ const NATIVE_PLUGIN_STATE_BLUEPRINTS=Object.freeze({
       'unmapped': 0
     }
   },
+  'pixel-theme': {
+    'channels': [],
+    'roles': [],
+    'tabIndex': [],
+    'aria': [],
+    'keys': [],
+    'counts': {
+      'states': 0,
+      'roles': 0,
+      'a11y': 0,
+      'keyboard': 0,
+      'unmapped': 0
+    }
+  },
   'pulse-analysis': {
     'channels': [
       'checked',
