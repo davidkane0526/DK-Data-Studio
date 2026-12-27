@@ -3,7 +3,6 @@ const {state, disabled}=require('../context');
 const {definitionById, defaultPluginIcon, workspaceMeta}=require('../bootstrap');
 const {addCleanup}=require('../registry');
 const {renderActivityBar, sortContributions, sortButtons, refreshExportMenuPresentation, refreshToolMenuPresentation, refreshActivityVisibility, chooseFallbackActivity}=require('../activity/shell');
-const {closeCommandMenu}=require('../shortcuts/menu');
 const {eventOn}=require('../events/history');
 const {runCommand, registerContribution}=require('../commands/toolbar');
 const {registerTypedContribution}=require('./typed');
@@ -162,7 +161,6 @@ const {pluginHostView}=require('../host-facade');
       menuHost.addEventListener('dkds:menu-will-open',()=>refreshMenuAvailability(menu));
     }
     ensureMenuAvailabilityEvents();
-    button.addEventListener('click',()=>closeCommandMenu(button.closest('.command-menu')));
     queueMicrotask(()=>refreshMenuAvailability(menu));
     addCleanup(pluginId,()=>queueMicrotask(()=>{refreshExportMenuPresentation();refreshToolMenuPresentation();}));
     return button;

@@ -1,3 +1,7 @@
+# 3.72.116
+
+- Dismiss the originating command menu when a cold-loaded action owns its native click. The Automation Test page no longer opens under the previous menu; disabled actions and intentionally reopened menus are left alone.
+
 # 3.72.115
 
 - Keep keyboard focus inside the active dialog; Save As and Cancel now honor the selected action, and Escape restores focus. Native file actions keep their trusted click.
