@@ -65,6 +65,11 @@
   justify-content:space-between;
 }
 .analysis-page-header>div:first-child{flex:1 1 auto;}
+/* Host-owned flat page actions use the PageHeader compact-button metrics, not
+   the dedicated plugin/surface toolbar. Let device density own the peer gap
+   and preserve a larger native touch target whenever the platform supplies one. */
+.dkds-host-page-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--plugin-action-gap,6px)}
+.analysis-page-header>button,.analysis-page-header>.dkds-host-page-actions>button{min-height:max(var(--ui-control-h,34px),var(--dkds-generic-button-min-height,0px));padding:5px 11px;}
 .analysis-page-header>.dkds-plugin-header-actions{
   flex:0 1 auto;
   min-width:0;

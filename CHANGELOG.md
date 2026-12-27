@@ -1,3 +1,8 @@
+# 3.72.118
+
+- Use the same Core PageHeader geometry for actions on Plugin Manager and Automation Test. Compact, default and spacious density now apply the same peer spacing and button hit-area padding on both pages.
+- Keep all eight Plugin Manager metric values on the same baseline, including the card with the refresh button and cards that wrap onto a second row.
+
 # 3.72.117
 
 - Accept the first click or keyboard activation of a title-bar menu during startup. Only the menu opens once the shell is ready; cancelling or selecting another menu works without replaying file, device or other commands.
