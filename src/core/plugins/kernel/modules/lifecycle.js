@@ -70,6 +70,10 @@ function configure(next){deps=next;return module.exports;}
     }
     disabled.delete(manifest.id);
     const baseCleanupCount=(cleanupByPlugin.get(manifest.id)||[]).length;
+    const metrics=globalThis.__DKDSFactoryProbe,prior=metrics?.current;
+    if(metrics)metrics.current=manifest.id;
+    let factoryTick=performance.now();
+    const measured=stage=>{const now=performance.now();metrics?.add(stage,now-factoryTick,manifest.id);factoryTick=now;};
     try {
       const route=require('./route-only');
       if(route.requested(definition,state.host)){
@@ -100,8 +104,10 @@ function configure(next){deps=next;return module.exports;}
         eventEmit('plugin:activated',{id:manifest.id,manifest});eventEmit('plugin:state-changed',{id:manifest.id,reason:'activated'});
         return null;
       }
+      measured('phase-prepare');
       const api = deps.pluginApi.createApi(definition);
       window.DKDSPluginContract?.assertApi?.(api,manifest);
+      measured('phase-api');
       // Project the already-loaded project data into the Core Entity graph before
       // plugin activation. Plugins can therefore bind views to canonical artifact
       // IDs immediately instead of rebuilding identity maps during mount.
@@ -109,7 +115,9 @@ function configure(next){deps=next;return module.exports;}
       catch (err) { console.warn(`[DKDS entity bootstrap:${manifest.id}]`,err); }}
       // A hot presentation-only activation cannot use project/task/data services.
       const limited=presentationOnly&&manifest.pluginType==='theme'?Object.freeze({ui:Object.freeze({theme:Object.freeze({contractVersion:api.ui.theme.contractVersion,supports:api.ui.theme.supports,register:api.ui.theme.register})})}):Object.freeze({apiVersion:api.apiVersion,manifest:api.manifest,runtime:Object.freeze({appVersion:api.runtime?.appVersion,isAuxiliaryWindow:api.runtime?.isAuxiliaryWindow,isWebClient:api.runtime?.isWebClient}),...((manifest.requiresCore||[]).includes('status')?{status:api.status}:{})});
+      measured('phase-artifacts');
       const instance = await definition.activate(presentationOnly?limited:api);
+      measured('phase-factory');
       active.set(manifest.id, { manifest, instance: instance || null,baseCleanupCount });
       if (restoreCurrentProject) {
         const tab = state.host?.getActiveProjectTab?.();
@@ -126,9 +134,11 @@ function configure(next){deps=next;return module.exports;}
           }catch(err){console.warn('[DKDS deferred plugin baseline]',err);}
         }
       }
+      measured('phase-project-restore');
       noteActivation(definition);
       eventEmit('plugin:activated', { id: manifest.id, manifest });
       eventEmit('plugin:state-changed', { id:manifest.id, reason:'activated' });
+      measured('phase-publish-events');
       return instance || null;
     } catch (err) {
       // Roll back partial registrations so a later Retry/Reload starts cleanly.
@@ -142,7 +152,7 @@ function configure(next){deps=next;return module.exports;}
       state.host?.setStatus?.(`插件 ${manifest.name || manifest.id} 加载失败：${err.message}`);
       eventEmit('plugin:state-changed', { id:manifest.id, reason:'error', error:err.message });
       return null;
-    }
+    }finally{if(metrics)metrics.current=prior;}
   }
 
   async function deactivateInternal(id, { captureProject=true,strict=false }={}) {

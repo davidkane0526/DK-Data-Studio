@@ -17,12 +17,14 @@ const {pluginHostView}=require('../host-facade');
   }
 
   function renderActivityBar() {
+    const started=performance.now();
     const rendered=state.host?.renderActivityNavigation?.({reason:'activity-registry'})||false;
     if(rendered){
       sortButtons(document.querySelector('#pluginToolsMenu'));
       refreshToolMenuPresentation();
       queueMicrotask(reflowActivities);
     }
+    globalThis.__DKDSFactoryProbe?.add('activity-navigation-render',performance.now()-started);
     return rendered;
   }
 
@@ -73,6 +75,7 @@ const {pluginHostView}=require('../host-facade');
   }
 
   function refreshActivityVisibility() {
+    const started=performance.now();
     const id=state.activeActivityId;
     document.querySelectorAll('[data-plugin-activity]').forEach(el=>{
       const own=el.dataset.pluginActivity||'';
@@ -91,6 +94,7 @@ const {pluginHostView}=require('../host-facade');
     refreshExportMenuPresentation();
     refreshToolMenuPresentation();
     eventEmit('activity:changed',{id,activity:active});
+    globalThis.__DKDSFactoryProbe?.add('global-activity-visibility',performance.now()-started);
   }
 
   async function setActiveActivity(id,{invoke=true,forceEmbedded=false,automaticPulse,automaticExternal}={}) {

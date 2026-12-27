@@ -739,7 +739,60 @@
         if(decorated!==false||![documentMs,firstShownMs,workspaceMs].every(Number.isSafeInteger)||
           documentMs<0||firstShownMs<documentMs||workspaceMs<firstShownMs)
           throw Error('Missing or out-of-order native startup milestones');
-        await invoke('top_fixture_report',{passed:true,message:'DKDS_STARTUP '+JSON.stringify({documentMs,firstShownMs,workspaceMs})});
+        const deadline=performance.now()+20000;
+        while(window.DKDSPlugins.startupState()?.deferredPending!==false&&performance.now()<deadline)await pause(50);
+        const marks=window.__DKDSDeferredProofMarks;
+        if(!Array.isArray(marks)||!marks.some(row=>row.stage==='deferred-complete')||window.DKDSPlugins.startupState()?.catalogMissing?.length)
+          throw Error('Missing completed actual deferred catalog evidence');
+        const metrics=window.__DKDSFactoryProbe?.snapshot?.()||[];
+        const selected=new Set(['builtin.pulse-analysis','builtin.ter-analysis','com.dkds.transfer-vth-lab','com.dkds.tools.pulse-sampler']);
+        const breakdown=metrics.filter(row=>selected.has(row.id));
+        if(!breakdown.some(row=>row.stage==='phase-factory'))throw Error('No actual activation trace');
+        // Measure only initial startup above, then exercise common Core menu
+        // and TOP behavior on the same real renderer and synthetic data.
+        const tools=document.querySelector('#toolsMenuBtn'),capture=document.getElementById('screen-capture-tool');
+        if(!tools||tools.disabled||!capture||capture.hidden)throw Error('Tools registration/availability missing');
+        tools.click();
+        if(document.querySelector('#pluginToolsMenu').classList.contains('hidden'))throw Error('Real tools menu did not open');
+        tools.click();
+        const ws=window.DKDSPlugins.workspace,previous=ws.super()?.pluginId,pulse='builtin.pulse-analysis';
+        const exp=document.getElementById('pulse-export-raw-csv');
+        if(!exp||!exp.classList.contains('plugin-activity-hidden')||!previous||previous===pulse)throw Error('Inactive scoped export is not hidden');
+        const navWitness=()=>{
+          const snapshot=window.DKDSPresentation.present('desktop'),all=[...snapshot.navigation.primary,...snapshot.navigation.secondary,...snapshot.navigation.tools];
+          const entries=[];
+          for(const item of all){
+            const selector=`[data-activity-id="${CSS.escape(item.activityId)}"]`;
+            const nodes=[...document.querySelectorAll('#primaryActivityBar '+selector+',#activityBar '+selector+',#activityMoreMenu '+selector+',#pluginToolsMenu '+selector+',#contextOverflowMenu '+selector)];
+            if(!nodes.length||!nodes.every(node=>node.tagName==='BUTTON'&&node.getAttribute('aria-label')===item.label))throw Error('Missing or inaccessible navigation '+item.activityId);
+            entries.push([item.activityId,item.label,item.slot,item.activation,nodes.length]);
+          }
+          for(const id of selected){const contract=window.DKDSPlugins.workspace.top().find(row=>row.pluginId===id);if(!contract||!all.some(row=>row.activityId===contract.activity))throw Error('Mature TOP navigation missing '+id);}
+          return entries;
+        };
+        const navigation=navWitness();
+        await ws.setSuper(pulse);
+        const activeId=window.DKDSPlugins.activities.active();
+        const activeButtons=[...document.querySelectorAll(`button[data-activity-id="${CSS.escape(activeId)}"]`)];
+        const activeButton=activeButtons.find(button=>button.getAttribute('aria-pressed')==='true'&&button.getClientRects().length);
+        if(!activeButton||activeButton.disabled)throw Error('Mature SUPER has no accessible navigation button');
+        activeButton.focus({preventScroll:true});if(document.activeElement!==activeButton)throw Error('SUPER keyboard focus lost');
+        activeButton.click();await pause(100);if(window.DKDSPlugins.activities.active()!==activeId)throw Error('Actual Core navigation click failed');
+        const activatedNavigation=navWitness();
+        const actualRoot=document.querySelector('#pulseAnalysisPage .dkds-plugin-workbench-root');
+        if(!actualRoot||exp.classList.contains('plugin-activity-hidden')||!document.querySelector('#pulseReadPlot'))throw Error('Pulse SUPER or scoped menu activation failed');
+        const artifact=window.DKDSData.createTable({id:'qa-menu-pulse-source',name:'QA synthetic pulse',semanticType:'science.pulse.trace',
+          metadata:{synthetic:true,dataAssignments:[pulse]},columns:[{key:'time',name:'time',values:[0,1,2]},{key:'current',name:'current',values:[1,2,3]}]});
+        const kernel=(id,args)=>window.DKDSKernel.call(id,args,{source:'view'});
+        await kernel('data.artifacts.upsert',{artifact});
+        const sourceDeadline=performance.now()+4000;
+        while(!document.querySelector('#pulseFileList .pulse-batch-file-item')&&performance.now()<sourceDeadline)await pause(30);
+        if(!document.querySelector('#pulseFileList .pulse-batch-file-item'))throw Error('Pulse domain source refresh missing');
+        const stored=await kernel('data.artifacts.get',{id:artifact.id});
+        if(stored?.rowCount!==3||String(stored.columns.find(c=>c.key==='current')?.values)!=='1,2,3')throw Error('Synthetic data changed');
+        await ws.setSuper(previous);
+        if(!exp.classList.contains('plugin-activity-hidden'))throw Error('Returning to original SUPER left a scoped export visible');
+        await invoke('top_fixture_report',{passed:true,message:'DKDS_TOP_NAVIGATION_PROOF '+JSON.stringify({documentMs,firstShownMs,workspaceMs,marks,breakdown,navigation,activatedNavigation,toolsOpened:true,pulseSuper:true,sourcePreserved:true,previousSuperRestored:true,focusAndClick:true})});
         return;
       }
       if(phase==='status-profile-apply'||phase==='status-profile-reopen'){

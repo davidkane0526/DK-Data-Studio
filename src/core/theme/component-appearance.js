@@ -61,7 +61,8 @@
     }
     return out;
   }
-  function themeResolved(target,id,variant){
+  function themeResolved(target,id,variant){const t=performance.now();try{return themeResolvedMeasured(target,id,variant);}finally{globalThis.__DKDSFactoryProbe?.add('theme-resolve',performance.now()-t);}}
+  function themeResolvedMeasured(target,id,variant){
     const profile=globalThis.DKDSTheme?.previewForElement?.(target)||globalThis.DKDSTheme?.preview?.()||{},context=contextFor(target),role=roleFor(target),materialContext=materialContextFor(target),appearance=profile.appearance||{};
     const baseRow=ThemeContract.resolveComponentAppearance?.(appearance,id,{context,role,variant:'',materialContext})||{};
     const row=ThemeContract.resolveComponentAppearance?.(appearance,id,{context,role,variant,materialContext})||baseRow;
@@ -199,7 +200,8 @@
     if(paint.length)setData(target,'dkdsComponentStatePaint',paint.join(' '));else clearData(target,'dkdsComponentStatePaint');
     if(depth.length)setData(target,'dkdsComponentDepthStates',depth.join(' '));else clearData(target,'dkdsComponentDepthStates');
   }
-  function applyElement(target){
+  function applyElement(target){const t=performance.now();try{return applyElementMeasured(target);}finally{globalThis.__DKDSFactoryProbe?.add('component-appearance-element',performance.now()-t);}}
+  function applyElementMeasured(target){
     const match=Semantic.resolveComponent(target);if(!match||match.target!==target){if(appliedTokens.has(target))reconcileElementVars(target,new Map());clearData(target,'dkdsTreeRowAppearance');clearData(target,'dkdsComponentAppearanceMode');clearChromeMarkers(target);return false;}
     const id=match.id,variant=Semantic.variantOf(target,id),resolved=themeResolved(target,id,variant),desired=new Map();
     for(const slot of SLOT_KEYS){const value=resolved.baseRow?.[slot];if(value!==undefined&&value!=='')desired.set(cssVar(id,slot),String(value));}
