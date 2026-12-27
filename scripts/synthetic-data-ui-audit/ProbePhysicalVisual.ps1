@@ -110,6 +110,7 @@ public static class SignedPhysical {
  public static void Click(IntPtr h,uint pid,int x,int y){Require(Hit(h,pid,x,y),"UIA control is not inside unobstructed exact host client");Require(SetCursorPos(x,y)&&Hit(h,pid,x,y),"UIA screen location changed");mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);}
  public static void RightClick(IntPtr h,uint pid,int x,int y){Require(Hit(h,pid,x,y),"Exact right-click target unavailable");Require(SetCursorPos(x,y)&&Hit(h,pid,x,y),"Exact right-click position moved");mouse_event(8,0,0,0,UIntPtr.Zero);mouse_event(16,0,0,0,UIntPtr.Zero);}
  public static void Escape(IntPtr h,uint pid){Require(Owned(h,pid)&&GetForegroundWindow()==h,"Exact foreground owner needed");keybd_event(27,0,0,UIntPtr.Zero);keybd_event(27,0,2,UIntPtr.Zero);}
+ public static void Wheel(IntPtr h,uint pid,int x,int y,int delta){Require(Hit(h,pid,x,y)&&delta<0,"Exact scroll target unavailable");Require(SetCursorPos(x,y)&&Hit(h,pid,x,y),"Exact scroll position changed");mouse_event(0x800,0,0,unchecked((uint)delta),UIntPtr.Zero);}
  public static bool ClearClient(IntPtr h,uint pid,int[] g){var now=Geometry(h,pid);for(int i=0;i<5;i++)if(now[i]!=g[i])return false;int x=g[0],y=g[1],w=g[2],t=g[3];for(int i=0;i<=4;i++)for(int j=0;j<=4;j++)if(!Hit(h,pid,x+Math.Max(12,Math.Min(w-13,w*i/4)),y+Math.Max(12,Math.Min(t-13,t*j/4))))return false;return true;}
 }
 '@
@@ -385,7 +386,26 @@ try{
  do{$front=[SignedPhysical]::Foreground();if($front -ne $root -and [SignedPhysical]::Owned($front,$pidValue) -and [SignedPhysical]::Title($front).Contains('数据中心')){$child=$front;break};if($front -eq $root){$rows=Read-Items $root;if((Label-Rows $rows 'dataCenterTitle').Count -gt 0){$child=$root;break}};Start-Sleep -Milliseconds 160}while([DateTime]::UtcNow -lt $deadline)
  if($child -eq [IntPtr]::Zero){throw 'Data Center actual opened view unavailable'}
  $cg=[SignedPhysical]::Fit($child,$pidValue,$target[0],$target[1],$true);$ct=@([int]$cg[2],[int]$cg[3]);Capture $child 'synthetic-data-center-before-selection' $ct
- Attempt 'synthetic-selection' {Click-SyntheticArtifact $child;Capture $child 'synthetic-data-center-selected' $ct}
+ Attempt 'synthetic-plot-scroll' {
+  $rows=Read-Items $child
+  $x=@($rows|Where-Object {$_.name -ceq '↕ audit_x (V)' -and $_.type -eq 'ControlType.DataItem'})
+  $y=@($rows|Where-Object {$_.name -ceq '↕ audit_y (A)' -and $_.type -eq 'ControlType.DataItem'})
+  $file=@($rows|Where-Object {$_.name -ceq 'DKDS-Synthetic-Control-Audit' -and $_.type -eq 'ControlType.ListItem'})
+  if($x.Count -ne 1 -or $y.Count -ne 1 -or $file.Count -ne 1){throw 'Exact synthetic data table not already selected'}
+  $header=@($rows|Where-Object {$_.name -ceq '通用图形预览' -and $_.type -eq 'ControlType.Text'})
+  if($header.Count -ne 1){throw 'Exact observed chart heading unavailable'}
+  $node=$header[0].element;$walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker;$scroll=$null
+  for($n=0;$n -lt 12 -and $node;$n++){
+   $candidate=$null
+   if($node.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern,[ref]$candidate) -and $candidate.Current.VerticallyScrollable){$scroll=$candidate;break}
+   $node=$walker.GetParent($node)
+  }
+  if($scroll){$scroll.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,[System.Windows.Automation.ScrollAmount]::LargeIncrement)}
+  else{$g=[SignedPhysical]::Geometry($child,$pidValue);[SignedPhysical]::Wheel($child,$pidValue,$g[0]+$g[2]-14,$g[1]+[int]($g[3]*0.72),-600)}
+  Start-Sleep -Milliseconds 500
+  Capture $child 'synthetic-data-center-plot' $ct
+  Write-Host 'PASS exact auto-selected synthetic table and actual right-pane scroll toward chart (inspect screenshot for populated graph)'
+ }
  Save-Audit
  Write-Host 'PASS ordinary actual local synthetic CSV import route and Data Center observation; no 4200 run or instrument. Selected preview explicitly evidenced only if captured.'
 }finally{[SignedPhysical]::RestoreDpi($old)}
