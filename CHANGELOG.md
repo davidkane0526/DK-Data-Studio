@@ -1,3 +1,7 @@
+# 3.72.114
+
+- Ship the complete Pixel theme with the SDK provider, presentation and state blueprints. The previous Windows candidate did not publish.
+
 # 3.72.113
 
 - Add Pixel, an opt-in light theme with pink keycaps, mint tree rows, and cream secondary actions. Align selected tree rows with their siblings. Existing theme selections, scientific palettes, and dark-mode colors are unchanged.
