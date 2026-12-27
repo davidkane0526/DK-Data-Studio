@@ -34,7 +34,7 @@ jobs:
           name: exact-electron-signature
           path: signature-evidence
       - shell: pwsh
-        run: ./scripts/windows-host-ab/Measure-InstalledHosts.ps1 -SignatureReceipt signature-evidence/signed-electron.json
+        run: ./scripts/windows-host-ab/Measure-InstalledHosts.ps1 -SignatureReceipt signature-evidence/signed-electron.json -TraceTauri
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$SignatureReceipt)
+param([Parameter(Mandatory)][string]$SignatureReceipt,[switch]$TraceTauri)
 $ErrorActionPreference='Stop'
 trap { Write-Host $_.ScriptStackTrace; throw }
 if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'davidkane0526/DK-Data-Studio' -or $env:GITHUB_REF -cne 'refs/heads/proof/installed-et-matched' -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0){throw 'Dedicated interactive hosted proof only'}
@@ -128,7 +128,10 @@ function Sample([string]$kind,[int]$index){
             if(Test-Path -LiteralPath $profile){Move-Item -LiteralPath $profile -Destination (Join-Path $scratch ('prior-benchmark-tauri-'+[guid]::NewGuid()))}
         }
         $since=[DateTime]::UtcNow.AddSeconds(-1);$clock=[Diagnostics.Stopwatch]::StartNew()
-        $child=if($kind -eq 'electron'){Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList "--user-data-dir=$browser" -PassThru}else{Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru}
+        $child=if($kind -eq 'electron'){Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList "--user-data-dir=$browser" -PassThru}else{
+            if($TraceTauri){Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList '--diagnose-startup' -PassThru}
+            else{Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru}
+        }
         $hwnd=[IntPtr]::Zero;$firstVisible=$null;$interactive=$null;$clicked=$null;$attempts=0
         while($clock.Elapsed.TotalSeconds -lt 75){
             $child.Refresh();if($child.HasExited){throw "$kind exited before usable workspace"}
@@ -152,11 +155,26 @@ function Sample([string]$kind,[int]$index){
         for($n=0;$n -lt 3;$n++){$related=@(Scope-Tree $child.Id $since $browser $exe $known);$memory+=Snapshot $related;Start-Sleep -Milliseconds 1000}
         if($memory.Count -ne 3 -or @($memory|Where-Object {$_.Processes -lt 2}).Count){throw 'Incomplete multi-process memory accounting'}
         $median=($memory|Sort-Object WorkingSetBytes)[1]
+        if($TraceTauri -and $kind -eq 'tauri'){
+            $trace=Join-Path $env:TEMP ("dkds-startup-"+$child.Id+".tsv")
+            if(!(Test-Path -LiteralPath $trace -PathType Leaf)){throw 'Expected exact native startup trace missing'}
+            $native=@{};$web=@{}
+            $nativeNames=@('rust-entry','before-tauri-run','host-setup','entry-navigation','custom-frame-shown','fallback-frame-shown','workspace-ready','native-cover-shown','native-cover-cleared','tauri-builder-returned')
+            $webNames=@('web-js-entry','web-builtin-start','web-builtin-end','web-external-start','web-external-end','web-critical-activation-end','web-super-selection-end','web-activation-end','web-snapshot-end','web-project-mounted','web-first-render-start','web-first-render-end','web-workspace-ready')
+            foreach($rowText in Get-Content -LiteralPath $trace){
+                $f=$rowText -split "`t"
+                if($f.Count -ne 3 -or $f[1] -notmatch '^\d+$'){continue}
+                if($f[0] -in $nativeNames){$native[$f[0]]=[long]$f[1]}
+                elseif($f[0] -in $webNames){$web[$f[0]]=[long]$f[1]}
+            }
+            if(!$native.ContainsKey('workspace-ready') -or !$web.ContainsKey('web-workspace-ready') -or !$web.ContainsKey('web-js-entry')){throw 'Startup trace phases incomplete'}
+            Write-Host ("SIGNED TAURI STARTUP PHASES: "+([pscustomobject]@{sample=$index;nativeProcessRelativeMs=$native;rendererDocumentRelativeMs=$web;interactiveMs=$interactive}|ConvertTo-Json -Depth 6 -Compress))
+        }
         if(!$child.CloseMainWindow() -or !$child.WaitForExit(15000) -or $child.ExitCode -ne 0){throw 'Normal close failed'}
         $cleanup=[Diagnostics.Stopwatch]::StartNew();$empty=0
         do{$remain=@(Scope-Tree $child.Id $since $browser $exe $known);if(!$remain.Count){$empty++}else{$empty=0};if($empty -lt 2){Start-Sleep -Milliseconds 300}}while($empty -lt 2 -and $cleanup.Elapsed.TotalSeconds -lt 45)
         if($empty -lt 2){throw 'Benchmark app descendants remained after normal close'}
-        $row=[pscustomobject]@{sample=$index;host=$kind;version=$pins[$kind].version;visibleMs=$firstVisible;interactiveMs=$interactive;nativeClicks=$attempts;workingSetMiB=[math]::Round($median.WorkingSetBytes/1MB,1);privateCommitMiB=[math]::Round($median.PrivateCommitBytes/1MB,1);processes=$median.Processes;normalClose=true;profile='new';image="$env:ImageOS/$env:ImageVersion"}
+        $row=[pscustomobject]@{sample=$index;host=$kind;version=$pins[$kind].version;visibleMs=$firstVisible;interactiveMs=$interactive;nativeClicks=$attempts;workingSetMiB=[math]::Round($median.WorkingSetBytes/1MB,1);privateCommitMiB=[math]::Round($median.PrivateCommitBytes/1MB,1);processes=$median.Processes;normalClose=$true;profile='new';image="$env:ImageOS/$env:ImageVersion"}
         Write-Host ("SIGNED HOST MATCHED: "+($row|ConvertTo-Json -Compress));return $row
     }finally{
         if($child){if(!$child.HasExited){$child.Kill($true)};$child.Dispose()}
