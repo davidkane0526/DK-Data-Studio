@@ -42,9 +42,11 @@
     const filePanel=units.panel.create(controls,{tagName:'aside',variant:'plain',header:false,className:'pulse-card pulse-file-manager-card dkds-surface'});
     units.header.create(filePanel.element,{tagName:'div',kind:'panel',variant:'panel',className:'pulse-card-heading pulse-file-manager-heading',stacked:true,titleTag:'h3',titleClassName:false,titleWrapperClassName:'dkds-surface-heading-stack',title:'脉冲数据文件',actions:false});
     const fileToolbar=units.layout.create(filePanel.element,{variant:'file-toolbar',className:'pulse-file-toolbar dkds-toolbar'});
-    directAction(units,fileToolbar,{id:'pulseCheckAllBtn',label:'全选'});
-    directAction(units,fileToolbar,{id:'pulseUncheckAllBtn',label:'全不选'});
-    directAction(units,fileToolbar,{id:'pulseRemoveFilesBtn',label:'从脉冲分析移除'});
+    const fileActions=[{id:'pulseCheckAllBtn',label:'全选'},{id:'pulseUncheckAllBtn',label:'全不选'},{id:'pulseRemoveFilesBtn',label:'从脉冲分析移除'}];
+    // Keep the accepted group insets; the Core content-row measures real labels
+    // in the active language/theme and only reflows when their minima cannot fit.
+    const actionRow=units.layout.create(fileToolbar,{variant:'content-row',className:'pulse-file-actions',widthPolicy:{gap:7,rowGap:7,overflow:'reflow',stages:[2],items:fileActions.map(({id})=>({key:id,min:'content',preferred:'content',max:'none',grow:1}))}});
+    for(const action of fileActions)directAction(units,actionRow,action);
     const fileList=units.list.create(filePanel.element,{tagName:'div',variant:'plain',className:'pulse-file-list'}).element;setId(fileList,'pulseFileList');
     textNode(dom,fileList,{className:'pulse-file-empty',text:'尚未添加脉冲数据文件'});
     const fileSummary=units.note.create(filePanel.element,{tagName:'div',variant:'meta',className:'pulse-file-summary',text:'0 个文件'});setId(fileSummary,'pulseBatchFileSummary');

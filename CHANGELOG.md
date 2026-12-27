@@ -1,3 +1,10 @@
+# 3.72.120
+
+- Coalesce natural ContentRow width measurements after interface language translation and on real text changes, at the same host width.
+- Pulse Analysis 2.12.17 keeps the existing file toolbar padding and uses the shared content-width reflow layout so longer translated labels remain readable.
+- Align peer context-menu labels and icon slots without indenting iconless select lists. Escape closes the active menu before background shortcuts, preserving focus and status-bar editing behavior.
+- Coalesce repeated command menu and TOP navigation registration work without deferring required controls or changing their actions.
+
 # 3.72.119
 
 - Apply the shared mobile touch target to contextual menu and select-popup rows, including long scrolling lists. Preserve the established compact desktop geometry even on touch-capable Windows hardware.

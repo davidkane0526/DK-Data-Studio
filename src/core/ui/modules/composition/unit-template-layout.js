@@ -228,17 +228,21 @@ class LayoutUnitRuntime extends FoundationUnitRuntime {
     apply(true);
     let ro=null;
     if(globalThis.ResizeObserver){ro=new ResizeObserver(()=>apply());for(const row of new Set([node,measure(),parent].filter(row=>row&&row.nodeType===1)))ro.observe(row);}
-    // Fonts, language and theme change natural widths without a resize.
-    const refresh=()=>apply(true);
+    // Language owners are notified before the shared translator writes real
+    // text. Coalesce natural-width measurement until that text is present.
+    // This is one existing observer per content-row, not document-wide watching.
+    let queued=false,disposed=false,mo=null;
+    const soon=()=>{if(queued||disposed)return;queued=true;(globalThis.requestAnimationFrame||setTimeout)(()=>{queued=false;if(!disposed&&node.isConnected)apply(true);});};
+    const refresh=()=>needsNatural?soon():apply(true);
     const events=['dkds:theme-changed'];
     for(const name of events)globalThis.addEventListener?.(name,refresh);
-    const stopLanguage=globalThis.DKDSLanguage?.subscribe?.(()=>refresh());
+    const stopLanguage=globalThis.DKDSLanguage?.subscribe?.(refresh);
     globalThis.document?.fonts?.addEventListener?.('loadingdone',refresh);
-    // Children added after create, and content-sized children being edited, change natural widths too.
-    let queued=false,mo=null;const soon=()=>{if(queued)return;queued=true;(globalThis.requestAnimationFrame||setTimeout)(()=>{queued=false;if(node.isConnected)apply(true);});};
-    if(globalThis.MutationObserver){mo=new MutationObserver(soon);mo.observe(node,{childList:true});}
+    // Natural labels may change as an existing text node, without a new child
+    // or a viewport resize. Do not watch descendant text for fixed-width rows.
+    if(globalThis.MutationObserver){mo=new MutationObserver(soon);mo.observe(node,needsNatural?{childList:true,subtree:true,characterData:true}:{childList:true});}
     if(needsNatural){node.addEventListener('input',soon);node.addEventListener('change',soon);}
-    this.scope.track(()=>{try{ro?.disconnect?.();}catch{}try{mo?.disconnect?.();}catch{}node.removeEventListener('input',soon);node.removeEventListener('change',soon);release?.();releaseDensity?.();try{stopLanguage?.();}catch{}for(const name of events)globalThis.removeEventListener?.(name,refresh);globalThis.document?.fonts?.removeEventListener?.('loadingdone',refresh);for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitContentWidth;});
+    this.scope.track(()=>{disposed=true;try{ro?.disconnect?.();}catch{}try{mo?.disconnect?.();}catch{}node.removeEventListener('input',soon);node.removeEventListener('change',soon);release?.();releaseDensity?.();try{stopLanguage?.();}catch{}for(const name of events)globalThis.removeEventListener?.(name,refresh);globalThis.document?.fonts?.removeEventListener?.('loadingdone',refresh);for(const property of ALL_PROPERTIES)remove(node,property);delete node.__dkdsUnitLayoutReflow;delete node.dataset.dkdsUnitContentWidth;});
     return node;
   }
   createLayout(host,spec={}){

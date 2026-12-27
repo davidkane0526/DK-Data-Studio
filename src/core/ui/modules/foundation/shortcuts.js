@@ -1,4 +1,5 @@
 'use strict';
+const {handleTopContextMenuEscape}=require('../interaction/transient-registry');
 
 
   const VERSION = '7.1.0';
@@ -91,6 +92,7 @@
     }
     removeOwner(owner){this.rows=this.rows.filter(row=>row.owner!==owner);}
     handle(event){
+      if(handleTopContextMenuEscape(event))return;
       if(!event||event.defaultPrevented||(event.target?.closest?.('.dkds-settings-overlay[data-dkds-profile]')||event.target?.closest?.('[data-dkds-status-editor]')||event.target?.closest?.('[data-dkds-modal-keyboard]')))return;
       const active=String(hostState.activity?.()||'');
       const chord=eventChord(event);

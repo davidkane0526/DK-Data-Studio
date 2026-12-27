@@ -33,6 +33,8 @@ module.exports = {
     { "file": "tests/test-disclosure-native-marker.js", "args": [] },
     { "file": "tests/test-shared-host-page-header-rhythm.js", "args": [] },
     { "file": "tests/test-shared-context-menu-touch-target.js", "args": [] },
+    { "file": "tests/test-context-menu-slot-keyboard.js", "args": [] },
+    { "file": "tests/test-content-row-live-language.js", "args": [] },
     { "file": "tests/test-layout-alignment-mount.js", "args": [] },
     { "file": "tests/test-host-control-conformance.js", "args": [] },
     { "file": "tests/test-host-surface-control-names.js", "args": [] },
@@ -785,6 +787,8 @@ module.exports = {
       "file": "tests/test-active-activity-contribution-scope.js",
       "args": []
     },
+    { "file": "tests/core-menu-registration-coalescing.test.cjs", "args": [] },
+    { "file": "tests/core-top-navigation-registration.test.cjs", "args": [] },
     {
       "file": "tests/test-external-top-task-materialization-parity.js",
       "args": []
@@ -2428,6 +2432,8 @@ module.exports = {
     { "file": "tests/test-disclosure-native-marker.js", "args": [] },
     { "file": "tests/test-shared-host-page-header-rhythm.js", "args": [] },
     { "file": "tests/test-shared-context-menu-touch-target.js", "args": [] },
+    { "file": "tests/test-context-menu-slot-keyboard.js", "args": [] },
+    { "file": "tests/test-content-row-live-language.js", "args": [] },
     { "file": "tests/test-layout-alignment-mount.js", "args": [] },
     { "file": "tests/test-host-control-conformance.js", "args": [] },
     { "file": "tests/test-host-surface-control-names.js", "args": [] },
@@ -3023,6 +3029,8 @@ module.exports = {
       "file": "tests/test-active-activity-contribution-scope.js",
       "args": []
     },
+    { "file": "tests/core-menu-registration-coalescing.test.cjs", "args": [] },
+    { "file": "tests/core-top-navigation-registration.test.cjs", "args": [] },
     {
       "file": "tests/test-external-top-task-materialization-parity.js",
       "args": []
