@@ -131,9 +131,16 @@ impl Capture{
         }
         Ok(latest)
     }
+    #[cfg(test)]
     fn read_nv12(&self,frame:&Direct3D11CaptureFrame)->R<Vec<u8>>{
+        self.read_current_nv12(frame)?.ok_or("capture resized".into())
+    }
+    // A same-window geometry change isn't a capture/ownership error. The
+    // product may commit earlier frames, but never read/crop the new shape
+    // into the fixed-size staging texture or the initial MP4 track.
+    fn read_current_nv12(&self,frame:&Direct3D11CaptureFrame)->R<Option<Vec<u8>>>{
         let size=frame.ContentSize().map_err(err)?;
-        if size.Width!=self.size.Width||size.Height!=self.size.Height{return Err("capture resized; controlled restart required in this prototype".into());}
+        if size.Width!=self.size.Width||size.Height!=self.size.Height{return Ok(None);}
         let w=size.Width as usize;let h=size.Height as usize;
         let surface=frame.Surface().map_err(err)?;
         let access:IDirect3DDxgiInterfaceAccess=surface.cast().map_err(err)?;
@@ -157,7 +164,7 @@ impl Capture{
             self.context.Unmap(&self.staging,0);
             converted?;
         }
-        Ok(out)
+        Ok(Some(out))
     }
 }
 impl Drop for Capture{

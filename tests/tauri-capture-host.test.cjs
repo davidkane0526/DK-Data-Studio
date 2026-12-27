@@ -210,6 +210,20 @@ test('a native recorder that auto-commits while paused completes once without a 
   assert.equal(capture.recording(),null);
   assert.ok(!calls.some(r=>['stop','cancel'].includes(r.args?.request?.action)));
 });
+test('native resize reason is returned only with a committed old-size clip',async()=>{
+  const ended=[];let done=false;
+  const {capture}=load('/src/index.html',true,{onNative:(cmd,args)=>{
+    if(cmd.endsWith('_support'))return nativeSupport;
+    if(cmd.endsWith('_choose'))return {state:'starting',id:'72'};
+    assert.equal(args.request.action,'status');
+    return done?{id:'72',state:'saved',name:'prior.mp4',stopReason:'window-resized'}:{id:'72',state:'recording'};
+  }});
+  assert.equal(await capture.startRecording((r,e)=>ended.push({r,e}),{nativeMode:true}),true);
+  await waitFor(()=>capture.recording()?.state==='recording');done=true;
+  await waitFor(()=>ended.length===1);assert.equal(ended[0].e,null);
+  assert.equal(ended[0].r.stopReason,'window-resized');assert.equal(ended[0].r.committed,true);
+  assert.equal(ended[0].r.name,'prior.mp4');
+});
 test('dismissed or unsupported native menu never silently starts WebM; only explicit fallback may',async()=>{
   let choice={state:'dismissed'};
   const {capture,calls}=load('/src/index.html',true,{onNative:(cmd)=>cmd.endsWith('_support')?nativeSupport:choice});
@@ -274,7 +288,7 @@ test('native cancel terminal and asynchronous failure are reported without fallb
 });
 
 test('capture panel prefers native MP4 after positive support, preserving explicit WebM and legacy controls',async()=>{
-  const setup=(supported,frameRates=[4,8])=>{
+  const setup=(supported,frameRates=[4,8],result=null)=>{
     const fields=new Map(),actions=new Map(),statuses=[];
     const element=()=>({dataset:{},classList:{toggle(){},contains(){return false;}},setAttribute(){}});
     const slot=()=>({value:{},update(){}});
@@ -291,11 +305,15 @@ test('capture panel prefers native MP4 after positive support, preserving explic
     };
     vm.runInNewContext(read('src/plugins/screen-capture/plugin.js'),{DKDSPlugins:{define(_m,fn){activate=fn;}}});
     const provider=activate({runtime:{},io:{capture:{support:()=>({recordingFrameRates:frameRates,recording:'',recordingInfo:'WebM'}),
-      nativeRecordingSupport:async()=>supported,recording:()=>null,startRecording:async(_callback,options)=>{startOptions=options;return false;}}},
+      nativeRecordingSupport:async()=>supported,recording:()=>null,startRecording:async(callback,options)=>{startOptions=options;if(result)callback(result,null);return false;}}},
       status:{set(value){statuses.push(value);}},ui:{unitTemplates:units,dom:{create:element,append(){},query:()=>null},
         statusBar:{add:slot},menus:{add(spec){open=()=>spec.onClick({currentTarget:{getBoundingClientRect:()=>({left:24,bottom:42})}});}}}});
     open();return {fields,actions,statuses,provider,open:()=>open(),close:()=>close(),get startOptions(){return startOptions;}};
   };
+  const resized=setup(true,[4,8],{committed:true,path:'C:/test/clip.mp4',stopReason:'window-resized'});
+  await new Promise(resolve=>setImmediate(resolve));
+  await resized.actions.get('screen-capture-recording').spec.onInvoke();
+  assert.equal(resized.statuses.at(-1),'窗口大小已改变，原尺寸录屏已保存到 C:/test/clip.mp4');
   const old=setup(false);
   const oldRates=old.fields.get('screenCaptureFrameRate');
   assert.deepEqual(Array.from(oldRates.options,x=>x.value),['4','8']);
@@ -319,7 +337,7 @@ test('capture panel prefers native MP4 after positive support, preserving explic
   const defaultNative=setup(true);
   await new Promise(resolve=>setImmediate(resolve));
   defaultNative.close();
-  const update=defaultNative.provider.prepareMainHotUpdate({pluginId:'builtin.screen-capture',version:'1.1.3'});
+  const update=defaultNative.provider.prepareMainHotUpdate({pluginId:'builtin.screen-capture',version:'1.1.4'});
   assert.equal(update.ready,true,'automatic native default must not block idle hot updates');assert.equal(update.release(),true);
   const explicit=setup(true),explicitRates=explicit.fields.get('screenCaptureFrameRate');
   explicitRates.spec.onChange({target:{value:'4'}});
