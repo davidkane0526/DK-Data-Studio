@@ -1,0 +1,28 @@
+name: Electron native JS draft proof only
+on:
+  push:
+    branches: ['feat/electron-js-draft-native-proof']
+permissions:
+  contents: read
+jobs:
+  native-draft:
+    runs-on: windows-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund --no-package-lock
+      - run: node scripts/prepare-dev-start.js
+      - run: node --test tests/electron-js-authoring-draft.test.cjs
+      - shell: pwsh
+        run: ./scripts/electron-js-draft-native-proof.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-js-draft-ready
+          path: ${{ runner.temp }}/js-draft-ready.png
+          if-no-files-found: ignore
