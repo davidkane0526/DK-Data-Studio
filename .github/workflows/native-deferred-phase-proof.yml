@@ -86,7 +86,7 @@ jobs:
             if($name -eq 'pulseMs' -and ($a-$b -lt 100 -or $b -gt 0.7*$a)){throw 'Inactive Pulse startup cost did not improve sufficiently'}
           }
   electron:
-    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/tauri-deferred-phases' && contains(github.event.head_commit.message, '[tauri-deferred-phase-proof]')
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/tauri-deferred-phases' && (contains(github.event.head_commit.message, '[tauri-deferred-phase-proof]') || contains(github.event.head_commit.message, '[electron-pulse-lazy-proof]'))
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -101,5 +101,13 @@ jobs:
       - run: node scripts/prepare-dev-start.js
       - shell: pwsh
         run: |
-          & node_modules/electron/dist/electron.exe scripts/electron-pulse-lazy-proof.cjs
-          if($LASTEXITCODE -ne 0){throw 'Electron actual Pulse Unit regression'}
+          $out=Join-Path $env:RUNNER_TEMP 'electron-pulse-lazy-stdout.log'
+          $err=Join-Path $env:RUNNER_TEMP 'electron-pulse-lazy-stderr.log'
+          $process=Start-Process -FilePath node_modules/electron/dist/electron.exe -ArgumentList 'scripts/electron-pulse-lazy-proof.cjs' -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          try{
+            if(!$process.WaitForExit(75000)){throw 'Electron Pulse fixture exceeded time limit'}
+            $process.WaitForExit()
+            Get-Content -LiteralPath $out|Write-Host
+            Get-Content -LiteralPath $err|Write-Host
+            if($process.ExitCode -ne 0 -or @(Get-Content -LiteralPath $out|Where-Object {$_ -ceq 'ELECTRON PULSE LAZY PASS: {"pulseUnit":true,"sourcePreserved":true,"sameInstance":true}'}).Count -ne 1){throw 'Electron actual Pulse Unit regression'}
+          }finally{if(!$process.HasExited){$process.Kill($true)};$process.Dispose()}
