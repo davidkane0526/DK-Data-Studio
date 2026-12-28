@@ -33,8 +33,6 @@ jobs:
           try {
             $null=New-LocalUser -Name $name -Password $password -Description 'Disposable isolated DKDS native ACL test' -AccountNeverExpires
             New-Item -ItemType Directory -Path $proof | Out-Null
-            $scratch=Join-Path $proof 'scratch'
-            New-Item -ItemType Directory -Path $scratch | Out-Null
             $bin=Get-ChildItem -Recurse -File -LiteralPath 'scripts/paired-run-product-acl-harness/target/release' -Filter 'paired_run_product_actor_held-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if(!$bin){throw 'Exact native test executable not found'}
             Copy-Item -LiteralPath $bin.FullName -Destination (Join-Path $proof 'acl-proof.exe')
@@ -42,17 +40,25 @@ jobs:
             if($LASTEXITCODE -ne 0){throw 'Could not grant exact test folder traversal'}
             & icacls (Join-Path $proof 'acl-proof.exe') /grant ("${user}:(RX)") | Out-Null
             if($LASTEXITCODE -ne 0){throw 'Could not grant exact test binary read/execute'}
-            & icacls $scratch /grant ("${user}:(OI)(CI)M") | Out-Null
-            if($LASTEXITCODE -ne 0){throw 'Could not grant disposable fixture scratch'}
             @'
           $ErrorActionPreference='Stop'
           $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
           if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Not a standard user token'}
           Write-Output 'Actual standard user token confirmed (not administrator).'
-          $env:TEMP=Join-Path $PSScriptRoot 'scratch'
-          $env:TMP=$env:TEMP
-          & (Join-Path $PSScriptRoot 'acl-proof.exe') --nocapture --test-threads=1
-          exit $LASTEXITCODE
+          # A shared parent-runner temp would grant mutation to another
+          # user's SID. Use the actual standard token's native profile.
+          $local=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+          if([string]::IsNullOrWhiteSpace($local) -or !(Test-Path -LiteralPath $local -PathType Container)){throw 'Actual standard native LocalAppData unavailable'}
+          $tmp=Join-Path $local ('DKDS-ACL-proof-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tmp -ErrorAction Stop|Out-Null
+          try {
+            $env:TEMP=$tmp
+            $env:TMP=$tmp
+            Write-Output 'Testing in actual standard local profile, not parent runner shared scratch.'
+            & (Join-Path $PSScriptRoot 'acl-proof.exe') --nocapture --test-threads=1
+            $result=$LASTEXITCODE
+          } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction Stop }
+          exit $result
           '@ | Set-Content -LiteralPath (Join-Path $proof 'standard.ps1') -Encoding UTF8
             & icacls (Join-Path $proof 'standard.ps1') /grant ("${user}:(RX)") | Out-Null
             $credential=[PSCredential]::new($user,$password)
