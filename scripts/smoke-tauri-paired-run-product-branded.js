@@ -44,10 +44,10 @@
    assert(x.scope.pageKind==='time'&&same(x.scope.savedColumns,['timeS','drainCurrentA'])&&same(x.scope.timeSignals,['Id'])&&x.settings?.timing?.mode==='native-fixed','exact saved time source projection');
    assert(same(col('timeS'),times)&&same(col('drainCurrentA'),currents)&&same(col('drainVoltageV'),times.map(()=>0.1))&&same(col('gateVoltageV'),times.map(()=>0))&&same(col('gateCurrentA'),times.map(()=>0)),'exact actual time response values including omitted original columns');
    assert(same(col('source'),times.map(()=> '4200A-KXCI-'+mode))&&same(col('measurementCompleteness'),times.map(()=>stop?'partial':'complete')),'exact actual DO/RD provenance, no fake completed rows');
-   const raw=col('rawKxciResponses'),order=col('measurementOrder');
-   assert(raw?.length===times.length&&order?.length===times.length,'actual raw source literals present');
+   const rawResponses=col('rawKxciResponses'),order=col('measurementOrder');
+   assert(rawResponses?.length===times.length&&order?.length===times.length,'actual raw source literals present');
    for(let i=0;i<times.length;i++){
-    const a=JSON.parse(raw[i]),expected={timestamp:String(times[i]),V1:'N0.1',I1:i?'N2E-9':'N1E-9',V2:'N0',I2:'N0'};
+    const a=JSON.parse(rawResponses[i]),expected={timestamp:String(times[i]),V1:'N0.1',I1:i?'N2E-9':'N1E-9',V2:'N0',I2:'N0'};
     assert(Object.keys(a).length===5&&Object.entries(expected).every(([k,v])=>a[k]===v)&&same(JSON.parse(order[i]),['V1','I1','V2','I2']),'exact full original per-port literals/order');
    }
    tables++;count+=times.length;

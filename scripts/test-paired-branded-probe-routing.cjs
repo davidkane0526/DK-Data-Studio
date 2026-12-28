@@ -40,3 +40,29 @@ for(const name of ['peer-brand-time-first-archive-ready','peer-brand-time-partia
 }
 assert(js.includes('exactTimeData')&&ps.includes('smu-time-system,dc-point-by-point')&&ps.includes('SMU 固定偏置时间测试 (ME1)'));
 console.log('PASS exact hosted branded proof outer+inner fixed marker routing, isolated provider guard, all renderer literal probes and both busy windows (static).');
+
+// Actually execute the proof's exact local original-range checker through
+// both finite known DO/RD shapes BEFORE Windows builds. In particular a
+// lexical shadow of the real raw(id) helper must be caught here, not CI.
+(async()=>{
+ const start=js.indexOf(' async function exactTimeData('),end=js.indexOf('\n try{',start);
+ assert(start>=0&&end>start,'time source checker missing');
+ const checker=js.slice(start,end).trim();
+ const data=(mode,corrupt=false)=>{
+  const stop=mode==='RD',times=stop?[0.05]:[0.05,0.17],repeat=v=>times.map(()=>v);
+  const fields={timeS:times,drainCurrentA:stop?[1e-9]:[1e-9,2e-9],drainVoltageV:repeat(0.1),gateVoltageV:repeat(0),gateCurrentA:repeat(0),
+   source:repeat('4200A-KXCI-'+mode),measurementCompleteness:repeat(stop?'partial':'complete'),
+   rawKxciResponses:times.map((t,i)=>JSON.stringify({timestamp:String(t),V1:'N0.1',I1:i?'N2E-9':'N1E-9',V2:'N0',I2:corrupt?'N9':'N0'})),measurementOrder:repeat(JSON.stringify(['V1','I1','V2','I2']))};
+  return {total:times.length,nextOffset:null,source:'kxci-native-acquisition',timeOrigin:'instrument',scope:{pageKind:'time',savedColumns:['timeS','drainCurrentA'],timeSignals:['Id']},settings:{timing:{mode:'native-fixed'}},columns:Object.entries(fields).map(([key,values])=>({key,values}))};
+ };
+ const row={id:'fixture-run',artifactIds:['fixture-table']};
+ function check(mode,corrupt=false){
+  const raw=async id=>{assert.equal(id,'fixture-table');return {metadata:{dktsScope:{pageKind:'time'}}};};
+  const ask=async(name,args)=>{assert.equal(name,'run_data');assert.equal(args.artifactId,'fixture-table');return data(mode,corrupt);};
+  return new Function('raw','ask','stable','assert','return ('+checker+');')(raw,ask,JSON.stringify,assert)(row,mode);
+ }
+ assert.deepEqual(await check('DO'),{tables:1,count:2});
+ assert.deepEqual(await check('RD'),{tables:1,count:1});
+ await assert.rejects(check('RD',true),/exact full original per-port literals/);
+ console.log('PASS actual proof-local DO/RD source checker, including rejected changed omitted literal.');
+})().catch(e=>{console.error(e);process.exitCode=1;});
