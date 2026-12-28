@@ -50,6 +50,8 @@ function Install-Exact([string]$file,[string]$dest){
     try{if(!$p.WaitForExit(150000) -or $p.ExitCode -ne 0){throw 'Silent install did not complete'}}finally{if(!$p.HasExited){$p.Kill($true)};$p.Dispose()}
 }
 function Find-Button([IntPtr]$hwnd,[string]$name){
+    $search=[Diagnostics.Stopwatch]::StartNew()
+    $script:queryCount++
     try{
         $ui=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
         $cond=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
@@ -57,7 +59,11 @@ function Find-Button([IntPtr]$hwnd,[string]$name){
         $valid=@($rows|Where-Object {$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and !$_.Current.BoundingRectangle.IsEmpty})
         if($valid.Count -gt 1){throw "Ambiguous control: $name"}
         if($valid.Count -eq 1){return $valid[0]}
-    }catch [System.Windows.Automation.ElementNotAvailableException]{}
+    }catch [System.Windows.Automation.ElementNotAvailableException]{}finally{
+        $search.Stop()
+        $script:queryMs+=$search.Elapsed.TotalMilliseconds
+        $script:maxQueryMs=[Math]::Max($script:maxQueryMs,$search.Elapsed.TotalMilliseconds)
+    }
     return $null
 }
 function Click-Tool([IntPtr]$hwnd,$node){
@@ -133,16 +139,25 @@ function Sample([string]$kind,[int]$index){
             else{Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru}
         }
         $hwnd=[IntPtr]::Zero;$firstVisible=$null;$interactive=$null;$clicked=$null;$attempts=0
+        $firstOpener=$null;$firstClick=$null;$leafQueryBegan=$null;$clickMs=0.0
+        $script:queryCount=0;$script:queryMs=0.0;$script:maxQueryMs=0.0
         while($clock.Elapsed.TotalSeconds -lt 75){
             $child.Refresh();if($child.HasExited){throw "$kind exited before usable workspace"}
             $h=$child.MainWindowHandle
             if([BenchmarkWindow]::IsMain($h,[uint32]$child.Id)){
                 if($hwnd -ne $h){$hwnd=$h;$firstVisible=$clock.ElapsedMilliseconds;$clicked=$null}
-                if($clicked -ne $null -and (Find-Button $h '截屏和录屏')){$interactive=$clock.ElapsedMilliseconds;break}
+                if($clicked -ne $null){
+                    $lookupStart=$clock.ElapsedMilliseconds
+                    if(Find-Button $h '截屏和录屏'){$leafQueryBegan=$lookupStart;$interactive=$clock.ElapsedMilliseconds;break}
+                }
                 if($clicked -eq $null -or $clock.ElapsedMilliseconds-$clicked -gt 1200){
                     $control=Find-Button $h '工具'
                     if(!$control){$control=Find-Button $h '工具 ▾'}
-                    if($control -and (Click-Tool $h $control)){$clicked=$clock.ElapsedMilliseconds;$attempts++}
+                    if($control){
+                        if($null -eq $firstOpener){$firstOpener=$clock.ElapsedMilliseconds}
+                        $ct=[Diagnostics.Stopwatch]::StartNew();$ok=Click-Tool $h $control;$ct.Stop();$clickMs+=$ct.Elapsed.TotalMilliseconds
+                        if($ok){$clicked=$clock.ElapsedMilliseconds;$attempts++;if($null -eq $firstClick){$firstClick=$clicked}}
+                    }
                 }
             }
             Start-Sleep -Milliseconds 50
@@ -155,6 +170,7 @@ function Sample([string]$kind,[int]$index){
         for($n=0;$n -lt 3;$n++){$related=@(Scope-Tree $child.Id $since $browser $exe $known);$memory+=Snapshot $related;Start-Sleep -Milliseconds 1000}
         if($memory.Count -ne 3 -or @($memory|Where-Object {$_.Processes -lt 2}).Count){throw 'Incomplete multi-process memory accounting'}
         $median=($memory|Sort-Object WorkingSetBytes)[1]
+        $medianCommit=($memory|Sort-Object PrivateCommitBytes)[1].PrivateCommitBytes
         if($TraceTauri -and $kind -eq 'tauri'){
             $traceName="dkds-startup-"+$child.Id+".tsv"
             $traces=@(@($env:TMP,$env:TEMP,[IO.Path]::GetTempPath(),$orig['TMP'],$orig['TEMP'])|Where-Object {$_}|ForEach-Object {Join-Path $_ $traceName}|Select-Object -Unique|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf})
@@ -176,13 +192,17 @@ function Sample([string]$kind,[int]$index){
         $cleanup=[Diagnostics.Stopwatch]::StartNew();$empty=0
         do{$remain=@(Scope-Tree $child.Id $since $browser $exe $known);if(!$remain.Count){$empty++}else{$empty=0};if($empty -lt 2){Start-Sleep -Milliseconds 300}}while($empty -lt 2 -and $cleanup.Elapsed.TotalSeconds -lt 45)
         if($empty -lt 2){throw 'Benchmark app descendants remained after normal close'}
-        $row=[pscustomobject]@{sample=$index;host=$kind;version=$pins[$kind].version;visibleMs=$firstVisible;interactiveMs=$interactive;nativeClicks=$attempts;workingSetMiB=[math]::Round($median.WorkingSetBytes/1MB,1);privateCommitMiB=[math]::Round($median.PrivateCommitBytes/1MB,1);processes=$median.Processes;normalClose=$true;profile='new';image="$env:ImageOS/$env:ImageVersion"}
+        $row=[pscustomobject]@{sample=$index;host=$kind;version=$pins[$kind].version;visibleMs=$firstVisible;interactiveMs=$interactive;nativeClicks=$attempts;firstOpenerMs=$firstOpener;firstClickMs=$firstClick;leafLookupBeganMs=$leafQueryBegan;uiaQueries=$script:queryCount;uiaTotalMs=[math]::Round($script:queryMs,1);uiaMaxMs=[math]::Round($script:maxQueryMs,1);mouseDispatchMs=[math]::Round($clickMs,1);workingSetMiB=[math]::Round($median.WorkingSetBytes/1MB,1);privateCommitMiB=[math]::Round($medianCommit/1MB,1);processes=$median.Processes;normalClose=$true;profile='new';image="$env:ImageOS/$env:ImageVersion"}
         Write-Host ("SIGNED HOST MATCHED: "+($row|ConvertTo-Json -Compress));return $row
     }finally{
         if($child){if(!$child.HasExited){$child.Kill($true)};$child.Dispose()}
         foreach($key in $orig.Keys){[Environment]::SetEnvironmentVariable($key,$orig[$key],'Process')}
     }
 }
+# Record non-identifying machine/software context once, outside timed samples.
+$cpu=Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1
+$machine=Get-CimInstance -ClassName Win32_ComputerSystem
+Write-Host ("MATCHED BENCHMARK ENVIRONMENT: "+([pscustomobject]@{image="$env:ImageOS/$env:ImageVersion";os=[Environment]::OSVersion.Version.ToString();cpu=$cpu.Name;logicalCpus=[Environment]::ProcessorCount;ramGiB=[math]::Round($machine.TotalPhysicalMemory/1GB,1);profiles='distinct-new';orders='ETTEET';tauriDiagnostics=$TraceTauri.IsPresent}|ConvertTo-Json -Compress))
 $rows=@();$index=0
 foreach($kind in @('electron','tauri','tauri','electron','electron','tauri')){
     $index++;$rows+=Sample $kind $index
