@@ -5,7 +5,7 @@ pub(crate) enum McpPurpose{#[default] Status,CurrentTest,SelectedRoutine}
 impl McpPurpose{pub(crate) fn label(self)->&'static str{match self{Self::Status=>"status",Self::CurrentTest=>"current-test",Self::SelectedRoutine=>"selected-routine"}}}
 #[derive(Deserialize)]#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
 pub(crate) enum Request{Status,Initialize,Pair{card:String},Revoke{peer:String,fingerprint:String,revision:u64},Start{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},Stop,Query{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16},
-McpStatus,McpRunRecovery,McpRunRetireUnclaimed,McpRunRecoverArchive,McpRunCancelArchiveRecovery,McpStart{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16,#[serde(default)]purpose:McpPurpose},
+McpStatus,McpRunRecovery{},McpRunRetireUnclaimed{},McpRunRecoverArchive{},McpRunCancelArchiveRecovery{},McpStart{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16,#[serde(default)]purpose:McpPurpose},
 McpConnect{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16,#[serde(default)]purpose:McpPurpose},
 McpStop,McpDisconnect,McpCopy}
 impl Request{pub(crate) fn scoped_mcp(&self)->bool{matches!(self,Self::McpStatus|Self::McpStart{..}|Self::McpConnect{..}|Self::McpStop|Self::McpDisconnect|Self::McpCopy)}}
@@ -18,25 +18,25 @@ impl Request{pub(crate) fn scoped_mcp(&self)->bool{matches!(self,Self::McpStatus
     crate::local_main(&window)?;
     // Deliberately before pairing/identity state: diagnosis is only the
     // local main request and does not initialize, contact or authorize a peer.
-    if matches!(&request,Request::McpRunRecovery){
+    if matches!(&request,Request::McpRunRecovery{}){
         #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
         {return Ok(crate::mcp_peer_run_product::recovery_diagnostic(&app).await)}
         #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))]
         {return Err("本机不支持选定流程恢复诊断。".into())}
     }
-    if matches!(&request,Request::McpRunRetireUnclaimed){
+    if matches!(&request,Request::McpRunRetireUnclaimed{}){
         #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
         {return crate::mcp_peer_run_product::retire_unclaimed_local(&app).await.map_err(|_|"未能结束当前工程的未领取预约。".into())}
         #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))]
         {return Err("本机不支持结束未领取预约。".into())}
     }
-    if matches!(&request,Request::McpRunRecoverArchive){
+    if matches!(&request,Request::McpRunRecoverArchive{}){
         #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
         {return crate::mcp_peer_run_product::recover_archive_local(&app).await.map_err(|_|"原档案未能核实，历史待恢复状态保留。".into())}
         #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))]
         {return Err("本机不支持原档案恢复。".into())}
     }
-    if matches!(&request,Request::McpRunCancelArchiveRecovery){
+    if matches!(&request,Request::McpRunCancelArchiveRecovery{}){
         #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
         {return crate::mcp_peer_run_product::cancel_archive_recovery_local(&app).map_err(|_|"未有可取消的档案核实。".into())}
         #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))]
@@ -91,7 +91,7 @@ mod project_request_tests {
     #[test]
     fn local_recovery_diagnosis_does_not_accept_scope_or_peer_arguments(){
         let request=serde_json::from_str::<Request>(r#"{"action":"mcp_run_recovery"}"#).unwrap();
-        assert!(matches!(&request,Request::McpRunRecovery));
+        assert!(matches!(&request,Request::McpRunRecovery{}));
         assert!(!request.scoped_mcp()); // handled only by local main IPC, not the peer handler
         for key in ["projectId","path","runToken","peer","approve","reset","clear","execute"]{
             let mut row=json!({"action":"mcp_run_recovery"});row[key]=json!("anything");
@@ -101,7 +101,7 @@ mod project_request_tests {
     #[test]
     fn local_unclaimed_retirement_cannot_accept_peer_or_recovery_identity(){
         let request=serde_json::from_str::<Request>(r#"{"action":"mcp_run_retire_unclaimed"}"#).unwrap();
-        assert!(matches!(&request,Request::McpRunRetireUnclaimed));assert!(!request.scoped_mcp());
+        assert!(matches!(&request,Request::McpRunRetireUnclaimed{}));assert!(!request.scoped_mcp());
         for key in ["projectId","scopeId","path","runToken","peer","approve","reset","clear","execute","confirmed"]{
             let mut row=json!({"action":"mcp_run_retire_unclaimed"});row[key]=json!("anything");
             assert!(serde_json::from_value::<Request>(row).is_err());
@@ -111,7 +111,7 @@ mod project_request_tests {
     fn local_archive_recovery_and_cancel_accept_no_remote_identity_or_arguments(){
         for action in ["mcp_run_recover_archive","mcp_run_cancel_archive_recovery"]{
             let request=serde_json::from_value::<Request>(json!({"action":action})).unwrap();
-            assert!(matches!(&request,Request::McpRunRecoverArchive|Request::McpRunCancelArchiveRecovery));
+            assert!(matches!(&request,Request::McpRunRecoverArchive{}|Request::McpRunCancelArchiveRecovery{}));
             assert!(!request.scoped_mcp());
             for key in ["projectId","scopeId","path","runToken","peer","proof","approve","reset","clear","execute","confirmed"]{
                 let mut row=json!({"action":action});row[key]=json!("anything");
