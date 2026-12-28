@@ -31,22 +31,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Shared UI contract failed.' }
       # Exact native active/closing/unknown inventory witness, without keys or
       # external instruments. The release package cannot start if this fails.
-      - name: Verify paired native idle witness and active admission
+      - name: Verify scoped native MCP, idle/active admission and signed resource gates
         env:
           DKDS_TAURI_TOP_PREVIEW: '1'
         shell: pwsh
         run: |
           node scripts/prepare-tauri-desktop.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Paired witness staging failed.' }
-          $flags='paired-peer,official-hot-main,native-project-sharing,top-ci'
-          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags mcp_peer_challenge -- --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Native paired resource witness failed.' }
-          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags connectivity_hot_idle -- --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Connectivity idle/active admission failed.' }
-          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags plugin_resource -- --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Compatible resource recipe state/ownership failed.' }
-          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags official_dkts_plugin -- --nocapture
-          if ($LASTEXITCODE -ne 0) { throw 'Signed plugin compatibility floor failed.' }
+          node --test tests/mcp-paired-peer-settings.test.cjs tests/tauri-paired-peer-ui.test.cjs tests/tauri-mcp-host.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Paired MCP renderer capability/ordinary-route contract failed.' }
+          # One feature build exercises the new status/context transport as well
+          # as the existing fail-closed idle gate, recipe and signed floor.
+          $flags='paired-test-context-candidate,preview-updater,official-hot-main,native-project-sharing,top-ci'
+          foreach ($name in @('mcp_peer_challenge','mcp_peer_ipc','connectivity_hot_idle','lan_project_native','mcp_http','plugin_resource','official_dkts_plugin')) {
+            cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags $name -- --nocapture
+            if ($LASTEXITCODE -ne 0) { throw "Native $name regression failed." }
+          }
   package:
     needs: shared-ui-health
     if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-publish]')
@@ -91,8 +91,15 @@ jobs:
           $version = node scripts/tauri-preview-release.cjs version
           if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
           if (-not $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT) { throw "Pinned compiler resource was not staged; refusing a signed release with reduced functionality." }
+          # Optional scope is an explicit reviewed request, absent/false leaves
+          # the ordinary signed installer unchanged.
+          $pairedStatus = node scripts/tauri-preview-release.cjs paired-status-feature
+          if ($LASTEXITCODE -ne 0 -or $pairedStatus -cnotin @('ordinary','paired-status-mcp-candidate','paired-test-context-candidate')) { throw 'Invalid explicit paired status MCP feature request.' }
+          $featureArgs = @{}
+          if ($pairedStatus -ceq 'paired-status-mcp-candidate') { $featureArgs.PairedStatusMcp = $true }
+          if ($pairedStatus -ceq 'paired-test-context-candidate') { $featureArgs.PairedStatusMcp = $true; $featureArgs.PairedTestContextMcp = $true }
           # Tauri config pins the separate product, install identity, endpoint and public key.
-          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json" -UiBaselineSnapshot "$env:RUNNER_TEMP/dkds-staged-ui-baseline" -PythonResourceRoot $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT
+          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json" -UiBaselineSnapshot "$env:RUNNER_TEMP/dkds-staged-ui-baseline" -PythonResourceRoot $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT @featureArgs
           if ($LASTEXITCODE -ne 0) { throw "Signed preview build failed." }
           $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected one preview installer." }

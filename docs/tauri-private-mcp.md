@@ -1,6 +1,43 @@
 # Windows Tauri: Studio MCP from another computer
 
-The MCP listener does not bind to the LAN or internet. To reach it from another
+## Paired-device read-only MCP (Tauri 0.1.65)
+
+This is a separate, native opt-in route. The ordinary Studio MCP listener
+and its Tailscale mode below are unchanged. It is supported on Windows Tauri
+only, not the Electron, web or Android clients. Standalone DKDS can receive
+read-only metadata; to provide it, run DKTS with its active official 4200A
+plugin. The current-test resource requires the projection in plugin 0.8.288
+or later. Installing the host does **not** start a listener or grant access.
+
+1. On both computers, open **AI Agent / MCP → 配对电脑**. Generate and
+   exchange their pairing cards, check the full fingerprints independently,
+   and confirm the pairing on each computer. Choose the paired computer and
+   the actual interface on the same private network.
+2. Select **连接状态（只读）** or **当前测试（只读）** under **配对 MCP** on
+   both computers. On the DKTS provider open the 4200A page and click the
+   corresponding **开放** button; the receiver enters its peer IPv4 address
+   and the same dedicated MCP port (default 8769), then clicks **连接**.
+   Each machine confirms the selected device, route and purpose locally.
+3. On the receiving computer, click **复制 MCP 配置**. Use that local
+   Streamable HTTP `/mcp` configuration in a compatible MCP client. The URL
+   is loopback on the receiving machine, not the provider's LAN IP. Keep the
+   copied token private; it is not a general Studio MCP token. No Tailscale
+   setup is required for this paired route.
+
+Status purpose exposes only `dkts_connection_status` (plugin version and
+connected boolean, no arguments). Current-test purpose exposes only
+`dkts://paired/current-test` with `resources/list` and `resources/read`: plugin
+version, connection state, selected test type, run state/kind and row/point
+counts, plus the shutdown-unknown flag. It has no tools capability. Neither
+purpose exposes project or test names, measurement values, file operations,
+commands, or instrument control. They are independent authorizations. Stop,
+disconnect or revoke pairing when finished. The current-test scope also
+ends when the original active project/tab changes; no new project is silently
+shared. Restart does not reconnect this paired route automatically.
+
+## Ordinary Studio MCP via Tailscale Serve (unchanged)
+
+The ordinary Studio MCP listener does not bind to the LAN or internet. To reach it from another
 computer, use HTTPS with **Tailscale Serve**, within the same tailnet. Do not use
 Tailscale Funnel, public port forwarding or a plain HTTP proxy. DKDS does not
 install or change Tailscale, and does not start a shell.

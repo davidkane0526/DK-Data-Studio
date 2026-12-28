@@ -1,6 +1,14 @@
 use serde::Deserialize;use serde_json::{json,Value};use tauri::{AppHandle,State,WebviewWindow};
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Deserialize)]
+#[serde(rename_all="kebab-case")]
+pub(crate) enum McpPurpose{#[default] Status,CurrentTest}
+impl McpPurpose{pub(crate) fn label(self)->&'static str{match self{Self::Status=>"status",Self::CurrentTest=>"current-test"}}}
 #[derive(Deserialize)]#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
-pub(crate) enum Request{Status,Initialize,Pair{card:String},Revoke{peer:String,fingerprint:String,revision:u64},Start{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},Stop,Query{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16}}
+pub(crate) enum Request{Status,Initialize,Pair{card:String},Revoke{peer:String,fingerprint:String,revision:u64},Start{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},Stop,Query{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16},
+McpStatus,McpStart{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16,#[serde(default)]purpose:McpPurpose},
+McpConnect{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16,#[serde(default)]purpose:McpPurpose},
+McpStop,McpDisconnect,McpCopy}
+impl Request{pub(crate) fn scoped_mcp(&self)->bool{matches!(self,Self::McpStatus|Self::McpStart{..}|Self::McpConnect{..}|Self::McpStop|Self::McpDisconnect|Self::McpCopy)}}
 #[cfg(all(windows,feature="paired-peer"))]pub(crate) use crate::mcp_peer_challenge::PairedPeerHost as PeerHost;
 #[cfg(not(all(windows,feature="paired-peer")))]#[derive(Default)]pub(crate) struct PeerHost;
 #[cfg(not(all(windows,feature="paired-peer")))]impl PeerHost{pub(crate) fn invalidate(&self){}}
@@ -40,6 +48,19 @@ pub async fn paired_project(app:AppHandle,window:WebviewWindow,host:State<'_,Pee
 #[cfg(test)]
 mod project_request_tests {
     use super::*;
+    #[test]
+    fn mcp_purpose_is_explicit_and_does_not_accept_new_authority(){
+        let base=r#"{"action":"mcp_start","peer":"p","fingerprint":"f","revision":1,"index":2,"address":"192.168.1.2","port":8769}"#;
+        assert!(matches!(serde_json::from_str::<Request>(base).unwrap(),Request::McpStart{purpose:McpPurpose::Status,..}));
+        for purpose in ["status","current-test"]{
+            let mut value=serde_json::from_str::<Value>(base).unwrap();value["purpose"]=json!(purpose);
+            assert!(matches!(serde_json::from_value::<Request>(value).unwrap(),Request::McpStart{purpose:actual,..} if actual.label()==purpose));
+        }
+        for (key,val) in [("purpose",json!("all")),("purpose",Value::Null),("project",json!("p")),("approved",json!(true)),("command",json!("read"))]{
+            let mut value=serde_json::from_str::<Value>(base).unwrap();value[key]=val;
+            assert!(serde_json::from_value::<Request>(value).is_err());
+        }
+    }
     #[test]
     fn paired_project_ipc_has_only_exact_typed_requests(){
         assert!(matches!(serde_json::from_str::<ProjectRequest>(r#"{"action":"read_index","offset":0}"#).unwrap(),ProjectRequest::ReadIndex{offset:0,revision:None}));

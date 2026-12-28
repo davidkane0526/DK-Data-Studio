@@ -235,6 +235,10 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
             && app.config().identifier=="com.dk.datastudio.tauripreview" => (),
         #[cfg(all(windows,feature="paired-peer"))]
         "mcp-peer-product" | "mcp-peer-product-reopen" if crate::mcp_peer_ipc::PeerHost::fixture_selected(app)? => (),
+        #[cfg(all(windows,feature="paired-status-mcp-candidate"))]
+        "mcp-peer-scope-provider" | "mcp-peer-scope-receiver" if crate::mcp_peer_ipc::PeerHost::fixture_selected(app)? => (),
+        #[cfg(all(windows,feature="paired-test-context-candidate"))]
+        "mcp-peer-context-provider" | "mcp-peer-context-receiver" if crate::lan_project_native::paired_context_fixture_selected() && crate::mcp_peer_ipc::PeerHost::fixture_selected(app)? => (),
         #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
         "signed-bundled-pulse-proof" if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&app.config().identifier=="com.dk.datastudio.tauripreview" => (),
         #[cfg(windows)]

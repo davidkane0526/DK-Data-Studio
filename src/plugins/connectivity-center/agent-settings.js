@@ -12,12 +12,91 @@
     <div class="dkai-grid"><div class="dkai-field dkds-field full"><label for="dkaiPeerDevice">已配对电脑</label><select id="dkaiPeerDevice"></select></div><div class="dkai-field dkds-field full"><label for="dkaiPeerSelectedFingerprint">对方完整指纹</label><input id="dkaiPeerSelectedFingerprint" value="" readonly></div></div><div class="dkai-actions dkds-toolbar"><button id="dkaiPeerRevoke" type="button">解除配对</button></div>
     <div class="dkai-grid"><div class="dkai-field dkds-field full"><label for="dkaiPeerInterface">本机局域网接口</label><select id="dkaiPeerInterface"></select></div><div class="dkai-field dkds-field"><label for="dkaiPeerTarget">对方 IPv4（查询时填）</label><input id="dkaiPeerTarget" placeholder="192.168.1.10" maxlength="15" autocomplete="off"></div><div class="dkai-field dkds-field"><label for="dkaiPeerPort">端口</label><input id="dkaiPeerPort" type="number" min="1024" max="65535" value="8767"></div></div>
     <div class="dkai-actions dkds-toolbar"><button id="dkaiPeerStart" class="primary" type="button">开放本机状态</button><button id="dkaiPeerStop" type="button">停止开放</button><button id="dkaiPeerQuery" type="button">查询对方状态</button></div>
+    <div id="dkaiPeerMcpPanel" class="dkai-section hidden" role="group" aria-label="配对 MCP">
+      <div class="dkai-section-title">配对 MCP</div>
+      <p id="dkaiPeerMcpHelp" class="dkds-meta">只读 DKTS 版本与连接状态。使用上方所选电脑、接口和对方 IPv4，需独立授权。</p>
+      <div class="dkai-grid">
+        <div id="dkaiPeerMcpPurposeField" class="dkai-field dkds-field full hidden"><label for="dkaiPeerMcpPurpose">授权用途</label><select id="dkaiPeerMcpPurpose"><option value="status" selected>连接状态（只读）</option><option value="current-test">当前测试（只读）</option></select></div>
+        <div class="dkai-field dkds-field"><label for="dkaiPeerMcpPort">MCP 配对端口</label><input id="dkaiPeerMcpPort" type="number" min="1024" max="65535" value="8769"></div>
+        <div class="dkai-field dkds-field"><label>本机提供状态</label><small id="dkaiPeerMcpServing" class="dkds-meta" role="status">未开启</small></div>
+        <div class="dkai-field dkds-field full"><label for="dkaiPeerMcpAddress">本机 MCP 客户端地址</label><input id="dkaiPeerMcpAddress" value="" placeholder="未连接" readonly><small id="dkaiPeerMcpRemote" class="dkds-meta" role="status"></small></div>
+      </div>
+      <div class="dkai-line">
+        <div class="dkai-actions dkds-toolbar"><button id="dkaiPeerMcpStart" type="button">开放 MCP 状态</button><button id="dkaiPeerMcpStop" type="button">停止开放 MCP</button></div>
+        <div class="dkai-actions dkds-toolbar"><button id="dkaiPeerMcpConnect" type="button">连接对方 MCP</button><button id="dkaiPeerMcpDisconnect" type="button">断开 MCP</button><button id="dkaiPeerMcpCopy" type="button" data-dkds-native-copy="clipboard">复制 MCP 配置</button></div>
+      </div>
+      <small id="dkaiPeerMcpState" class="dkds-meta" role="status"></small>
+    </div>
   `;
   function mountPeer({$,dom,setText,connectivity,runHot,copyText}){
     const invoke=connectivity.mcp.pairedPeer;
     if(!connectivity.mcp.nativeCredentials||typeof invoke!=='function')return async()=>{};
     const get=id=>$('#dkaiPeer'+id);
-    let panel=null,state={},pending=false,unsupported=false;
+    let panel=null,state={},mcpState={},pending=false,unsupported=false,mcpUnsupported=false,mcpPoll=null,mcpEpoch=0;
+    function watchScopedMcp(){
+      if(mcpPoll!==null||!panel?.isConnected||!(mcpState.serving||mcpState.client))return;
+      mcpPoll=setTimeout(async()=>{
+        mcpPoll=null;
+        const overlay=panel.closest?.('.dksvc-overlay');
+        if(!panel.isConnected||!overlay||overlay.classList.contains('hidden'))return;
+        if(!pending){await refreshScopedMcp();mcpPaint();}
+        watchScopedMcp();
+      },1500);
+    }
+    const selected=(id,rows)=>get(id).value===''?null:rows?.[Number(get(id).value)];
+    function mcpPort(){
+      const n=Number(get('McpPort').value);
+      return Number.isInteger(n)&&n>=1024&&n<=65535&&![8766,8767,8768].includes(n)?n:null;
+    }
+    function clientAddress(){
+      const v=mcpState.client?.address;
+      const m=typeof v==='string'&&/^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/mcp$/.exec(v);return m&&Number(m[1])<=65535?v:'';
+    }
+    function selectedPurpose(){
+      return mcpState.contextSupported===true&&get('McpPurpose').value==='current-test'?'current-test':'status';
+    }
+    function activePurpose(session){
+      return session?.purpose==='current-test'?'current-test':session?.purpose==='status'||session?.purpose===undefined?'status':null;
+    }
+    function purposeLabel(session){
+      const purpose=activePurpose(session);
+      return purpose==='current-test'?'当前测试':purpose==='status'?'连接状态':'未知用途';
+    }
+    function mcpPaint(){
+      const ready=mcpState.supported===true;
+      get('McpPanel').classList.toggle('hidden',!ready);
+      const context=ready&&mcpState.contextSupported===true;
+      get('McpPurposeField').classList.toggle('hidden',!context);
+      get('McpPurpose').disabled=pending||!context;
+      if(!context)get('McpPurpose').value='status';
+      const currentTest=selectedPurpose()==='current-test';
+      get('McpPort').disabled=pending||!ready;
+      const peer=selected('Device',state.peers),iface=selected('Interface',state.interfaces),valid=!!peer&&!!iface&&mcpPort()!==null;
+      const actions={Start:ready&&valid&&mcpState.providerAvailable===true&&!mcpState.serving,
+        Stop:ready&&!!mcpState.serving,Connect:ready&&valid&&get('Target').value.trim()!==''&&!mcpState.client,
+        Disconnect:ready&&!!mcpState.client,Copy:ready&&!!clientAddress()&&!!activePurpose(mcpState.client)};
+      Object.entries(actions).forEach(([id,value])=>{get('Mcp'+id).disabled=pending||!value;});
+      get('McpAddress').value=ready?clientAddress():'';
+      if(ready){
+        const short=id=>typeof id==='string'&&id.length>24?id.slice(0,17)+'…':id||'—';
+        setText('#dkaiPeerMcpStart',currentTest?'开放当前测试 MCP':'开放 MCP 状态');
+        setText('#dkaiPeerMcpConnect',currentTest?'连接当前测试 MCP':'连接对方 MCP');
+        setText('#dkaiPeerMcpHelp',currentTest?'只读当前测试类型、运行状态与计数，不含名称或原始测量值。切换工程标签页后需重新授权。':'只读 DKTS 版本与连接状态。使用上方所选电脑、接口和对方 IPv4，需独立授权。');
+        setText('#dkaiPeerMcpServing',mcpState.serving?'已开放 · '+purposeLabel(mcpState.serving)+' · '+mcpState.serving.address+' · '+short(mcpState.serving.peer):'未开启');
+        setText('#dkaiPeerMcpRemote',mcpState.client?'对方：'+purposeLabel(mcpState.client)+' · '+mcpState.client.target+' · '+short(mcpState.client.peer):'');
+      }
+    }
+    async function refreshScopedMcp(){
+      if(mcpUnsupported)return;
+      const epoch=++mcpEpoch;
+      try{
+        const result=await invoke({action:'mcp_status'});
+        if(epoch!==mcpEpoch)return;
+        if(result?.supported===false)mcpUnsupported=true;
+        mcpState=result?.supported===true?result:{};
+      }catch{if(epoch===mcpEpoch)mcpState={};}
+      watchScopedMcp();
+    }
     function options(el,rows,label){
       el.replaceChildren(...[label,...rows].map((text,index)=>{
         const option=el.ownerDocument.createElement('option');
@@ -34,6 +113,7 @@
         Stop:!!state.running,Query:peer&&iface};
       ['Device','Interface','Card','Target','Port'].forEach(id=>{get(id).disabled=pending;});
       Object.entries(enabled).forEach(([id,value])=>{get(id).disabled=pending||!value;});
+      mcpPaint();
     }
     function update(next){
       state=next||{};
@@ -42,6 +122,40 @@
       options(get('Interface'),(state.interfaces||[]).map(row=>row.name+' · '+row.address),'选择本机接口');
       get('Fingerprint').value=state.ownFingerprint||'';
       setText('#dkaiPeerState',state.running?'正在开放：'+state.address+' · 已配对电脑 '+state.activePeer:state.providerAvailable?'尚未开放本机状态':'本机 DKTS 状态暂不可用；仍可查询已配对电脑。');
+    }
+    async function runScopedMcp(action){
+      if(pending||mcpState.supported!==true)return;
+      const controls={mcp_start:'Start',mcp_stop:'Stop',mcp_connect:'Connect',mcp_disconnect:'Disconnect',mcp_copy:'Copy'};
+      if(!controls[action])return;
+      mcpPaint();if(get('Mcp'+controls[action]).disabled)return;
+      pending=true;mcpEpoch++;paint();
+      try{
+        await runHot(async()=>{
+          const request={action};
+          if(action==='mcp_start'||action==='mcp_connect'){
+            const peer=selected('Device',state.peers),iface=selected('Interface',state.interfaces),port=mcpPort();
+            if(!peer||!iface||port===null)throw Error();
+            Object.assign(request,{peer:peer.id,fingerprint:peer.fingerprint,revision:state.revision,index:iface.index,address:iface.address,port});
+            if(selectedPurpose()==='current-test')request.purpose='current-test';
+            if(action==='mcp_connect'){request.target=get('Target').value.trim();if(!request.target)throw Error();}
+          }
+          const result=await invoke(request);
+          if(action==='mcp_copy'){
+            if(!result||result.url!==clientAddress()||!clientAddress()||typeof result.token!=='string'||!result.token||/[\r\n]/.test(result.token))throw Error();
+            const purpose=activePurpose(mcpState.client);
+            if(!purpose)throw Error();
+            const name=purpose==='current-test'?'dkts-paired-current-test':'dkts-paired-status';
+            await copyText(JSON.stringify({mcpServers:{[name]:{url:result.url,headers:{'x-dkds-token':result.token}}}},null,2));
+            setText('#dkaiPeerMcpState','已复制 MCP 配置');
+          }else{
+            await refreshScopedMcp();
+            setText('#dkaiPeerMcpState','');
+          }
+        });
+      }catch{
+        await refreshScopedMcp();
+        setText('#dkaiPeerMcpState','操作未完成，请确认配对、用途授权及网络设置。');
+      }finally{pending=false;paint();}
     }
     async function run(action){
       if(pending)return;
@@ -69,6 +183,7 @@
             setText('#dkaiPeerState','对方 DKTS '+next.version.join('.')+' · '+(next.connected?'已连接':'未连接'));
           }else{
             update(next);
+            await refreshScopedMcp();
           }
         });
       }catch{
@@ -79,6 +194,9 @@
     function bind(){
       Object.entries({Refresh:'status',Initialize:'initialize',Copy:'copy',Pair:'pair',Revoke:'revoke',Start:'start',Stop:'stop',Query:'query'}).forEach(([id,action])=>dom.on(get(id),'click',()=>void run(action)));
       ['Device','Interface'].forEach(id=>dom.on(get(id),'change',paint));
+      ['Target','McpPort'].forEach(id=>dom.on(get(id),'input',paint));
+      dom.on(get('McpPurpose'),'change',paint);
+      Object.entries({Start:'mcp_start',Stop:'mcp_stop',Connect:'mcp_connect',Disconnect:'mcp_disconnect',Copy:'mcp_copy'}).forEach(([id,action])=>dom.on(get('Mcp'+id),'click',()=>void runScopedMcp(action)));
     }
     return async()=>{
       if(unsupported||pending)return;
@@ -92,7 +210,7 @@
           const slot=$('#dkaiPairedStatusSlot');if(!slot)return;
           panel=dom.create('section',{className:'dkai-section hidden',html:peerMarkup});
           panel.id='dkaiPeerPanel';panel.setAttribute('aria-label','配对电脑');dom.append(slot,panel);
-          bind();update(next);
+          bind();update(next);await refreshScopedMcp();
         });
       }catch{/* Native owner is not ready; next settings refresh can retry. */}
       finally{pending=false;if(panel)paint();}

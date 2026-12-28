@@ -15,3 +15,35 @@ test('ordinary Electron settings neither bind native peer controls nor call peer
  await controller.load();assert.equal($('#dkaiModel').value,'fixture');assert.equal($('#dkaiMcpToken').value,'fixture-token');assert.deepEqual(calls,['mcp']);
  await controller.save();assert.deepEqual(calls,['mcp','save','secret','ai']);assert(!ids.some(id=>id.startsWith('#dkaiPeer')));
 });
+
+test('paired current-test resource witness is distinct local-only exact projection, never a generic API',()=>{
+ const ctx=vm.createContext({window:{},structuredClone,console});
+ vm.runInContext(read('src/core/host/capability-runtime.js'),ctx);
+ const W=ctx.window,b=W.DKDSCapabilities,owner='com.dkts.keithley-4200',id='dkts.paired-test-context',w=W.__DKDSPairedContextWitness;
+ const current={schema:1,connection:'connected',selectedTestKind:'pmu-smu-timeline',
+   activeRun:{state:'running',kind:'test',rows:42,points:100},shutdownUnknown:false};
+ const set=(v=current,other={})=>b.register(owner,id,{version:'0.8.287',remote:false,methods:{snapshot:()=>v},...other});
+ assert.equal(w(),null);
+ // Existing connection status alone cannot satisfy the new witness.
+ b.register(owner,'dkts.paired-status',{version:'0.8.287',remote:false,methods:{snapshot:()=>({connected:true})}});
+ assert.equal(w(),null);
+ set();assert.deepEqual(JSON.parse(JSON.stringify(w())),{...current,version:'0.8.287'});
+ set({...current,activeRun:null,selectedTestKind:null,connection:'disconnected',shutdownUnknown:true});
+ assert.deepEqual(JSON.parse(JSON.stringify(w())),{schema:1,version:'0.8.287',connection:'disconnected',selectedTestKind:null,activeRun:null,shutdownUnknown:true});
+ for(const v of [
+   {...current,serial:'secret'}, {...current,rawRows:[1]}, {...current,projectId:'secret'}, {...current,authorization:true},
+   {...current,connection:'arbitrary'}, {...current,selectedTestKind:'user test name'}, {...current,shutdownUnknown:'false'},
+   {...current,activeRun:{...current.activeRun,runId:'private'}}, {...current,activeRun:{...current.activeRun,error:'private'}},
+   {...current,activeRun:{...current.activeRun,rows:-1}}, {...current,activeRun:{...current.activeRun,rows:9007199254740992}},
+   {...current,activeRun:{...current.activeRun,points:'100'}}, {...current,activeRun:{...current.activeRun,kind:'other'}},
+   {...current,activeRun:{...current.activeRun,state:'idle'}}, {...current,activeRun:undefined}
+ ]){set(v);assert.equal(w(),null);}
+ set({...current,activeRun:{...current.activeRun,points:null}});
+ assert.equal(w().activeRun.points,null);
+ set(current,{remote:true});assert.equal(w(),null);
+ set(current,{version:'99999.0.0'});assert.equal(w(),null);
+ set(current,{methods:{snapshot:()=>current,mutate:()=>{throw Error('Never invoke');}}});assert.equal(w(),null);
+ b.register('wrong',id,{version:'0.8.287',remote:false,methods:{snapshot:()=>current}});
+ assert.equal(w(),null);set();b.unregister(id);assert.equal(w(),null);
+ const d=Object.getOwnPropertyDescriptor(W,'__DKDSPairedContextWitness');assert.equal(d.writable,false);assert.equal(d.configurable,false);
+});

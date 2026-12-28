@@ -37,7 +37,7 @@ async fn confirm(window:&WebviewWindow,title:&str,message:String)->Result<bool,S
 fn proof_root(app:&AppHandle)->Result<Option<PathBuf>,String>{
  if !std::env::args().any(|a|a=="--paired-peer-product-proof"){return Ok(None);}
  let phase=std::env::var("DKDS_TOP_QA_PHASE").map_err(|_|deny())?;
- if app.config().identifier!="com.dk.datastudio.tauripreview"||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||!matches!(phase.as_str(),"mcp-peer-product"|"mcp-peer-product-reopen"){return Err(deny());}
+ if app.config().identifier!="com.dk.datastudio.tauripreview"||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||!(matches!(phase.as_str(),"mcp-peer-product"|"mcp-peer-product-reopen")||(cfg!(feature="paired-status-mcp-candidate")&&matches!(phase.as_str(),"mcp-peer-scope-provider"|"mcp-peer-scope-receiver"))||crate::lan_project_native::paired_context_fixture_selected()){return Err(deny());}
  let tmp=fs::canonicalize(std::env::var_os("RUNNER_TEMP").ok_or_else(deny)?).map_err(|_|deny())?;
  let root=fs::canonicalize(std::env::var_os("DKDS_TOP_QA_DIR").ok_or_else(deny)?).map_err(|_|deny())?;
  let parent=root.parent().ok_or_else(deny)?;let name=parent.file_name().and_then(|x|x.to_str()).ok_or_else(deny)?;let prefix="dkds-peer-product-";
@@ -70,8 +70,8 @@ struct Active{peer:Identity,choice:EnabledChoice,endpoint:Option<Endpoint>,cache
 impl Active{async fn stop(mut self){self.cache.invalidate();self.poll.abort();if let Some(e)=self.endpoint.take(){e.stop().await;}let _=(&mut self.poll).await;}}
 impl Drop for Active{fn drop(&mut self){self.cache.invalidate();self.poll.abort();self.endpoint.take();}}
 #[derive(Default)]struct State{store:Option<(PathBuf,File)>,active:Option<Active>,approval:Option<EnabledChoice>}
-pub(crate) struct Host{state:Mutex<State>,serial:tokio::sync::Mutex<()>,epoch:watch::Sender<u64>,project:project::ProjectSlots,activity:Mutex<Vec<std::sync::Weak<()>>>,#[cfg(feature="top-ci")] fixture_ports:Mutex<Option<[u16;2]>>}
-impl Default for Host{fn default()->Self{let(epoch,_)=watch::channel(1);Self{state:Mutex::new(State::default()),serial:tokio::sync::Mutex::new(()),epoch,project:Default::default(),activity:Default::default(),#[cfg(feature="top-ci")] fixture_ports:Mutex::new(None)}}}
+pub(crate) struct Host{state:Mutex<State>,serial:tokio::sync::Mutex<()>,epoch:watch::Sender<u64>,project:project::ProjectSlots,activity:Mutex<Vec<std::sync::Weak<()>>>,#[cfg(feature="paired-status-mcp-candidate")] scoped_mcp:scoped_mcp::Slots,#[cfg(feature="top-ci")] fixture_ports:Mutex<Option<[u16;2]>>}
+impl Default for Host{fn default()->Self{let(epoch,_)=watch::channel(1);Self{state:Mutex::new(State::default()),serial:tokio::sync::Mutex::new(()),epoch,project:Default::default(),activity:Default::default(),#[cfg(feature="paired-status-mcp-candidate")] scoped_mcp:Default::default(),#[cfg(feature="top-ci")] fixture_ports:Mutex::new(None)}}}
 impl Host{
  // Weak receipts outlive slot removal until native task/child/receiver
  // ownership is actually dropped. Admission serializes new IPC with hot hold.
@@ -84,6 +84,7 @@ impl Host{
   let _serial=self.serial.try_lock().map_err(|_|"Native paired settings transition not idle")?;
   let state=self.state.try_lock().map_err(|_|"Native paired status state not idle")?;
   let project=self.project.hot_zero_other()?;
+  #[cfg(feature="paired-status-mcp-candidate")] let project=project.checked_add(self.scoped_mcp.hot_zero_other()?).ok_or("Native scoped MCP inventory overflow")?;
   let mut ledger=self.activity.try_lock().map_err(|_|"Native paired cleanup inventory not idle")?;
   ledger.retain(|weak|weak.strong_count()!=0);
   let receipts=u32::try_from(ledger.len()).map_err(|_|"Native paired activity overflow")?;
@@ -96,7 +97,7 @@ impl Host{
  fn epoch(&self)->u64{*self.epoch.borrow()}
  fn check(&self,app:&AppHandle,window:&WebviewWindow,owner:u64,epoch:u64)->Result<(),String>{if self.epoch()!=epoch||generation(app,window)?!=owner{return Err(deny());}Ok(())}
  fn take_active(&self)->Option<Active>{self.epoch.send_modify(|x|*x=x.wrapping_add(1));self.state.lock().ok()?.active.take()}
- pub(crate) fn invalidate(&self){self.project.invalidate();self.epoch.send_modify(|x|*x=x.wrapping_add(1));let active=self.state.lock().ok().and_then(|mut s|{s.approval.take();s.active.take()});drop(active);}
+ pub(crate) fn invalidate(&self){#[cfg(feature="paired-status-mcp-candidate")] self.scoped_mcp.invalidate();self.project.invalidate();self.epoch.send_modify(|x|*x=x.wrapping_add(1));let active=self.state.lock().ok().and_then(|mut s|{s.approval.take();s.active.take()});drop(active);}
  fn root(app:&AppHandle)->Result<PathBuf,String>{if let Some(root)=proof_root(app)?{return Ok(root.join("host"));}Ok(app.path().app_local_data_dir().map_err(|_|deny())?.join("paired-peer"))}
  fn store(&self,root:&Path,create:bool)->Result<Option<Arc<DeviceKey>>,String>{
   let exists=match fs::symlink_metadata(root.join("mcp-device-key.dpapi")){Ok(m) if m.file_type().is_file()=>true,Ok(_)=>return Err(deny()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>false,Err(_)=>return Err(deny())};
@@ -105,10 +106,14 @@ impl Host{
   Ok(Some(Arc::new(DeviceKey::load_or_create(root)?)))
  }
  fn rows(&self,app:&AppHandle)->Result<Value,String>{use network_interface::{Addr,NetworkInterface,NetworkInterfaceConfig};let root=Self::root(app)?;let key=self.store(&root,false)?;let mut interfaces=Vec::new();if proof_root(app)?.is_some(){interfaces.push(json!({"index":0,"address":"127.0.0.1","name":"Hosted loopback fixture"}));}else{for row in NetworkInterface::show().unwrap_or_default().into_iter().take(64){for addr in row.addr.into_iter().take(16){let Addr::V4(a)=addr else{continue};if NetScope::select_lan(row.index,a.ip).is_ok(){let name:String=row.name.chars().filter(|c|!c.is_control()).take(96).collect();interfaces.push(json!({"index":row.index,"address":a.ip.to_string(),"name":name}));}}}}let mut result=json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"interfaces":interfaces,"initialized":false,"peers":[],"revision":0,"running":false});if let Some(key)=key{let own=Card::own(lan_id(key.public_key()),&key).map_err(|_|deny())?;let book=dpapi::load(&root,key.public_key())?;let mut peers=Vec::new();for r in &book.peers{peers.push(json!({"id":r.card.stable_peer,"fingerprint":hex(r.card.fingerprint().map_err(|_|deny())?)}));}result["initialized"]=json!(true);result["ownCard"]=json!(serde_json::to_string(&own).map_err(|_|deny())?);result["ownFingerprint"]=json!(hex(own.fingerprint().map_err(|_|deny())?));result["peers"]=json!(peers);result["revision"]=json!(book.revision);}if let Some(active)=self.state.lock().map_err(|_|deny())?.active.as_ref(){if let Some(e)=active.endpoint.as_ref().filter(|e|e.running()){result["running"]=json!(true);result["address"]=json!(e.addr().to_string());result["activePeer"]=json!(active.peer.stable_peer);}}Ok(result)}
- async fn stop_peer(&self,id:&Identity){let active=self.state.lock().ok().and_then(|mut s|{if s.approval.as_ref().is_some_and(|a|&a.peer==id){s.approval.take();}if s.active.as_ref().is_some_and(|a|&a.peer==id){s.active.take()}else{None}});if let Some(a)=active{a.stop().await;}}
+ async fn stop_peer(&self,id:&Identity){#[cfg(feature="paired-status-mcp-candidate")] self.scoped_mcp.invalidate();let active=self.state.lock().ok().and_then(|mut s|{if s.approval.as_ref().is_some_and(|a|&a.peer==id){s.approval.take();}if s.active.as_ref().is_some_and(|a|&a.peer==id){s.active.take()}else{None}});if let Some(a)=active{a.stop().await;}}
 #[cfg(feature="top-ci")]
 pub(crate) async fn product_fixture(&self,app:&AppHandle,window:&WebviewWindow,action:&str)->Result<Value,String>{
  let fixture=proof_root(app)?.ok_or_else(deny)?;let owner=generation(app,window)?;
+ #[cfg(feature="paired-status-mcp-candidate")]
+ if matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("mcp-peer-scope-provider"|"mcp-peer-scope-receiver"))||crate::lan_project_native::paired_context_fixture_selected(){
+   return scoped_mcp::fixture(self,app,window,&fixture,action);
+ }
  if std::env::var("DKDS_TOP_QA_PHASE").as_deref()!=Ok("mcp-peer-product"){return Err(deny());}
  let client_root=fixture.join("client");
  match action{
@@ -143,10 +148,16 @@ pub(crate) async fn product_fixture(&self,app:&AppHandle,window:&WebviewWindow,a
 }
  pub(crate) async fn project_command(&self,app:&AppHandle,window:&WebviewWindow,request:crate::mcp_peer_ipc::ProjectRequest)->Result<Value,String>{self.project.command(self,app,window,request).await}
  pub(crate) async fn command(&self,app:&AppHandle,window:&WebviewWindow,request:Request)->Result<Value,String>{
+  if request.scoped_mcp(){
+   #[cfg(feature="paired-status-mcp-candidate")]
+   {return self.scoped_mcp.command(self,app,window,request).await}
+   #[cfg(not(feature="paired-status-mcp-candidate"))]
+   {return if matches!(request,Request::McpStatus){Ok(json!({"supported":false}))}else{Err("配对 MCP 不支持。".into())}}
+  }
   let owner=generation(app,window)?;if matches!(&request,Request::Stop){if let Some(a)=self.take_active(){a.stop().await;}return self.rows(app);}let _serial=self.serial.try_lock().map_err(|_|"正在处理配对设置。")?;let epoch=self.epoch();let root=Self::root(app)?;if matches!(&request,Request::Status){return self.rows(app);}let key=self.store(&root,matches!(&request,Request::Initialize))?.ok_or("请先生成本机配对卡。")?;if matches!(&request,Request::Initialize){return self.rows(app);}let book=dpapi::load(&root,key.public_key())?;
   match request{
-   Request::Pair{card}=>{let offer=Card::parse(card.as_bytes()).map_err(|_|deny())?;if offer.user!=1||offer.stable_peer!=lan_id(offer.public_key).stable_peer{return Err(deny());}let Some(prompt)=book.plan(offer).map_err(|_|deny())? else{return self.rows(app)};let message=format!("请对照另一台电脑配对卡显示的完整指纹。\n设备：{}\n指纹：\n{}\n此步骤建立设备身份信任，状态查询范围不变；工程共享需另行确认。\n{}",prompt.offer.stable_peer,hex(prompt.fingerprint),prompt.replaces.map(|x|format!("替换旧指纹 {}",hex(x))).unwrap_or_default());let id=lan_id(prompt.offer.public_key);let yes=confirm(window,"确认设备配对",message).await?;self.check(app,window,owner,epoch)?;if let Some(next)=book.approve(prompt,yes).map_err(|_|deny())?{self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;self.project.invalidate();dpapi::commit(&root,&book,&next)?;}self.rows(app)}
-   Request::Revoke{peer,fingerprint,revision}=>{let id=selected(&book,revision,&peer,&fingerprint)?;let next=book.revoke(revision,&peer,parse_fp(&fingerprint)?).map_err(|_|deny())?;self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;self.project.invalidate();dpapi::commit(&root,&book,&next)?;self.rows(app)}
+   Request::Pair{card}=>{let offer=Card::parse(card.as_bytes()).map_err(|_|deny())?;if offer.user!=1||offer.stable_peer!=lan_id(offer.public_key).stable_peer{return Err(deny());}let Some(prompt)=book.plan(offer).map_err(|_|deny())? else{return self.rows(app)};let message=format!("请对照另一台电脑配对卡显示的完整指纹。\n设备：{}\n指纹：\n{}\n此步骤建立设备身份信任，状态查询范围不变；工程共享需另行确认。\n{}",prompt.offer.stable_peer,hex(prompt.fingerprint),prompt.replaces.map(|x|format!("替换旧指纹 {}",hex(x))).unwrap_or_default());let id=lan_id(prompt.offer.public_key);let yes=confirm(window,"确认设备配对",message).await?;self.check(app,window,owner,epoch)?;if let Some(next)=book.approve(prompt,yes).map_err(|_|deny())?{self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;#[cfg(feature="paired-status-mcp-candidate")] self.scoped_mcp.invalidate();self.project.invalidate();dpapi::commit(&root,&book,&next)?;}self.rows(app)}
+   Request::Revoke{peer,fingerprint,revision}=>{let id=selected(&book,revision,&peer,&fingerprint)?;let next=book.revoke(revision,&peer,parse_fp(&fingerprint)?).map_err(|_|deny())?;self.stop_peer(&id).await;self.check(app,window,owner,epoch)?;#[cfg(feature="paired-status-mcp-candidate")] self.scoped_mcp.invalidate();self.project.invalidate();dpapi::commit(&root,&book,&next)?;self.rows(app)}
    Request::Start{peer,fingerprint,revision,index,address:ip,port}=>{
     let id=selected(&book,revision,&peer,&fingerprint)?;let scope=scope_for(app,index,address(&ip)?)?;
     let choice=EnabledChoice{scope,port,peer:id.clone(),fingerprint:parse_fp(&fingerprint)?,owner};
@@ -191,3 +202,7 @@ mod tests{
 // Separate project consent/session authority, not the status endpoint.
 #[path="mcp_peer_project_product.rs"]
 mod project;
+
+#[cfg(feature="paired-status-mcp-candidate")]
+#[path="mcp_peer_scoped_status_product.rs"]
+mod scoped_mcp;

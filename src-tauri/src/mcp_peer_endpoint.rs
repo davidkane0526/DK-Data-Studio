@@ -500,3 +500,7 @@ mod tests {
 #[cfg(feature = "paired-peer")]
 #[path = "mcp_peer_project_transport.rs"]
 pub(crate) mod project;
+
+#[cfg(feature="paired-status-mcp-candidate")]
+#[path = "mcp_peer_scoped_status_transport.rs"]
+pub(crate) mod scoped_status;

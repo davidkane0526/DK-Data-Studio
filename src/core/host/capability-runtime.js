@@ -268,6 +268,39 @@
     const f=r.methods.get('snapshot');if(typeof f!=='function')return null;
     try{const v=f();return v&&Object.keys(v).length===1&&typeof v.connected==='boolean'?{version:r.version,connected:v.connected}:null;}catch{return null;}
   }});
+  // Distinct native read-only current-test witness. The native endpoint
+  // alone owns cross-computer purpose consent, exact project/tab lifetime and
+  // pre/post-COM checks. The ordinary capability registry must never export it
+  // remotely or treat local status permission as this separate purpose.
+  const pairedTestKinds=new Set(['iv','dc','transfer','output','dualgate','dualgate-sync','pund','endurance','pe-loop','prog-erase','retention','arb','pmu-smu-corun','pmu-smu-hybrid','pmu-smu-interleave','time','smu-list-pulse','pulse','cv','stress','bti','hci','pmu-smu-timeline']);
+  const pairedConnections=new Set(['disconnected','connecting','connected','error']);
+  const pairedRunStates=new Set(['running','stopping','completed','stopped','failed']);
+  const pairedRunKinds=new Set(['test','routine']);
+  const exactObject=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
+    Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+  const count=value=>Number.isSafeInteger(value)&&value>=0;
+  Object.defineProperty(window,'__DKDSPairedContextWitness',{configurable:false,writable:false,value:()=>{
+    const r=local.get('dkts.paired-test-context');
+    if(!r||r.owner!=='com.dkts.keithley-4200'||r.remote!==false||r.methods.size!==1||
+      typeof r.version!=='string'||! /^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$/.test(r.version)||
+      r.version.split('.').some(x=>Number(x)>65535))return null;
+    const f=r.methods.get('snapshot');if(typeof f!=='function')return null;
+    try{
+      const v=f();
+      if(!exactObject(v,['schema','connection','selectedTestKind','activeRun','shutdownUnknown'])||v.schema!==1||
+        !pairedConnections.has(v.connection)||(v.selectedTestKind!==null&&!pairedTestKinds.has(v.selectedTestKind))||
+        typeof v.shutdownUnknown!=='boolean')return null;
+      let activeRun=null;
+      if(v.activeRun!==null){
+        const a=v.activeRun;
+        if(!exactObject(a,['state','kind','rows','points'])||!pairedRunStates.has(a.state)||!pairedRunKinds.has(a.kind)||
+          !count(a.rows)||(a.points!==null&&!count(a.points)))return null;
+        activeRun={state:a.state,kind:a.kind,rows:a.rows,points:a.points};
+      }
+      return {schema:1,version:r.version,connection:v.connection,selectedTestKind:v.selectedTestKind,activeRun,shutdownUnknown:v.shutdownUnknown};
+    }catch{return null;}
+  }});
+
   window.DKDSCapabilities = Object.freeze({
     version:VERSION,schema:SCHEMA,
     register, unregister, removeOwner, snapshot, importRemote, get, list, invoke, proxy, localProxy,
