@@ -229,6 +229,7 @@ impl ProductRunSource{
         // routine and already paired peer. No listener exists until it succeeds.
         let mut consent=true;
         if action=="approve"{
+            #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-approve-enter");}
             if !self.current().await{return fail()}
             let (steps,loops)={
                 let mut s=self.state.lock().await;
@@ -237,7 +238,9 @@ impl ProductRunSource{
             };
             let prompt=crate::confirm::Prompt::new("授权选定流程 MCP",self.prompt.message(&steps,loops),"授权");
             let w=self.owner.window().clone();
+            #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-approve-prompt-ready");}
             consent=if w.is_focused().unwrap_or(false){crate::confirm::ask(&w,prompt).await.unwrap_or(false)}else{false};
+            #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-approve-accepted {}",consent);}
             self.state.lock().await.confirming=false;
         }
         let current=self.current().await.then_some(self.attestation);

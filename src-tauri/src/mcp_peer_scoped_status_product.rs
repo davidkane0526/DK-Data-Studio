@@ -200,7 +200,11 @@ impl Slots{
         let product_source=if product_run&&target.is_none(){
             let prompt=crate::mcp_peer_run_product::Prompt{peer:id.stable_peer.clone(),fingerprint:hex(fp),address:format!("{}:{}",ip,port)};
             let source=crate::mcp_peer_run_product::ProductRunSource::capture(app,fp,epoch,revision,activity.clone(),prompt).await
-                .map_err(|_|"选定流程尚不可用。请检查原工程归档、设备连接和上一流程恢复状态。")?;
+                .map_err(|_|{
+                    #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-source-capture-failed");}
+                    "选定流程尚不可用。请检查原工程归档、设备连接和上一流程恢复状态。"
+                })?;
+            #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-source-capture-ok");}
             if !source.current().await{return Err(deny())}Some(source)
         }else{None};
         let access=if product_run{"DKTS exact selected saved routine; start/status/owned stop only. No settings or existing data changes."}else if run_fixture{"DKTS selected routine control fixture only (synthetic, no instrument)."}else if context{"DKTS current test context only (type, run state and counts; no names, measurement values or commands)."}else{"DKTS connection status only."};
@@ -238,8 +242,10 @@ impl Slots{
             if let Some(source)=product_source{
                 let lease_check=lease.clone();
                 if source.initialize(Arc::new(move||lease_check.live())).await.is_err(){
+                    #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-initialize-declined-or-failed");}
                     lease.invalidate();let _=source.retire().await;return Err("选定流程未授权或本机预检未完成。".into())
                 }
+                #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-initialize-ok");}
                 let endpoint=match Provider::open_product_run(lease.clone(),port,source.clone()).await{
                     Ok(e)=>e,Err(_)=>{lease.invalidate();let _=source.retire().await;return Err(deny())}
                 };
@@ -353,6 +359,8 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
             let p=std::env::var("DKDS_PAIRED_SCOPE_PROOF_PORT").map_err(|_|deny())?.parse::<u16>().map_err(|_|deny())?;
             if p<1024||matches!(p,8766|8767|8768){return Err(deny())}Ok(json!(p))
         }
+        "peer-brand-cancel-idle-request" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-cancel-idle-request"),4)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-brand-cancel-idle-done" if branded&&project_provider=>{if host.hot_zero_other()!=Ok(0){return Err(deny())}new_file(&root.join("brand-cancel-idle-done"),b"done")?;Ok(json!(true))},
         "peer-brand-standing-ready" if branded&&project_provider=>{new_file(&root.join("brand-standing-ready"),b"ready")?;Ok(json!(true))},
         "peer-brand-standing-finished" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-standing-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
         "peer-brand-original-reopened" if branded&&project_provider=>{new_file(&root.join("brand-original-reopened"),b"done")?;Ok(json!(true))},

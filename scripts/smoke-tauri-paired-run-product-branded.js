@@ -71,7 +71,7 @@
       stage='actual-local-standing';
       const scan=await until('ports control',()=>{const b=document.querySelector('#dkts-workspace-scan');return b&&!b.disabled&&b});
       scan.click();
-      await until('trusted standing consent control',()=>{const b=document.querySelector('#dkts-local-standing-measurement');return b&&!b.disabled&&b},30000);
+      await until('trusted standing consent control',()=>{const b=document.querySelector('button[data-action-id="dkts-local-standing-measurement"]');return b&&!b.disabled&&b},30000);
       await probe('peer-brand-standing-ready');
       await until('actual trusted local consent selected',()=>probe('peer-brand-standing-finished'),120000);
       await until('standing consent state',async()=>{const row=await ask('status');return row.authorization?.active===true&&row.authorization?.standing===true});
@@ -109,8 +109,11 @@
     await until('actual scope button',()=>start.textContent.trim()===(provider?'开放选定流程 MCP':'连接选定流程 MCP')&&get('Device').value==='0'&&get('Interface').value==='0'&&!start.disabled);
     start.scrollIntoView({block:'center'});await pause(250);await probe('peer-scope-ready');
     stage='actual-independent-native-purposes';
-    let switched=false,reopened=false;
+    let switched=false,cancelIdle=false;
     await until('actual owner scope test complete',async()=>{
+      if(provider&&!cancelIdle&&await probe('peer-brand-cancel-idle-request')&&await probe('peer-scope-idle')){
+        await probe('peer-brand-cancel-idle-done');cancelIdle=true;
+      }
       if(provider&&!switched&&await probe('peer-scope-project-switch')){
         assert(owner()?.tabId===priorOwner.tabId,'original scope before switch');
         stage='native-owner-switch';
@@ -132,20 +135,21 @@
       await until('original native owner restored',()=>owner()?.tabId===priorOwner.tabId&&owner()?.mount>0);
       // Pending original-project raw publication may need same durable owner.
       await until('complete original project journal',async()=>{
-        try{
-          const rows=(await ask('context')).runs.filter(x=>x.id.startsWith('dkts-routine-paired-'));
-          if(rows.length!==3)return false;
-          const records=await Promise.all(rows.map(row=>ask('run_record',{runId:row.id})));
-          if(records.some(row=>row.publicationDeferred||row.source!=='paired-selected-routine'||row.rows>0&&!row.artifactIds?.length))return false;
-          if(records.filter(x=>x.state==='completed').length!==1||records.filter(x=>x.state==='stopped').length!==2)return false;
-          const complete=records.find(x=>x.state==='completed');
-          assert(complete.rows===8&&complete.shutdown==='commands-sent','actual complete 2x2x2 rows');
-          for(const row of records)for(const id of row.artifactIds??[]){
-            const table=await raw(id);
-            assert(table&&table.kind==='data.table'&&table.metadata?.rawInstrumentResponse===true,'actual raw table durable references');
-          }
-          return true;
-        }catch(e){if(/timed out/.test(String(e)))throw e;return false}
+        const rows=(await ask('context')).runs.filter(x=>x.id.startsWith('dkts-routine-paired-'));
+        if(rows.length<3)return false;
+        assert(rows.length===3,'unexpected extra stable run');
+        const records=await Promise.all(rows.map(row=>ask('run_record',{runId:row.id})));
+        if(records.some(row=>row.publicationDeferred||row.rows>0&&!row.artifactIds?.length))return false;
+        assert(records.every(row=>row.source==='paired-selected-routine'),'unexpected original source');
+        if(records.some(x=>!['completed','stopped','failed'].includes(x.state)))return false;
+        assert(records.filter(x=>x.state==='completed').length===1&&records.filter(x=>x.state==='stopped').length===2,'wrong actual terminal outcomes');
+        const complete=records.find(x=>x.state==='completed');
+        assert(complete.rows===8&&complete.shutdown==='commands-sent','actual complete 2x2x2 rows');
+        for(const row of records)for(const id of row.artifactIds??[]){
+          const table=await raw(id);
+          assert(table&&table.kind==='data.table'&&table.metadata?.rawInstrumentResponse===true,'actual raw table durable references');
+        }
+        return true;
       },45000);
       await until('native scoped journal fully retired',()=>probe('peer-scope-idle'),45000);
       for(const [i,id] of previousIds.entries())assert(JSON.stringify(await raw(id))===priorBytes[i],'original raw unchanged');

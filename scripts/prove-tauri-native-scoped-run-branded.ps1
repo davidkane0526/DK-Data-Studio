@@ -324,6 +324,10 @@ try {
   # confirmation. Cancel and re-approve, never copy an approval bit.
   Decide-Scope $provider $b '开放选定流程 MCP' '授权选定流程 MCP' $false
   Port-Closed $port
+  # Prior cancelled native mailbox must actually retire (not an arbitrary
+  # sleep or a bypass). Bound the observed idle transition for this test.
+  Set-Content -LiteralPath (Join-Path $provider.Root 'brand-cancel-idle-request') -NoNewline -Encoding ascii -Value 'true'
+  Wait-File $provider.Process (Join-Path $provider.Root 'brand-cancel-idle-done') 12
   Decide-Scope $provider $b '开放选定流程 MCP' '授权选定流程 MCP' $true
   $null=Button $provider '停止开放 MCP' $true
   Decide-Scope $receiver $a '连接选定流程 MCP' '连接选定流程 MCP' $false
@@ -468,7 +472,7 @@ try {
   Write-Host ('BRANDED_PRODUCT_SUMMARY '+($local|ConvertTo-Json -Compress))
   Write-Host 'PAIRED BRANDED PRODUCT PASS: actual temporary signed DKTS selector, actual independent identity and purpose consent, stable owned run and replay, native loopback finite KXCI, original project durable archive and both ports closed.'
 }catch{
- foreach($app in @($provider,$receiver)){if($app){foreach($log in @($app.Out,$app.Err)){if(Test-Path -LiteralPath $log){foreach($line in (@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -First 12)+@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -Last 40)+@(Get-Content -LiteralPath $log -Tail 30|Where-Object{$_ -notmatch '^RUN_RENDERER_BRIDGE_TRACE '}))){if($line -match '^(FAIL|PASS native paired run-renderer|DKDS_PAIRED_PROOF|RUN_RENDERER_(NATIVE|LOCAL)_SUMMARY|BRANDED_PRODUCT_SUMMARY|RUN_RENDERER_BRIDGE_TRACE|PASS native paired branded)'){$safe=($line -replace '[0-9a-f]{32,}','<redacted>' -replace '[\x00-\x1F]','');Write-Host ($safe.Substring(0,[Math]::Min(240,$safe.Length)))}}}}}}
+ foreach($app in @($provider,$receiver)){if($app){foreach($log in @($app.Out,$app.Err)){if(Test-Path -LiteralPath $log){foreach($line in (@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -First 12)+@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -Last 40)+@(Get-Content -LiteralPath $log -Tail 30|Where-Object{$_ -notmatch '^RUN_RENDERER_BRIDGE_TRACE '}))){if($line -match '^(FAIL|PASS native paired run-renderer|DKDS_PAIRED_PROOF|RUN_RENDERER_(NATIVE|LOCAL)_SUMMARY|BRANDED_PRODUCT_SUMMARY|BRANDED_PRODUCT_TRACE|RUN_RENDERER_BRIDGE_TRACE|PASS native paired branded)'){$safe=($line -replace '[0-9a-f]{32,}','<redacted>' -replace '[\x00-\x1F]','');Write-Host ($safe.Substring(0,[Math]::Min(240,$safe.Length)))}}}}}}
  throw
 }finally{
  Set-Clipboard -Value 'empty synthetic clipboard'
