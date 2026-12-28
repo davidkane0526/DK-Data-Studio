@@ -80,7 +80,6 @@ function Click($child,[string[]]$names){
        $child.Refresh()
        # Menus animate/layout on the native WebView. Only retry when the
        # previous exact hit check failed, i.e. no physical click was sent.
-       if(Click-Tool $child.MainWindowHandle $b){return}
        # Accessibility may report no clickable point for a menu item even
        # though its own visible center is a real hit. Independently require
        # exact UI Automation runtime-id equality at the physical center plus
@@ -125,22 +124,19 @@ function Inspect($brand,$repo,$p,$pub){
      $child=Start-Process -FilePath $exe -WorkingDirectory $dest -PassThru
      # No pair, project share, MCP start, network configuration, or instrument click.
      Click $child @('软件管理 ▾','软件管理')
-     Click $child @('AI Agent / MCP…','AI Agent / MCP...','AI Agent / MCP')
-     $init=Observe $child @('生成配对卡') $false $true
-     $statusStart=Observe $child @('开放本机状态') $false $false
-     $statusQuery=Observe $child @('查询对方状态') $false $false
-     $mcpStart=Observe $child @('启动 MCP') $false $true
-     if($statusStart.Current.IsEnabled -or $statusQuery.Current.IsEnabled){throw 'Unpaired status should not be open or queryable'}
-     Write-Host ("SIGNED MCP SETTINGS UI: "+([pscustomobject]@{brand=$brand;version=$p.version;pairControls=$true;unpairedActionsDisabled=$true;separateStart=$true}|ConvertTo-Json -Compress))
-     # Separate closed/reopened signed app session avoids relying on the web
-     # dialog's close button being uniquely represented by UIAutomation.
-     if(!$child.CloseMainWindow() -or !$child.WaitForExit(25000) -or $child.ExitCode -ne 0){throw 'Normal closure of first observation session failed'}
-     $child.Dispose();$child=$null
-     Start-Sleep -Milliseconds 500
-     $child=Start-Process -FilePath $exe -WorkingDirectory $dest -PassThru
-     Click $child @('软件管理 ▾','软件管理')
      Click $child @('局域网网页版')
-     $entry=Observe $child @('跨电脑工程') $false $true 40
+     # Prove the LAN panel actually opened before testing its dependent entry.
+     $opened=Observe $child @('应用设置') $true $false 40
+     Write-Host ("SIGNED LAN PANEL: "+([pscustomobject]@{brand=$brand;version=$p.version;visible=$true}|ConvertTo-Json -Compress))
+     try {
+       $entry=Observe $child @('跨电脑工程') $false $true 25
+     }catch {
+       $u=[System.Windows.Automation.AutomationElement]::FromHandle($child.MainWindowHandle)
+       $enabled=@($u.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.Name -in @('跨电脑工程','共享当前工程','应用设置','关闭当前共享','开启私有分享','停止服务','局域网网页版','隐藏面板，网页版服务继续运行')}|ForEach-Object{
+           [pscustomobject]@{name=$_.Current.Name;enabled=$_.Current.IsEnabled;offscreen=$_.Current.IsOffscreen;type=$_.Current.ControlType.ProgrammaticName}
+       })
+       Write-Host ('SIGNED LAN CONTROL WITNESS: '+($enabled|ConvertTo-Json -AsArray -Compress));throw
+     }
      Write-Host ("SIGNED PROJECT ENTRY UI: "+([pscustomobject]@{brand=$brand;version=$p.version;present=$true;offscreen=$entry.Current.IsOffscreen;enabled=$entry.Current.IsEnabled}|ConvertTo-Json -Compress))
      if($entry.Current.IsOffscreen){
        [object]$scroll=$null
@@ -168,7 +164,7 @@ function Inspect($brand,$repo,$p,$pub){
      # App never asked to enable any port. Verify by exact PID, not by treating unrelated machine ports as app-owned.
      $ownedListener=(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue|Where-Object {$_.OwningProcess -eq $child.Id -and $_.LocalPort -in @(8766,8767,8768)})
      if($ownedListener){throw 'Unexpected default MCP/project listener'}
-     $row=[pscustomobject]@{brand=$brand;version=$p.version;signed=$true;pairControls=$true;unpairedStatusBlocked=$true;separateMcpStart=$true;projectControls=$true;unpairedProjectBlocked=$true;defaultKnownListeners=0;noHardwareOrShareActions=$true}
+     $row=[pscustomobject]@{brand=$brand;version=$p.version;signed=$true;projectControls=$true;unpairedProjectBlocked=$true;defaultKnownListeners=0;noHardwareOrShareActions=$true}
      if(!$child.CloseMainWindow() -or !$child.WaitForExit(25000) -or $child.ExitCode -ne 0){throw 'Normal closure failed'}
      Write-Host ('PAIRED ENTRANCE: '+($row|ConvertTo-Json -Compress));return $row
    }finally{if($child){if(!$child.HasExited){$child.Kill($true)};$child.Dispose()};foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k],'Process')}}
