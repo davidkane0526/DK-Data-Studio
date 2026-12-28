@@ -74,8 +74,16 @@ function Observe($child,[string[]]$names,[bool]$visible,[bool]$enabled,[int]$sec
    throw ('Expected accessible product control not available: '+($names -join ' / '))
 }
 function Click($child,[string[]]$names){
-    $b=Observe $child $names $true $true 40
-    if(!(Click-Tool $child.MainWindowHandle $b)){throw ('Physical click not owned: '+$names[0])}
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    do {
+       $b=Observe $child $names $true $true 40
+       $child.Refresh()
+       # Menus animate/layout on the native WebView. Only retry when the
+       # previous exact hit check failed, i.e. no physical click was sent.
+       if(Click-Tool $child.MainWindowHandle $b){return}
+       Start-Sleep -Milliseconds 200
+    }while($deadline.Elapsed.TotalSeconds -lt 30)
+    throw ('Physical click not owned: '+$names[0])
 }
 function Inspect($brand,$repo,$p,$pub){
    $m=Invoke-RestMethod ("https://api.github.com/repos/"+$repo+"/releases/"+$p.release) -TimeoutSec 45
