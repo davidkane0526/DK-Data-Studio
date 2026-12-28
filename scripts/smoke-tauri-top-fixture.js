@@ -1195,7 +1195,7 @@
     }
   }catch(error){
     if(main)await invoke('top_fixture_report',{passed:false,message:globalThis.__dkdsNativeZipQaPhase==='top-presentation'?
-      'DKDS_PRESENTATION_FAILED '+presentationFixtureStage: /^mcp-peer-(?:product(?:-reopen)?|scope-(?:provider|receiver))$/.test(globalThis.__dkdsNativeZipQaPhase||'')?'DKDS_PAIRED_PROOF failed '+pairedFixtureStage+' '+String(error?.message||error).replace(/(?:[a-f0-9]{32,}|[A-Za-z0-9+/=]{64,})/g,'<redacted>').replace(/[\r\n]/g,' ').slice(0,160):String(error?.message||error).slice(0,1000)});
+      'DKDS_PRESENTATION_FAILED '+presentationFixtureStage: /^mcp-peer-(?:product(?:-reopen)?|(?:scope|context|run)-(?:provider|receiver))$/.test(globalThis.__dkdsNativeZipQaPhase||'')?'DKDS_PAIRED_PROOF failed '+pairedFixtureStage+' '+String(error?.message||error).replace(/(?:[a-f0-9]{32,}|[A-Za-z0-9+/=]{64,})/g,'<redacted>').replace(/[\r\n]/g,' ').slice(0,160):String(error?.message||error).slice(0,1000)});
     else channel.postMessage({type:'failed',message:String(error?.message||error).slice(0,1000)});
   }
 })();

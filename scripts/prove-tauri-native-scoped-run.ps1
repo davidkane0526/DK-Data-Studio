@@ -95,7 +95,7 @@ function Wait-Gone($p,[string]$title,[IntPtr]$h){
  while([DateTime]::UtcNow -lt $deadline){if($p.HasExited -or ![PairedProductDialogProof]::StillVisible($h)){Start-Sleep -Milliseconds 400;return};Start-Sleep -Milliseconds 25}
  throw 'Native modal did not close.'
 }
-function Finish-ProductProcess($p,[string]$stdout,[string]$stderr,[string]$marker){if(!$p.WaitForExit(45000)){throw 'Paired product fixture timed out.'};$p.WaitForExit();$out=[IO.File]::ReadAllText($stdout);$err=[IO.File]::ReadAllText($stderr);if($p.ExitCode -ne 0 -or !$out.Contains($marker)){throw 'Paired product fixture did not emit exact marker.'};Write-Host $marker}
+function Finish-ProductProcess($p,[string]$stdout,[string]$stderr,[string]$marker){if(!$p.WaitForExit(45000)){throw 'Paired product fixture timed out.'};$p.WaitForExit();$out=[IO.File]::ReadAllText($stdout);$err=[IO.File]::ReadAllText($stderr);if($p.ExitCode -ne 0 -or !$out.Contains($marker)){throw ('Paired product fixture did not emit exact marker; exit='+$p.ExitCode+'; expected='+$marker)};Write-Host $marker}
 
 Add-Type @'
 using System;
