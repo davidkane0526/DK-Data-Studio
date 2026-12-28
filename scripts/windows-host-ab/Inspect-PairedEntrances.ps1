@@ -60,9 +60,8 @@ function Observe($child,[string[]]$names,[bool]$visible,[bool]$enabled,[int]$sec
       try{
         $u=[System.Windows.Automation.AutomationElement]::FromHandle($h)
         foreach($name in $names){
-          $cond=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name)
-          $all=@($u.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)|Where-Object{
-            $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+          $all=@($u.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{
+            $_.Current.Name -ceq $name -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
             (!$visible -or (!$_.Current.IsOffscreen -and !$_.Current.BoundingRectangle.IsEmpty)) -and
             (!$enabled -or $_.Current.IsEnabled)})
           if($all.Count -eq 1){return $all[0]}
@@ -140,7 +139,7 @@ function Inspect($brand,$repo,$p,$pub){
           $r=$_.Current.BoundingRectangle;[pscustomobject]@{name=$_.Current.Name;enabled=$_.Current.IsEnabled;offscreen=$_.Current.IsOffscreen;type=$_.Current.ControlType.ProgrammaticName;x=$r.X;y=$r.Y;w=$r.Width;h=$r.Height}
      })
      Write-Host ('SIGNED LAN WITNESS: '+($witness|ConvertTo-Json -AsArray -Depth 3 -Compress))
-     $opened=Observe $child @('应用设置') $false $false 15
+     $opened=Observe $child @('隐藏面板，网页版服务继续运行') $true $true 15
      Write-Host ("SIGNED LAN PANEL: "+([pscustomobject]@{brand=$brand;version=$p.version;present=$true;offscreen=$opened.Current.IsOffscreen}|ConvertTo-Json -Compress))
      try {
        $entry=Observe $child @('跨电脑工程') $false $true 25
