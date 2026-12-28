@@ -1,0 +1,23 @@
+name: Paired run durable journal Windows proof
+on:
+  push:
+    branches: ["proof/paired-run-journal-windows-65"]
+permissions:
+  contents: read
+jobs:
+  windows-pure-rust-file-io:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-run-journal-windows-65' && contains(github.event.head_commit.message, '[paired-run-journal-windows-proof]')
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Windows synthetic journal only
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted fixture only' }
+          rustup toolchain install stable --profile minimal
+          rustc +stable --version
+          cargo +stable test --locked --manifest-path scripts/fixtures/paired-run-journal-proof/Cargo.toml -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic journal test failed' }

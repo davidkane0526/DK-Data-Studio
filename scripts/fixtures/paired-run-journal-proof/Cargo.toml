@@ -1,0 +1,11 @@
+[package]
+name="paired-run-control-durable-journal-candidate"
+version="0.0.0"
+edition="2021"
+[dependencies]
+ring="=0.17.14"
+libc="=0.2.192"
+tempfile="=3.27.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys={version="=0.61.2",features=["Win32_Foundation","Win32_Storage_FileSystem"]}
