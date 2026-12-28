@@ -1,6 +1,6 @@
 #requires -Version 7
 $ErrorActionPreference='Stop'
-if($env:GITHUB_REPOSITORY -cne 'davidkane0526/DK-Data-Studio' -or $env:GITHUB_REF -cne 'refs/heads/proof/paired-mcp-handshake-61' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or !$env:RUNNER_TEMP){throw 'Disposable hosted two-app scope proof only'}
+if($env:GITHUB_REPOSITORY -cne 'davidkane0526/DK-Data-Studio' -or $env:GITHUB_REF -cne 'refs/heads/proof/paired-mcp-status-64' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or !$env:RUNNER_TEMP){throw 'Disposable hosted two-app scope proof only'}
 $exe=(Resolve-Path 'src-tauri/target/release/dkds-tauri-desktop.exe').Path
 if(@(Get-Process -Name 'dkds-tauri-desktop' -ErrorAction SilentlyContinue).Count){throw 'No near-miss process should already exist'}
 Add-Type -AssemblyName WindowsBase,UIAutomationClient,UIAutomationTypes
