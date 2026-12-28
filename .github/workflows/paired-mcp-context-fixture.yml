@@ -34,3 +34,29 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Default feature-off release host failed to compile'}
           cargo +stable check --locked --release --manifest-path src-tauri/Cargo.toml --features "$ordinary,paired-status-mcp-candidate"
           if($LASTEXITCODE -ne 0){throw 'Status-only release host failed to compile'}
+  actual-two-apps:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-mcp-context-64' && contains(github.event.head_commit.message, '[paired-mcp-context-64-ui]')
+    runs-on: windows-latest
+    timeout-minutes: 38
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Build non-distributable current-test candidate
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,paired-test-context-candidate,preview-updater,official-hot-main,native-project-sharing
+          if($LASTEXITCODE -ne 0){throw 'Candidate compile failed'}
+      - name: Verify standard MCP SDK and native current project ownership on two apps
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-save --no-audit --no-fund @modelcontextprotocol/sdk@1.25.1
+          if($LASTEXITCODE -ne 0){throw 'Pinned standard MCP SDK installation failed'}
+          ./scripts/prove-tauri-native-scoped-context.ps1

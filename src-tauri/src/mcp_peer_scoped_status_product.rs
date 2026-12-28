@@ -264,6 +264,7 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
         "peer-scope-ready"=>{new_file(&root.join("scoped-ui-ready"),b"ready")?;Ok(json!(true))}
         "peer-scope-switch"=>Ok(json!(existing(&root.join("scoped-connected"),5)?.as_deref()==Some(b"true".as_slice()))),
         "peer-scope-project-switch" if context&&phase=="mcp-peer-context-provider"=>Ok(json!(existing(&root.join("scoped-project-switch"),4)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-scope-project-switched" if context&&phase=="mcp-peer-context-provider"=>{new_file(&root.join("scoped-project-switched"),b"done")?;Ok(json!(true))},
         "peer-scope-finish"=>Ok(json!(existing(&root.join("scoped-finish"),4)?.as_deref()==Some(b"done".as_slice()))),
         _=>Err(deny()),
     }
