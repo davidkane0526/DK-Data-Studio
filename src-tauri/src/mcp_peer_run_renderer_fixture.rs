@@ -2,7 +2,7 @@
 //! The provider is the native broker and the local renderer uses real DKTS
 //! compiler/runtime against its deterministic in-memory KXCI fixture.
 //! Not a production instrument route; no arbitrary command or real data.
-use std::{collections::{BTreeMap,VecDeque},io,sync::{Arc,Mutex},time::Duration};
+use std::{collections::{BTreeMap,VecDeque},io,sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}},time::Duration};
 use serde_json::{json,Value};
 use ring::rand::{SecureRandom,SystemRandom};
 use tauri::{AppHandle,Manager,WebviewWindow};
@@ -18,6 +18,16 @@ fn fail<T>()->Result<T>{Err(reject().into())}
 use actor::{FixtureActor,NativeAttestation};
 type Live=Arc<dyn Fn()->bool+Send+Sync>;
 const WAIT:Duration=Duration::from_secs(10);
+static SAW_NEXT:AtomicBool=AtomicBool::new(false);
+fn trace(stage:&str){println!("RUN_RENDERER_BRIDGE_TRACE {}",stage)}
+fn error_kind(e:&(dyn std::error::Error+Send+Sync+'static))->&'static str{
+    if let Some(e)=e.downcast_ref::<io::Error>(){match e.kind(){
+        io::ErrorKind::PermissionDenied=>"permission-denied",io::ErrorKind::InvalidData=>"invalid-data",
+        io::ErrorKind::NotFound=>"not-found",io::ErrorKind::AlreadyExists=>"already-exists",
+        io::ErrorKind::WouldBlock=>"would-block",io::ErrorKind::TimedOut=>"timed-out",_=>"io-other"
+    }}else if e.downcast_ref::<serde_json::Error>().is_some(){"typed-json"}else{"other"}
+}
+
 fn token()->Result<String>{
     let mut bytes=[0u8;16];SystemRandom::new().fill(&mut bytes).map_err(|_|reject())?;
     Ok(actor::th(run_control_ledger::Token::from_bytes(bytes).map_err(|_|reject())?))
@@ -53,9 +63,10 @@ pub(crate) struct RendererRunSource{
 impl RendererRunSource{
     pub(crate) async fn capture(app:&AppHandle,peer:[u8;32],epoch:u64,revision:u64,activity:Arc<()>)->Result<Self>{
         if !crate::lan_project_native::paired_run_renderer_fixture_selected(){return fail()}
+        trace("capture-before");
         let owner=Arc::new(crate::lan_project_native::ReceiverScope::capture_tracked(app,Some(activity.clone())).await.ok_or_else(reject)?);
         let attestation=NativeAttestation{peer,owner:owner.run_fixture_owner_hash().ok_or_else(reject)?,epoch,revision};
-        let actor=FixtureActor::new_attested(attestation)?;
+        let actor=FixtureActor::new_attested(attestation)?;trace("capture-ready");
         Ok(Self{app:app.clone(),owner,attestation,state:Arc::new(tokio::sync::Mutex::new(State{
             actor,queue:VecDeque::new(),waiting:BTreeMap::new(),local_reads:BTreeMap::new(),delivery:None,
             lease_token:None,selected:None,live:None,retiring:false,finished:false,
@@ -86,7 +97,8 @@ impl RendererRunSource{
         }).await?
     }
     pub(crate) async fn initialize(&self,live:Live)->Result<()>{
-        if !live()||!self.current().await{return fail()}
+        trace("initialize-before");
+        if !live()||!self.current().await{trace("initialize-not-current");return fail()}
         let ticket={
             let mut s=self.state.lock().await;
             if s.live.is_some(){return fail()}s.live=Some(live);
@@ -94,10 +106,12 @@ impl RendererRunSource{
             Self::queue(&mut s,packet,true)?
         };
         self.app.state::<RendererRunHost>().install(self.clone())?;
-        let value=self.wait(&ticket).await?;
+        trace("initialize-open-queued");
+        let value=match self.wait(&ticket).await{Ok(v)=>v,Err(e)=>{println!("RUN_RENDERER_BRIDGE_TRACE initialize-wait-{}",error_kind(e.as_ref()));return Err(e)}};
+        trace("initialize-open-complete");
         let selected:codec::SelectedRoutine=serde_json::from_value(value)?;
         let s=self.state.lock().await;
-        if !selected.checked()||s.selected.as_ref()!=Some(&selected)||s.lease_token.is_none(){return fail()}Ok(())
+        if !selected.checked()||s.selected.as_ref()!=Some(&selected)||s.lease_token.is_none(){trace("initialize-selected-mismatch");return fail()}trace("initialize-ready");Ok(())
     }
     async fn run_controller(&self,action:&str,payload:Value)->Result<Value>{
         if !self.current().await{return fail()}
@@ -143,17 +157,25 @@ impl RendererRunSource{
     async fn next(&self)->Result<Value>{
         if !self.owner.run_fixture_document_current(){return fail()}
         let mut s=self.state.lock().await;
-        if let Some(packet)=s.queue.pop_front(){return Ok(json!({"session":actor::th(s.actor.session()),"packet":packet}))}
+        if let Some(packet)=s.queue.pop_front(){
+            let kind=match packet["kind"].as_str(){Some("open")=>"open",Some("selected")=>"selected",Some("start")=>"start",Some("stop")=>"stop",Some("revoke")=>"revoke",_=>"invalid"};
+            println!("RUN_RENDERER_BRIDGE_TRACE next-{}",kind);
+            return Ok(json!({"session":actor::th(s.actor.session()),"packet":packet}))
+        }
         Ok(Value::Null)
     }
     async fn renderer_action(&self,action:&str,payload:Value)->Result<Value>{
-        if !self.owner.run_fixture_document_current(){return fail()}
+        if !self.owner.run_fixture_document_current(){trace("action-document-before-false");return fail()}
         let current=self.current().await.then_some(self.attestation);
-        if !self.owner.run_fixture_document_current(){return fail()}
+        if !self.owner.run_fixture_document_current(){trace("action-document-after-false");return fail()}
+        println!("RUN_RENDERER_BRIDGE_TRACE action-{}-current-{}",action,current.is_some());
         let mut s=self.state.lock().await;
-        if s.delivery.is_some()||s.finished{return fail()}
+        if s.delivery.is_some()||s.finished{trace("action-pending-or-finished");return fail()}
         let delivery_token=token()?;
         let mut completion=None;
+        // The fixture native modal specifies exactly these two synthetic
+        // stages/loops; do not accept a different local prepared shape.
+        if action=="approve"&&(payload["steps"]!=json!(["dc-system","dc-point-by-point"])||payload["loops"]!=2){return fail()}
         let local_read=action=="complete"&&valid_token(&payload["ticket"]).is_some_and(|t|s.local_reads.contains_key(t));
         let result=if local_read{
             actor::exact(&payload,&["session","ticket","ok","value"])?;
@@ -190,7 +212,7 @@ impl RendererRunSource{
         // Do not retire actor callbacks when the Rust command merely returns.
         // The actual WebView2 Promise resolves before the fixed delivered ACK.
         s.delivery=Some(Delivery{token:delivery_token.clone(),complete:completion});
-        Ok(match result{Ok(value)=>json!({"ok":true,"value":value,"deliveryToken":delivery_token}),Err(_)=>json!({"ok":false,"value":Value::Null,"deliveryToken":delivery_token})})
+        Ok(match result{Ok(value)=>{println!("RUN_RENDERER_BRIDGE_TRACE action-{}-ok",action);json!({"ok":true,"value":value,"deliveryToken":delivery_token})},Err(e)=>{println!("RUN_RENDERER_BRIDGE_TRACE action-{}-{}",action,error_kind(e.as_ref()));json!({"ok":false,"value":Value::Null,"deliveryToken":delivery_token})}})
     }
     async fn delivered(&self,payload:Value)->Result<Value>{
         if !self.owner.run_fixture_document_current(){return fail()}
@@ -203,7 +225,7 @@ impl RendererRunSource{
         if let Some((ticket,ok,value))=delivery.complete{
             if let Some(slot)=s.waiting.get_mut(&ticket){*slot=Some((ok,value));}
         }
-        self.notify.notify_waiters();Ok(json!(true))
+        trace("actual-delivery-ack");self.notify.notify_waiters();Ok(json!(true))
     }
     pub(crate) async fn retire(&self)->Result<()>{
         // Called after native transport has invalidated its lease and
@@ -246,6 +268,16 @@ pub(crate) async fn command(app:AppHandle,window:WebviewWindow,request:RendererR
         std::env::var("DKDS_TOP_QA_PHASE").as_deref()!=Ok("mcp-peer-run-renderer-provider"){return Err(reject().to_string())}
     let host=app.state::<RendererRunHost>();
     let action=request.action.as_str();
+    if action=="rendererTrace"{
+        let p=&request.payload;actor::exact(p,&["stage"]).map_err(|_|reject().to_string())?;
+        let stage=p["stage"].as_str().ok_or_else(||reject().to_string())?;
+        let fixed=["fixture-ready","pump-started","mailbox-empty","mailbox-open","bridge-created","callback-failed","delivery-failed","pump-failed","report",
+          "before-approve","before-claimStart","before-claimStop","before-record","before-complete",
+          "response-approve","response-claimStart","response-claimStop","response-record","response-complete",
+          "delivered-approve","delivered-claimStart","delivered-claimStop","delivered-record","delivered-complete"];
+        if !fixed.contains(&stage){return Err(reject().to_string())}
+        println!("RUN_RENDERER_BRIDGE_TRACE js-{}",stage);return Ok(json!(true))
+    }
     if action=="rendererReport"{
         let p=&request.payload;
         actor::exact(p,&["starts","completed","stopped","archived","legacyUnchanged","busy"]).map_err(|_|reject().to_string())?;
@@ -258,6 +290,7 @@ pub(crate) async fn command(app:AppHandle,window:WebviewWindow,request:RendererR
     let out=match action{
         "next"=>{
             actor::exact(&request.payload,&[]).map_err(|_|reject().to_string())?;
+            if !SAW_NEXT.swap(true,Ordering::Relaxed){trace("first-native-next");}
             if let Some(source)=source{source.next().await}else{Ok(Value::Null)}
         }
         "delivered"=>if let Some(source)=source{source.delivered(request.payload).await}else{fail()},

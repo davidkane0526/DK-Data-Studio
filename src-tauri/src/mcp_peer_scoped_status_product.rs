@@ -214,11 +214,14 @@ impl Slots{
             if let Some(source)=renderer_source{
                 let lease_check=lease.clone();
                 if source.initialize(Arc::new(move||lease_check.live())).await.is_err(){
+                    println!("RUN_RENDERER_BRIDGE_TRACE provider-initialize-failed");
                     lease.invalidate();let _=source.retire().await;return Err(deny())
                 }
+                println!("RUN_RENDERER_BRIDGE_TRACE provider-initialize-ok");
                 let endpoint=match Provider::open_renderer_run_fixture(lease.clone(),port,source.clone()).await{
-                    Ok(e)=>e,Err(_)=>{lease.invalidate();let _=source.retire().await;return Err(deny())}
+                    Ok(e)=>e,Err(_)=>{println!("RUN_RENDERER_BRIDGE_TRACE provider-listen-failed");lease.invalidate();let _=source.retire().await;return Err(deny())}
                 };
+                println!("RUN_RENDERER_BRIDGE_TRACE provider-listen-ok");
                 if !source.current().await||self.still_current(app,window,owner,epoch).is_err(){endpoint.stop().await;return Err(deny())}
                 let mut new=Some(ServeSlot{choice,endpoint:Some(endpoint),cache:None,poll:None});
                 {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.server=new.take();}}

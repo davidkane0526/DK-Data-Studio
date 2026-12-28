@@ -6,6 +6,11 @@ export async function startFixture(invoke){
  const token=v=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v)&&!/^0+$/.test(v);
  const exact=(v,fields)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===fields.length&&fields.every(k=>Object.hasOwn(v,k));
  const mailbox=(action,payload={})=>invoke('paired_run_renderer_fixture',{request:{action,payload}});
+ // Bounded one-time diagnostics for the hosted proof only. No raw error,
+ // token, packet, measurement data or user state is printed or transmitted.
+ const traced=new Set();
+ async function trace(stage){if(traced.has(stage))return;traced.add(stage);try{await mailbox('rendererTrace',{stage});}catch{}}
+
  const mock=makeInstrumentContext(modules),model=modules.get('model');
  let p=model.validate(model.initial());
  const page=p.pages.find(r=>r.kind==='dc'),routine=p.routines.find(r=>r.id===page.routineId);
@@ -48,40 +53,47 @@ export async function startFixture(invoke){
  connected=true;
  const prepared=runtime.prepareRoutine(selected,2);
  if(!prepared.canExecute||!Number.isSafeInteger(prepared.pointCount)||prepared.pointCount<=0)throw fail();
+ await trace('fixture-ready');
  let tail=Promise.resolve();
  function acknowledged(action,payload){
   const call=tail.then(async()=>{
+   await trace('before-'+action);
    const reply=await mailbox(action,payload);
+   await trace('response-'+action);
    if(!exact(reply,['ok','value','deliveryToken'])||typeof reply.ok!=='boolean'||!token(reply.deliveryToken))throw fail();
    const delivered=await mailbox('delivered',{deliveryToken:reply.deliveryToken});
+   await trace('delivered-'+action);
    if(delivered!==true||!reply.ok)throw fail();
    return reply.value;
   });
   // Native acknowledges every received response before the next callback.
-  tail=call.then(()=>{},()=>{});return call;
+  tail=call.then(()=>{},()=>trace('callback-failed'));return call;
  }
  const native=Object.freeze(Object.fromEntries(['approve','claimStart','claimStop','record','complete'].map(action=>[action,p=>acknowledged(action,p)])));
  const inflight=new Set();
- const bounded=()=>{errors++;console.error('PAIRED_RENDERER_FIXTURE_DELIVERY_ERROR');};
+ const bounded=stage=>{errors++;void trace(stage);console.error('PAIRED_RENDERER_FIXTURE_DELIVERY_ERROR');};
  async function pump(){
   try{
+   await trace('pump-started');
    while(!closed){
     const envelope=await mailbox('next',{});
     if(envelope!==null){
+     await trace('mailbox-open');
      if(!exact(envelope,['session','packet'])||!token(envelope.session))throw fail();
      if(!bridge){
       if(envelope.packet?.kind!=='open')throw fail();
       session=envelope.session;
       bridge=createBridge({enabled:true,session,native,createControl:authority=>(control=flow.createPairedRoutineControl(authority))});
+      await trace('bridge-created');
      }else if(envelope.session!==session)throw fail();
      // The start packet may stay active while a stop or revoke arrives.
      // Never await it in the independent mailbox polling loop.
      const delivery=bridge.deliver(envelope.packet);inflight.add(delivery);
-     void delivery.catch(bounded).finally(()=>inflight.delete(delivery));
-    }
+     void delivery.catch(()=>bounded('delivery-failed')).finally(()=>inflight.delete(delivery));
+    }else await trace('mailbox-empty');
     await pause(40);
    }
-  }catch{bounded();}
+  }catch{bounded('pump-failed');}
  }
  const polling=pump();
  return Object.freeze({
@@ -101,6 +113,7 @@ export async function startFixture(invoke){
       completed[0].rows!==prepared.pointCount||!completed[0].artifactIds?.length||
       archived.some(row=>row.publicationDeferred||row.rows>0&&!row.artifactIds?.length)||
       busy||!legacyUnchanged||JSON.stringify(saved.runs)!==JSON.stringify(journal.runs))throw fail();
+   await trace('report');
    if(await mailbox('rendererReport',summary)!==true)throw fail();
    await runtime.dispose();return summary;
   },

@@ -459,7 +459,7 @@ try {
   Write-Host ('RUN_RENDERER_LOCAL_SUMMARY '+($local|ConvertTo-Json -Compress))
   Write-Host 'PAIRED RUN RENDERER TWO-APP PASS: actual independent identity/purpose Cancel and OK, exact routine tools, duplicate replay, busy denial, wrong-owner stop refusal, actual isolated DKTS compiler/runner/archive, native project-switch retirement and both ports closed; no real instrument actions.'
 }catch{
- foreach($app in @($provider,$receiver)){if($app){foreach($log in @($app.Out,$app.Err)){if(Test-Path -LiteralPath $log){foreach($line in (Get-Content -LiteralPath $log -Tail 30)){if($line -match '^(FAIL|PASS native paired run-renderer|DKDS_PAIRED_PROOF|RUN_RENDERER_(NATIVE|LOCAL)_SUMMARY)'){$safe=($line -replace '[0-9a-f]{32,}','<redacted>' -replace '[\x00-\x1F]','');Write-Host ($safe.Substring(0,[Math]::Min(240,$safe.Length)))}}}}}}
+ foreach($app in @($provider,$receiver)){if($app){foreach($log in @($app.Out,$app.Err)){if(Test-Path -LiteralPath $log){foreach($line in (@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -First 12)+@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -Last 40)+@(Get-Content -LiteralPath $log -Tail 30|Where-Object{$_ -notmatch '^RUN_RENDERER_BRIDGE_TRACE '}))){if($line -match '^(FAIL|PASS native paired run-renderer|DKDS_PAIRED_PROOF|RUN_RENDERER_(NATIVE|LOCAL)_SUMMARY|RUN_RENDERER_BRIDGE_TRACE)'){$safe=($line -replace '[0-9a-f]{32,}','<redacted>' -replace '[\x00-\x1F]','');Write-Host ($safe.Substring(0,[Math]::Min(240,$safe.Length)))}}}}}}
  throw
 }finally{
  Set-Clipboard -Value 'empty synthetic clipboard'
