@@ -1,0 +1,25 @@
+name: Paired run durable journal crash Windows proof
+on:
+  push:
+    branches: ["proof/paired-run-journal-crash-windows-65"]
+permissions:
+  contents: read
+jobs:
+  windows-real-forced-process-reopen:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-run-journal-crash-windows-65' && contains(github.event.head_commit.message, '[paired-run-journal-crash-windows-proof]')
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pure Rust synthetic process and file proof
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true') { throw 'Hosted fixture only' }
+          rustup toolchain install stable --profile minimal
+          rustc +stable --version
+          cargo +stable test --locked --manifest-path scripts/fixtures/paired-run-journal-crash-proof/Cargo.toml -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic journal file proof failed' }
+          cargo +stable run --locked --manifest-path scripts/fixtures/paired-run-journal-crash-proof/Cargo.toml --bin paired-run-crash-proof
+          if ($LASTEXITCODE -ne 0) { throw 'Forced-process recovery proof failed' }
