@@ -29,10 +29,10 @@ pub(crate) fn exact(v:&Value,keys:&[&str])->Result<()>{
 }
 fn optional_hash(v:&Value)->Result<Option<[u8;32]>>{if v.is_null(){Ok(None)}else{Ok(Some(parse(v)?))}}
 fn evt_name(e:&l::Event)->&'static str{match e{
-    l::Event::Reserve{..}=>"reserve",l::Event::Claim{..}=>"claim",l::Event::Bind{..}=>"bind",
+    l::Event::Reserve{..}=>"reserve",l::Event::Claim{..}|l::Event::ClaimV2{..}=>"claim",l::Event::Bind{..}=>"bind",
     l::Event::NoLaunch{..}=>"no-launch",l::Event::StopIntent{..}=>"stop-intent",l::Event::Revoke{..}=>"revoke",
     l::Event::StopRequested{..}=>"stop-requested",l::Event::Terminal{..}=>"terminal",l::Event::Archived{..}=>"archived",
-    l::Event::Uncertain{..}=>"uncertain",l::Event::AbandonReserved{..}=>"abandon-reserved"}}
+    l::Event::Uncertain{..}=>"uncertain",l::Event::AbandonReserved{..}=>"abandon-reserved",l::Event::RecoveredArchive{..}=>"recovered-archive"}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Kind{Start,Stop}
 struct Entry{
     kind:Kind,ticket:LocalTicket,run:Option<Token>,permit:Option<Token>,claimed:bool,

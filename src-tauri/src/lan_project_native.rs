@@ -528,13 +528,19 @@ impl ReceiverScope {
         paired_run_renderer_fixture_selected()&&self.same_main()
     }
     #[cfg(all(target_arch="x86_64",feature="paired-run-product-candidate"))]
-    pub(crate) fn run_product_hashes(&self)->Option<([u8;32],[u8;32])>{
+    pub(crate) fn run_product_hashes(&self)->Option<([u8;32],[u8;32],[u8;32])>{
         use sha2::{Digest,Sha256};
         if !crate::mcp_peer_run_product::supported()||!self.same_main(){return None}
         let mut d=Sha256::new();d.update(b"DKDS selected-routine document v1");d.update(self.snapshot.0.presentation_id());
         let document:[u8;32]=d.finalize().into();
         let mut h=Sha256::new();h.update(b"DKDS selected-routine owner v1");h.update(document);
-        h.update(serde_json::to_vec(&self.snapshot.1).ok()?);Some((h.finalize().into(),document))
+        h.update(serde_json::to_vec(&self.snapshot.1).ok()?);
+        // This third witness intentionally excludes the volatile presentation,
+        // mount and tab IDs. Native attests the same durable project regardless
+        // of a later process restart; recovery must independently verify the
+        // exact run/journal/archive, not treat this digest as sufficient.
+        let durable=crate::mcp_peer_run_product::durable_owner_hash(&self.snapshot.1.project_id)?;
+        Some((h.finalize().into(),document,durable))
     }
     #[cfg(all(target_arch="x86_64",feature="paired-run-product-candidate"))]
     pub(crate) fn run_product_document_current(&self)->bool{

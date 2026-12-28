@@ -90,7 +90,11 @@ impl Slots{
         #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
         let (product,provider)=(crate::mcp_peer_run_product::supported(),crate::mcp_peer_run_product::provider_ready(app));
         #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))] let (product,provider)=(false,false);
-        Ok(json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"contextSupported":cfg!(feature="paired-test-context-candidate"),"runControlSupported":fixture||product,"runControlProduct":product,"runControlProviderAvailable":fixture||provider,"serving":serving,"client":client}))
+        #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+        let archive_recovery=crate::mcp_peer_run_product::archive_recovery_ready(app);
+        #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))]
+        let archive_recovery=false;
+        Ok(json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"contextSupported":cfg!(feature="paired-test-context-candidate"),"runControlSupported":fixture||product,"runControlProduct":product,"runControlProviderAvailable":fixture||provider,"runControlRecoverySupported":product&&provider,"runControlRetireUnclaimedSupported":product&&provider,"runControlVerifiedArchiveRecoverySupported":archive_recovery,"serving":serving,"client":client}))
     }
     fn still_current(&self,app:&AppHandle,window:&WebviewWindow,owner:u64,epoch:u64)->Result<(),String>{
         if self.epoch()!=epoch||generation(app,window)?!=owner{return Err(deny())}Ok(())

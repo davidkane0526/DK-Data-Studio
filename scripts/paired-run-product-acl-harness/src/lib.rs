@@ -11,3 +11,5 @@ fn fail<T>()->Result<T>{Err(reject().into())}
 #[path="../../../src-tauri/src/mcp_peer_run_product_private_fs.rs"]mod private_fs;
 #[path="../../../src-tauri/src/mcp_peer_run_product_manager.rs"]mod manager;
 #[path="../../../src-tauri/src/mcp_peer_run_control_product_actor.rs"]mod actor;
+
+#[path="../../../src-tauri/src/mcp_peer_run_control_native_actor.rs"]mod native_actor;

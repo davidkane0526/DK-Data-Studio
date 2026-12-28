@@ -42,12 +42,17 @@ fn verified_header(bytes:&[u8],magic:&[u8;8],scope:&Scope)->io::Result<([u8;16],
 }
 fn outcome_byte(v:Outcome)->u8{match v{Outcome::Completed=>1,Outcome::Stopped=>2,Outcome::Failed=>3}}
 fn shutdown_byte(v:Shutdown)->u8{match v{Shutdown::NotStarted=>1,Shutdown::Confirmed=>2,Shutdown::CommandsSent=>3,Shutdown::Unknown=>4,Shutdown::Failed=>5}}
+fn valid_recovered_completion(c:Completion)->bool{
+    c.rows<=MAX_ROWS&&matches!(c.shutdown,Shutdown::CommandsSent|Shutdown::Confirmed|Shutdown::NotStarted)&&
+    (c.shutdown!=Shutdown::NotStarted||c.rows==0)&&(c.outcome!=Outcome::Completed||c.rows!=0)
+}
 fn encode_event(event:&Event)->io::Result<[u8;64]>{
     let mut p=Vec::with_capacity(64);
     let add=|p:&mut Vec<u8>,t:Token|p.extend_from_slice(t.as_bytes());
     match *event{
         Event::Reserve{request,selection}=>{p.push(1);add(&mut p,request);add(&mut p,selection)}
         Event::Claim{request,permit}=>{p.push(2);add(&mut p,request);add(&mut p,permit)}
+        Event::ClaimV2{request,permit,run}=>{p.push(12);add(&mut p,request);add(&mut p,permit);add(&mut p,run)}
         Event::Bind{request,permit,run}=>{p.push(3);add(&mut p,request);add(&mut p,permit);add(&mut p,run)}
         Event::NoLaunch{request,permit}=>{p.push(4);add(&mut p,request);add(&mut p,permit)}
         Event::StopIntent{request,run,start}=>{p.push(5);add(&mut p,request);add(&mut p,run);add(&mut p,start)}
@@ -60,6 +65,10 @@ fn encode_event(event:&Event)->io::Result<[u8;64]>{
         Event::Archived{start,run,archive_receipt}=>{p.push(9);add(&mut p,start);add(&mut p,run);add(&mut p,archive_receipt)}
         Event::Uncertain{start}=>{p.push(10);add(&mut p,start)}
         Event::AbandonReserved{start}=>{p.push(11);add(&mut p,start)}
+        Event::RecoveredArchive{start,run,completion,evidence}=>{
+            if !valid_recovered_completion(completion){return Err(bad("invalid recovered completion"))}
+            p.push(13);add(&mut p,start);add(&mut p,run);p.push(outcome_byte(completion.outcome));p.push(shutdown_byte(completion.shutdown));p.extend_from_slice(&completion.rows.to_le_bytes());add(&mut p,evidence);
+        }
     }
     p.resize(64,0);arr(&p)
 }
@@ -81,6 +90,12 @@ fn decode_event(p:[u8;64])->io::Result<Event>{
         9=>Event::Archived{start:t(1)?,run:t(17)?,archive_receipt:t(33)?},
         10=>Event::Uncertain{start:t(1)?},
         11=>Event::AbandonReserved{start:t(1)?},
+        12=>Event::ClaimV2{request:t(1)?,permit:t(17)?,run:t(33)?},
+        13=>{
+            let outcome=match p[33]{1=>Outcome::Completed,2=>Outcome::Stopped,3=>Outcome::Failed,_=>return Err(bad("invalid recovered outcome"))};
+            let shutdown=match p[34]{1=>Shutdown::NotStarted,2=>Shutdown::Confirmed,3=>Shutdown::CommandsSent,_=>return Err(bad("invalid recovered shutdown"))};
+            Event::RecoveredArchive{start:t(1)?,run:t(17)?,completion:Completion{outcome,shutdown,rows:u64::from_le_bytes(arr(&p[35..43])?)},evidence:t(43)?}
+        }
         _=>return Err(bad("unknown event tag"))
     };
     // Reject every noncanonical padding/reserved byte, even if rehashed.
@@ -101,15 +116,45 @@ fn anchor(seq:u64,record_hash:[u8;32],prev:[u8;32])->Vec<u8>{
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum Phase{Reserved,Committed,Bound,Stopping,Uncertain,Terminal,Archived,Rejected}
 #[derive(Clone,Copy)]
-struct Run{phase:Phase,permit:Option<Token>,run:Option<Token>,stop_latched:bool,stop_requested:bool}
+struct Run{phase:Phase,permit:Option<Token>,reserved_run:Option<Token>,run:Option<Token>,completion:Option<Completion>,stop_latched:bool,stop_requested:bool}
 #[derive(Default)]
 struct History{
     active:Option<Token>, revoked:bool, shutdown_blocked:bool,
-    jobs:BTreeMap<Token,Run>, requests:BTreeSet<Token>, permits:BTreeSet<Token>, runs:BTreeSet<Token>,
+    jobs:BTreeMap<Token,Run>, requests:BTreeSet<Token>, permits:BTreeSet<Token>, reserved_runs:BTreeSet<Token>, runs:BTreeSet<Token>,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum RecoveryState{Empty,TerminalHistory,UnclaimedReservation,CommittedUncertain,BoundUncertain,TerminalArchivePending,ShutdownBlocked}
+/// Read-only native evidence for an unresolved, unbound commit. Legacy
+/// Claim has no exact reserved identity; never infer no-launch from None.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct UnboundClaim{pub request:Token,pub permit:Token,pub reserved_run:Option<Token>}
+/// Exact native V2 claim identity, never serialized to an MCP peer.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct RecoveryTarget{pub start:Token,pub run:Token}
 impl History{
+    fn recoverable_target(&self)->Option<RecoveryTarget>{
+        let start=self.active?;let j=self.jobs.get(&start)?;let run=j.reserved_run?;
+        if j.permit.is_none()||j.run.is_some_and(|r|r!=run)||!matches!(j.phase,Phase::Committed|Phase::Bound|Phase::Stopping|Phase::Uncertain|Phase::Terminal){return None}
+        // Explicit original uncertain/failed physical terminal may NEVER be
+        // rewritten. Only missing native ACK uncertainty may be resolved.
+        if j.completion.is_some_and(|c|!valid_recovered_completion(c)){return None}
+        Some(RecoveryTarget{start,run})
+    }
+    /// Complete replay and current active state must prove that no native
+    /// Claim (legacy or V2) has ever authorized this reserved request.
+    fn unclaimed_start(&self)->Option<Token>{
+        let start=self.active?;let j=self.jobs.get(&start)?;
+        (!self.revoked&&!self.shutdown_blocked&&j.phase==Phase::Reserved&&j.permit.is_none()&&j.reserved_run.is_none()&&j.run.is_none()&&!j.stop_latched&&!j.stop_requested).then_some(start)
+    }
+    fn recovery_run(&self)->Option<Token>{
+        let job=self.jobs.get(&self.active?)?;
+        if matches!(job.phase,Phase::Committed|Phase::Bound|Phase::Stopping|Phase::Uncertain|Phase::Terminal){job.run.or(job.reserved_run)}else{None}
+    }
+    fn unbound_claim(&self)->Option<UnboundClaim>{
+        let request=self.active?;let job=self.jobs.get(&request)?;
+        if !matches!(job.phase,Phase::Committed|Phase::Uncertain)||job.run.is_some(){return None}
+        Some(UnboundClaim{request,permit:job.permit?,reserved_run:job.reserved_run})
+    }
     fn state(&self)->RecoveryState{
         if let Some(id)=self.active{
             match self.jobs[&id].phase{
@@ -138,9 +183,14 @@ impl History{
                 require!(!self.revoked&&!self.permits.contains(&permit));let job=self.active_job(request)?;
                 require!(job.phase==Phase::Reserved)
             }
+            Event::ClaimV2{request,permit,run}=>{
+                require!(!self.revoked&&!self.permits.contains(&permit)&&!self.runs.contains(&run)&&!self.reserved_runs.contains(&run));
+                require!(self.active_job(request)?.phase==Phase::Reserved);
+            }
             Event::Bind{request,permit,run}=>{
                 require!(!self.runs.contains(&run));let job=self.active_job(request)?;
                 require!(matches!(job.phase,Phase::Committed|Phase::Uncertain)&&job.permit==Some(permit)&&job.run.is_none());
+                require!(job.reserved_run.map_or(!self.reserved_runs.contains(&run),|expected|expected==run));
             }
             Event::NoLaunch{request,permit}=>{
                 let job=self.active_job(request)?;
@@ -166,7 +216,12 @@ impl History{
                 let j=self.active_job(start)?;require!(matches!(j.phase,Phase::Committed|Phase::Bound|Phase::Stopping|Phase::Uncertain));
             }
             Event::AbandonReserved{start}=>{
-                let j=self.active_job(start)?;require!(j.phase==Phase::Reserved);
+                require!(self.unclaimed_start()==Some(start));
+            }
+            Event::RecoveredArchive{start,run,completion,..}=>{
+                require!(valid_recovered_completion(completion)&&self.recoverable_target()==Some(RecoveryTarget{start,run}));
+                let j=self.active_job(start)?;
+                require!(j.completion.map_or(true,|old|old==completion));
             }
         }
         Ok(())
@@ -176,11 +231,16 @@ impl History{
         match *e{
             Event::Reserve{request,..}=>{
                 self.requests.insert(request);
-                self.jobs.insert(request,Run{phase:Phase::Reserved,permit:None,run:None,stop_latched:false,stop_requested:false});self.active=Some(request);
+                self.jobs.insert(request,Run{phase:Phase::Reserved,permit:None,reserved_run:None,run:None,completion:None,stop_latched:false,stop_requested:false});self.active=Some(request);
             }
             Event::Claim{request,permit}=>{
                 self.permits.insert(permit);let j=self.jobs.get_mut(&request).ok_or_else(||bad("missing validated owner"))?;
                 j.phase=Phase::Committed;j.permit=Some(permit);
+            }
+            Event::ClaimV2{request,permit,run}=>{
+                self.permits.insert(permit);self.reserved_runs.insert(run);
+                let j=self.jobs.get_mut(&request).ok_or_else(||bad("missing validated owner"))?;
+                j.phase=Phase::Committed;j.permit=Some(permit);j.reserved_run=Some(run);
             }
             Event::Bind{request,run,..}=>{
                 self.runs.insert(run);let j=self.jobs.get_mut(&request).ok_or_else(||bad("missing validated owner"))?;
@@ -205,7 +265,7 @@ impl History{
                 if j.phase!=Phase::Uncertain{j.phase=Phase::Stopping;}
             }
             Event::Terminal{start,completion,..}=>{
-                self.jobs.get_mut(&start).ok_or_else(||bad("missing validated owner"))?.phase=Phase::Terminal;
+                let j=self.jobs.get_mut(&start).ok_or_else(||bad("missing validated owner"))?;j.phase=Phase::Terminal;j.completion=Some(completion);
                 self.shutdown_blocked|=matches!(completion.shutdown,Shutdown::Unknown|Shutdown::Failed);
             }
             Event::Archived{start,..}=>{
@@ -217,6 +277,13 @@ impl History{
             }
             Event::AbandonReserved{start}=>{
                 self.jobs.get_mut(&start).ok_or_else(||bad("missing validated owner"))?.phase=Phase::Rejected;self.active=None;
+            }
+            Event::RecoveredArchive{start,completion,..}=>{
+                let j=self.jobs.get_mut(&start).ok_or_else(||bad("missing validated owner"))?;
+                j.phase=Phase::Archived;j.completion=Some(completion);
+                // Do not invent Bind or StopRequested. Positive verified
+                // archive retires only the missing-ACK owner, permanently.
+                self.active=None;self.revoked=true;self.shutdown_blocked=false;
             }
         }
         Ok(())
@@ -299,13 +366,42 @@ impl DurableJournal{
     }
     pub fn events(&self)->&[Event]{&self.events}
     pub fn recovery_state(&self)->RecoveryState{self.history.state()}
+    pub fn unbound_claim(&self)->Option<UnboundClaim>{self.history.unbound_claim()}
+    /// Native only: exact bound or durably reserved token, not evidence
+    /// the runtime started. None is never evidence of no launch.
+    pub fn recovery_run(&self)->Option<Token>{self.history.recovery_run()}
+    pub(super) fn recoverable_target(&self)->Option<RecoveryTarget>{self.history.recoverable_target()}
     pub fn is_sticky(&self)->bool{self.sticky}
     pub fn is_recovery_only(&self)->bool{self.reopened}
     /// Exact recovered request existence, not authorization to execute it.
     pub fn contains_request(&self,request:Token)->bool{self.history.requests.contains(&request)}
     pub fn contains_run(&self,run:Token)->bool{self.history.runs.contains(&run)}
     fn append_checked(&mut self,scope:&Scope,event:Event)->io::Result<()>{
-        if self.reopened||self.sticky||self.scope!=*scope{return Err(bad("journal is not appendable"))}
+        if self.reopened||self.sticky||self.scope!=*scope||matches!(event,Event::RecoveredArchive{..}){return Err(bad("journal is not appendable"))}
+        self.append_durable_event(scope,event)
+    }
+    /// The sole recovery write path. Reopened history remains read-only to
+    /// Journal::append; only manager's exact proof may retire a reservation
+    /// for which the fully verified WAL contains no native Claim at all.
+    pub(super) fn retire_verified_unclaimed(&mut self,scope:&Scope)->io::Result<()> {
+        if !self.reopened||self.sticky||self.scope!=*scope{return Err(bad("unverified recovery journal"))}
+        let start=self.history.unclaimed_start().ok_or_else(||bad("no proven unclaimed reservation"))?;
+        let result=self.append_durable_event(scope,Event::AbandonReserved{start});
+        if result.is_err(){self.sticky=true;}
+        result
+    }
+    /// Native exact verified evidence only, after exclusive recovery owner
+    /// and v2 durable project identity verification by the manager. Neither
+    /// live Journal nor remote/API can call this special recovery append.
+    pub(super) fn adjudicate_verified_archive(&mut self,scope:&Scope,target:RecoveryTarget,completion:Completion,evidence:Token)->io::Result<()> {
+        if !self.reopened||self.sticky||self.scope!=*scope||self.history.recoverable_target()!=Some(target){return Err(bad("unverified exact archive recovery target"))}
+        let event=Event::RecoveredArchive{start:target.start,run:target.run,completion,evidence};
+        self.history.validate(scope,&event)?; // invalid proof is not disk fault
+        let result=self.append_durable_event(scope,event);
+        if result.is_err(){self.sticky=true;}
+        result
+    }
+    fn append_durable_event(&mut self,scope:&Scope,event:Event)->io::Result<()>{
         for(name,file)in [(LOCK,&self._lock),(LOG,&self.log),(ANCHOR,&self.anchor)]{
             super::private_fs::check_scope_file(&self.root,name,file)?;
         }
@@ -330,5 +426,21 @@ impl DurableJournal{
 impl Journal for DurableJournal{
     fn append(&mut self,scope:&Scope,event:Event)->Result<(),()>{
         match self.append_checked(scope,event){Ok(())=>Ok(()),Err(_)=>{self.sticky=true;Err(())}}
+    }
+}
+
+#[cfg(test)]
+mod recovered_archive_tests{
+    use super::*;
+    fn t(n:u8)->Token{Token::from_bytes([n;16]).unwrap()}
+    #[test]fn tag13_canonical_exact_layout_and_invalid_completion_refusal(){
+        let completion=Completion{outcome:Outcome::Completed,shutdown:Shutdown::CommandsSent,rows:40};
+        let event=Event::RecoveredArchive{start:t(1),run:t(3),completion,evidence:t(5)};
+        let mut payload=[0u8;64];payload[0]=13;payload[1..17].fill(1);payload[17..33].fill(3);payload[33]=1;payload[34]=3;payload[35..43].copy_from_slice(&40u64.to_le_bytes());payload[43..59].fill(5);
+        assert_eq!(encode_event(&event).unwrap(),payload);assert_eq!(decode_event(payload).unwrap(),event);
+        for (offset,b) in [(59,1),(63,1),(33,0),(34,4),(34,5)]{let mut bad=payload;bad[offset]=b;assert!(decode_event(bad).is_err());}
+        let mut no_digest=payload;no_digest[43..59].fill(0);assert!(decode_event(no_digest).is_err());
+        for c in [Completion{rows:0,..completion},Completion{shutdown:Shutdown::NotStarted,..completion},Completion{shutdown:Shutdown::Unknown,..completion},Completion{shutdown:Shutdown::Failed,..completion}]{assert!(encode_event(&Event::RecoveredArchive{start:t(1),run:t(3),completion:c,evidence:t(5)}).is_err());}
+        assert!(encode_event(&Event::RecoveredArchive{start:t(1),run:t(3),completion:Completion{outcome:Outcome::Failed,shutdown:Shutdown::NotStarted,rows:0},evidence:t(5)}).is_ok());
     }
 }

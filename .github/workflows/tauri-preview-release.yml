@@ -150,7 +150,7 @@ jobs:
           $env:DKDS_TAURI_OFFICIAL_HOT_MAIN='1'
           node scripts/prepare-tauri-desktop.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Private product renderer staging failed.' }
-          node --test tests/paired-routine-real-tauri-platform.test.cjs tests/mcp-paired-peer-settings.test.cjs tests/artifact-store-module-boundary.test.cjs
+          node --test tests/paired-routine-real-tauri-platform.test.cjs tests/mcp-paired-peer-settings.test.cjs tests/artifact-store-module-boundary.test.cjs tests/paired-archive-recovery-native-host.test.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Private platform or append-only publication failed.' }
       - name: Test actual normal product (no top-ci or synthetic features)
         shell: pwsh

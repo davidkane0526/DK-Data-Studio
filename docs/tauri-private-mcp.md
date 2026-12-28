@@ -72,6 +72,24 @@ native control scope. Revoking, modifying the authorized routine, changing
 project/tab, or losing exact ownership ends the scope; no auto-retry of an
 uncertain run or automatic reauthorization is implied.
 
+### Local interrupted-run recovery (Tauri 0.1.68; DKTS 4200 plugin 0.8.291 or newer with verified recovery binding)
+
+An interrupted native run can leave a durable receipt requiring local review.
+The settings page exposes a recovery diagnosis, retirement of a verified
+unclaimed reservation, and verification of an existing claimed-run archive.
+The operator must use the corresponding local action in the exact original
+project; verification can be cancelled. The host checks the original opaque
+run identity and the plugin's existing recovery/measurement archive before
+finishing the recovery ledger. No run is resumed or restarted, no device
+command is sent, and previous measurement bytes remain unchanged. The
+archive and shutdown receipts retain their separate meanings; finishing
+recovery does not claim physical shutdown. Missing, altered, or ambiguous
+proof leaves the receipt pending. The explicit original local archive
+verification is not a remote MCP tool and does not establish a new pairing
+or authorize another routine. Older compatible plugin versions do not
+expose the verified archive action.
+
+
 ## Ordinary Studio MCP via Tailscale Serve (unchanged)
 
 The ordinary Studio MCP listener does not bind to the LAN or internet. To reach it from another

@@ -19,6 +19,9 @@ fn fail<T>()->Result<T>{Err(reject().into())}
 #[path="mcp_peer_run_product_private_fs.rs"]mod private_fs;
 #[path="mcp_peer_run_control_ticket_broker.rs"]mod broker;
 #[path="mcp_peer_run_control_product_actor.rs"]mod actor;
+#[path="mcp_peer_run_recovered_archive_codec.rs"]mod recovered_archive_codec;
+#[path="mcp_peer_run_archive_recovery.rs"]mod archive_recovery;
+pub(crate) use archive_recovery::Request as ArchiveRecoveryRequest;
 use actor::{ProductActor,NativeAttestation};
 #[path="mcp_peer_run_product_progress.rs"]mod progress_poll;
 use progress_poll::{ProgressRead,ProgressPoll};
@@ -43,6 +46,84 @@ pub(crate) fn supported()->bool{
 }
 pub(crate) fn provider_ready(app:&AppHandle)->bool{
     supported()&&crate::official_dkts_plugin::current_signed_run_identity(app).is_ok()
+}
+pub(crate) fn archive_recovery_ready(app:&AppHandle)->bool{
+    supported()&&crate::official_dkts_plugin::current_signed_archive_recovery_identity(app).is_ok()
+}
+pub(crate) async fn recover_archive_local(app:&AppHandle)->Result<Value>{archive_recovery::recover_local(app).await}
+pub(crate) fn cancel_archive_recovery_local(app:&AppHandle)->Result<Value>{archive_recovery::cancel_local(app)}
+pub(crate) async fn archive_recovery_command(app:AppHandle,window:WebviewWindow,request:ArchiveRecoveryRequest)->std::result::Result<Value,String>{
+    archive_recovery::command(app,window,request).await.map_err(|_|reject().to_string())
+}
+pub(crate) use manager::durable_owner_hash;
+use manager::diagnostic_json;
+/// Explicit local diagnostic only; no connection, identity creation, remote
+/// grant, archive mutation or recovery execution. Recheck the actual native
+/// owner after the blocking disk inspection before reporting its match.
+pub(crate) async fn recovery_diagnostic(app:&AppHandle)->Value{
+    use manager::{DiagnosticState as S,RecoveryDiagnostic as D};
+    let status=|s|diagnostic_json(D::state(s));
+    if !provider_ready(app){return status(S::Unavailable)}
+    let host=app.try_state::<ProductRunHost>();
+    if host.as_ref().is_some_and(|h|h.recovery.try_lock().is_err()){return status(S::Busy)}
+    match host.as_ref().map(|h|h.current()){
+        Some(Ok(None))=>(),Some(Ok(Some(_)))=>return status(S::Busy),_=>return status(S::Unavailable)
+    }
+    let owner=crate::lan_project_native::ReceiverScope::capture(app).await;
+    let durable_owner=owner.as_ref().and_then(|o|o.run_product_hashes()).map(|(_,_,d)|d);
+    let Ok(root)=app.path().app_local_data_dir()else{return status(S::Unavailable)};
+    let result=tokio::task::spawn_blocking(move||manager::ProfileJournalManager::diagnose(&root,durable_owner)).await;
+    let Ok(mut result)=result else{return status(S::Unavailable)};
+    // A diagnostic is never consent. If the document moved meanwhile, the
+    // observed old-project match is no longer safe to claim for this UI.
+    if let Some(owner)=owner{if !owner.current().await{result.current_project_match=None;result.archive_recovery_eligible=false;}}
+    if !provider_ready(app){return status(S::Unavailable)}
+    if !archive_recovery_ready(app){result.archive_recovery_eligible=false;}
+    match host.as_ref().map(|h|h.current()){
+        Some(Ok(None))=>diagnostic_json(result),Some(Ok(Some(_)))=>status(S::Busy),_=>status(S::Unavailable)
+    }
+}
+/// The only recovery write currently reachable: explicitly retire the
+/// original verified Reserved-without-Claim. No instrument operation,
+/// raw archive deletion, rerun, or new peer grant. Request contains NO IDs.
+pub(crate) async fn retire_unclaimed_local(app:&AppHandle)->Result<Value>{
+    if !provider_ready(app){return fail()}
+    let signed=crate::official_dkts_plugin::current_signed_run_identity(app).map_err(|_|reject())?;
+    let host=app.try_state::<ProductRunHost>().ok_or_else(reject)?;
+    let gate=host.recovery.try_lock().map_err(|_|reject())?;
+    if host.current()?.is_some(){return fail()}
+    let owner=crate::lan_project_native::ReceiverScope::capture(app).await.ok_or_else(reject)?;
+    let(_,_,project)=owner.run_product_hashes().ok_or_else(reject)?;
+    let root=app.path().app_local_data_dir().map_err(|_|reject())?;
+    // The exact profile lock is retained through user consent and append.
+    let(manager,id)=tokio::task::spawn_blocking(move||manager::ProfileJournalManager::inspect_unclaimed_existing(&root,project)).await??;
+    if !owner.current_product_tracked(None).await||!provider_ready(app)||host.current()?.is_some()||
+        crate::official_dkts_plugin::current_signed_run_identity(app).ok()!=Some(signed.clone()){return fail()}
+    let w=owner.window();
+    if !w.is_focused().unwrap_or(false){return fail()}
+    let prompt=crate::confirm::Prompt::new("结束未领取预约",
+        "已核实当前工程的这一历史启动预约从未获启动许可。只结束此预约，保留日志和原始数据；不启动测试、不关闭仪器、不开放远程权限。", "结束预约");
+    if !crate::confirm::ask(w,prompt).await.unwrap_or(false){return fail()}
+    if !owner.current_product_tracked(None).await||!provider_ready(app)||host.current()?.is_some()||
+        crate::official_dkts_plugin::current_signed_run_identity(app).ok()!=Some(signed.clone()){return fail()}
+    // Manager re-verifies exact sole scope, metadata and both durable chains
+    // immediately before append under the original lock. Even if the UI
+    // changes mid-fsync, this remains the original explicitly approved
+    // never-claimed reservation, not a newly selected project or device.
+    let verified=tokio::task::spawn_blocking(move||->Result<manager::RecoveryDiagnostic>{
+        manager.retire_unclaimed_reserved(id,project)?;
+        let histories=manager.histories()?;
+        if histories.iter().any(manager::HistoryEntry::blocks_new_scope){return fail()}
+        let archived=u32::try_from(histories.iter().filter(|h|h.state==journal::RecoveryState::TerminalHistory).count()).map_err(|_|reject())?;
+        let mut result=manager::RecoveryDiagnostic::state(manager::DiagnosticState::Ready);
+        result.archived=archived;Ok(result)
+    }).await??;
+    if !owner.current_product_tracked(None).await||!provider_ready(app)||
+        crate::official_dkts_plugin::current_signed_run_identity(app).ok()!=Some(signed){return fail()}
+    drop(gate);
+    // This reply attests the completed local action at its durable lock
+    // witness. UI separately refreshes the present state after the ack.
+    Ok(diagnostic_json(verified))
 }
 #[derive(Clone)]
 pub(crate) struct Prompt{pub peer:String,pub fingerprint:String,pub address:String}
@@ -71,9 +152,10 @@ struct State{
     live:Option<Live>,retiring:bool,finished:bool,open_seen:bool,confirming:bool,drain_started:bool,
 }
 #[derive(Default)]
-pub(crate) struct ProductRunHost{source:Mutex<Option<ProductRunSource>>}
+pub(crate) struct ProductRunHost{source:Mutex<Option<ProductRunSource>>,recovery:tokio::sync::Mutex<()>,archive_operation:Mutex<Option<Arc<archive_recovery::Operation>>>}
 impl ProductRunHost{
     fn install(&self,source:ProductRunSource)->Result<()>{
+        let _gate=self.recovery.try_lock().map_err(|_|reject())?;
         let mut slot=self.source.lock().map_err(|_|reject())?;
         if slot.is_some(){return fail()}*slot=Some(source);Ok(())
     }
@@ -91,10 +173,11 @@ pub(crate) struct ProductRunSource{
 }
 impl ProductRunSource{
     pub(crate) async fn capture(app:&AppHandle,peer:[u8;32],epoch:u64,revision:u64,activity:Arc<()>,prompt:Prompt)->Result<Self>{
-        if !provider_ready(app)||app.state::<ProductRunHost>().current()?.is_some(){return fail()}
+        let host=app.state::<ProductRunHost>();
+        if !provider_ready(app)||host.recovery.try_lock().is_err()||host.current()?.is_some(){return fail()}
         let owner=Arc::new(crate::lan_project_native::ReceiverScope::capture_tracked(app,Some(activity.clone())).await.ok_or_else(reject)?);
-        let (owner_hash,document_hash)=owner.run_product_hashes().ok_or_else(reject)?;
-        let attestation=NativeAttestation{peer,owner:owner_hash,epoch,revision};
+        let (owner_hash,document_hash,durable_owner)=owner.run_product_hashes().ok_or_else(reject)?;
+        let attestation=NativeAttestation{peer,owner:owner_hash,durable_owner,epoch,revision};
         let (version,digest)=crate::official_dkts_plugin::current_signed_run_identity(app).map_err(|_|reject())?;
         let identity=MountIdentity{plugin_id:"com.dkts.keithley-4200".into(),version,digest,document_token:hex(&document_hash),owner_token:hex(&owner_hash)};
         if !identity.checked(){return fail()}

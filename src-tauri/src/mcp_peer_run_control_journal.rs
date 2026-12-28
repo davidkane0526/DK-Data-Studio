@@ -47,6 +47,7 @@ fn encode_event(event:&Event)->io::Result<[u8;64]>{
     match *event{
         Event::Reserve{request,selection}=>{p.push(1);add(&mut p,request);add(&mut p,selection)}
         Event::Claim{request,permit}=>{p.push(2);add(&mut p,request);add(&mut p,permit)}
+        Event::ClaimV2{request,permit,run}=>{p.push(12);add(&mut p,request);add(&mut p,permit);add(&mut p,run)}
         Event::Bind{request,permit,run}=>{p.push(3);add(&mut p,request);add(&mut p,permit);add(&mut p,run)}
         Event::NoLaunch{request,permit}=>{p.push(4);add(&mut p,request);add(&mut p,permit)}
         Event::StopIntent{request,run,start}=>{p.push(5);add(&mut p,request);add(&mut p,run);add(&mut p,start)}
@@ -59,6 +60,7 @@ fn encode_event(event:&Event)->io::Result<[u8;64]>{
         Event::Archived{start,run,archive_receipt}=>{p.push(9);add(&mut p,start);add(&mut p,run);add(&mut p,archive_receipt)}
         Event::Uncertain{start}=>{p.push(10);add(&mut p,start)}
         Event::AbandonReserved{start}=>{p.push(11);add(&mut p,start)}
+        Event::RecoveredArchive{..}=>return Err(bad("recovered archive unsupported in synthetic journal")),
     }
     p.resize(64,0);arr(&p)
 }
@@ -80,6 +82,8 @@ fn decode_event(p:[u8;64])->io::Result<Event>{
         9=>Event::Archived{start:t(1)?,run:t(17)?,archive_receipt:t(33)?},
         10=>Event::Uncertain{start:t(1)?},
         11=>Event::AbandonReserved{start:t(1)?},
+        12=>Event::ClaimV2{request:t(1)?,permit:t(17)?,run:t(33)?},
+        13=>return Err(bad("recovered archive unsupported in synthetic journal")),
         _=>return Err(bad("unknown event tag"))
     };
     // Reject every noncanonical padding/reserved byte, even if rehashed.
@@ -97,15 +101,28 @@ fn anchor(seq:u64,record_hash:[u8;32],prev:[u8;32])->Vec<u8>{
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum Phase{Reserved,Committed,Bound,Stopping,Uncertain,Terminal,Archived,Rejected}
 #[derive(Clone,Copy)]
-struct Run{phase:Phase,permit:Option<Token>,run:Option<Token>,stop_latched:bool}
+struct Run{phase:Phase,permit:Option<Token>,reserved_run:Option<Token>,run:Option<Token>,stop_latched:bool}
 #[derive(Clone,Default)]
 struct History{
     active:Option<Token>, revoked:bool, shutdown_blocked:bool,
-    jobs:BTreeMap<Token,Run>, requests:BTreeSet<Token>, permits:BTreeSet<Token>, runs:BTreeSet<Token>,
+    jobs:BTreeMap<Token,Run>, requests:BTreeSet<Token>, permits:BTreeSet<Token>, reserved_runs:BTreeSet<Token>, runs:BTreeSet<Token>,
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum RecoveryState{Empty,TerminalHistory,UnclaimedReservation,CommittedUncertain,BoundUncertain,TerminalArchivePending,ShutdownBlocked}
+/// Read-only native evidence for an unresolved, unbound commit. Legacy
+/// Claim has no exact reserved identity; never infer no-launch from None.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct UnboundClaim{pub request:Token,pub permit:Token,pub reserved_run:Option<Token>}
 impl History{
+    fn recovery_run(&self)->Option<Token>{
+        let job=self.jobs.get(&self.active?)?;
+        if matches!(job.phase,Phase::Committed|Phase::Bound|Phase::Stopping|Phase::Uncertain|Phase::Terminal){job.run.or(job.reserved_run)}else{None}
+    }
+    fn unbound_claim(&self)->Option<UnboundClaim>{
+        let request=self.active?;let job=self.jobs.get(&request)?;
+        if !matches!(job.phase,Phase::Committed|Phase::Uncertain)||job.run.is_some(){return None}
+        Some(UnboundClaim{request,permit:job.permit?,reserved_run:job.reserved_run})
+    }
     fn state(&self)->RecoveryState{
         if let Some(id)=self.active{
             match self.jobs[&id].phase{
@@ -128,15 +145,20 @@ impl History{
         match *e{
             Event::Reserve{request,selection}=>{
                 require!(!self.revoked&&!self.shutdown_blocked&&self.active.is_none()&&selection==scope.selection&&self.requests.insert(request));
-                self.jobs.insert(request,Run{phase:Phase::Reserved,permit:None,run:None,stop_latched:false});self.active=Some(request);
+                self.jobs.insert(request,Run{phase:Phase::Reserved,permit:None,reserved_run:None,run:None,stop_latched:false});self.active=Some(request);
             }
             Event::Claim{request,permit}=>{
                 require!(!self.revoked&&self.permits.insert(permit));let job=self.active_job(request)?;
                 require!(job.phase==Phase::Reserved);job.phase=Phase::Committed;job.permit=Some(permit);
             }
+            Event::ClaimV2{request,permit,run}=>{
+                require!(!self.revoked&&self.permits.insert(permit)&&!self.runs.contains(&run)&&self.reserved_runs.insert(run));
+                let job=self.active_job(request)?;require!(job.phase==Phase::Reserved);job.phase=Phase::Committed;job.permit=Some(permit);job.reserved_run=Some(run);
+            }
             Event::Bind{request,permit,run}=>{
-                require!(self.runs.insert(run));let job=self.active_job(request)?;
+                require!(self.runs.insert(run));let reserved=self.reserved_runs.contains(&run);let job=self.active_job(request)?;
                 require!(matches!(job.phase,Phase::Committed|Phase::Uncertain)&&job.permit==Some(permit)&&job.run.is_none());
+                require!(job.reserved_run.map_or(!reserved,|expected|expected==run));
                 job.run=Some(run);if job.phase!=Phase::Uncertain{job.phase=Phase::Bound;}
             }
             Event::NoLaunch{request,permit}=>{
@@ -173,6 +195,7 @@ impl History{
                 let j=self.active_job(start)?;require!(matches!(j.phase,Phase::Committed|Phase::Bound|Phase::Stopping|Phase::Uncertain));
                 j.phase=Phase::Uncertain;j.stop_latched=true;self.revoked=true;self.shutdown_blocked=true;
             }
+            Event::RecoveredArchive{..}=>return Err(bad("recovered archive unsupported in synthetic journal")),
             Event::AbandonReserved{start}=>{
                 let j=self.active_job(start)?;require!(j.phase==Phase::Reserved);
                 j.phase=Phase::Rejected;self.active=None;
@@ -307,6 +330,10 @@ impl DurableJournal{
     }
     pub fn events(&self)->&[Event]{&self.events}
     pub fn recovery_state(&self)->RecoveryState{self.history.state()}
+    pub fn unbound_claim(&self)->Option<UnboundClaim>{self.history.unbound_claim()}
+    /// Native only: exact bound or durably reserved token, not evidence
+    /// the runtime started. None is never evidence of no launch.
+    pub fn recovery_run(&self)->Option<Token>{self.history.recovery_run()}
     pub fn is_sticky(&self)->bool{self.sticky}
     pub fn is_recovery_only(&self)->bool{self.reopened}
     fn append_checked(&mut self,scope:&Scope,event:Event)->io::Result<()>{
@@ -479,4 +506,28 @@ mod tests{
         }
         assert!(!dir.path().join(LOG).exists());
     }
+    #[test]fn claim_v2_canonical_legacy_tag_preserved_and_wrong_bind_refused(){
+        let legacy=Event::Claim{request:t(1),permit:t(2)};let v2=Event::ClaimV2{request:t(1),permit:t(2),run:t(3)};
+        let mut old=[0;64];old[0]=2;old[1..17].fill(1);old[17..33].fill(2);assert_eq!(encode_event(&legacy).unwrap(),old);assert_eq!(decode_event(old).unwrap(),legacy);
+        let mut new=old;new[0]=12;new[33..49].fill(3);assert_eq!(encode_event(&v2).unwrap(),new);assert_eq!(decode_event(new).unwrap(),v2);
+        let mut malformed=new;malformed[49]=1;assert!(decode_event(malformed).is_err());
+        let r=root();let s=scope();let mut j=DurableJournal::create(r.path(),s.clone()).unwrap();reserve(&mut j);j.append(&s,v2).unwrap();
+        let original=fs::read(r.path().join(LOG)).unwrap();assert!(j.append(&s,Event::Bind{request:t(1),permit:t(2),run:t(4)}).is_err());assert!(j.is_sticky());drop(j);
+        let j=DurableJournal::reopen_for_inspection(r.path(),s).unwrap();assert_eq!(j.recovery_state(),RecoveryState::CommittedUncertain);
+        assert_eq!(j.recovery_run(),Some(t(3)));assert_eq!(j.unbound_claim(),Some(UnboundClaim{request:t(1),permit:t(2),reserved_run:Some(t(3))}));assert_eq!(fs::read(r.path().join(LOG)).unwrap(),original);
+    }
+    #[test]fn old_unbound_claim_never_inferred_no_launch(){
+        let r=root();committed(r.path());let old=fs::read(r.path().join(LOG)).unwrap();let s=scope();
+        let mut j=DurableJournal::reopen_for_inspection(r.path(),s.clone()).unwrap();assert_eq!(j.recovery_state(),RecoveryState::CommittedUncertain);
+        assert_eq!(j.recovery_run(),None);assert_eq!(j.unbound_claim(),Some(UnboundClaim{request:t(1),permit:t(2),reserved_run:None}));
+        assert!(j.append(&s,Event::NoLaunch{request:t(1),permit:t(2)}).is_err());assert_eq!(fs::read(r.path().join(LOG)).unwrap(),old);
+    }
+
+    #[test]fn synthetic_journal_explicitly_rejects_recovery_tag13(){
+        let event=Event::RecoveredArchive{start:t(1),run:t(3),completion:Completion{outcome:Outcome::Completed,shutdown:Shutdown::CommandsSent,rows:40},evidence:t(5)};
+        assert!(encode_event(&event).is_err());let mut payload=[0u8;64];payload[0]=13;assert!(decode_event(payload).is_err());
+        let r=root();let s=scope();let mut j=DurableJournal::create(r.path(),s.clone()).unwrap();reserve(&mut j);
+        j.append(&s,Event::ClaimV2{request:t(1),permit:t(2),run:t(3)}).unwrap();assert!(j.append(&s,event).is_err());assert!(j.is_sticky());assert_eq!(j.events().len(),2);
+    }
+
 }
