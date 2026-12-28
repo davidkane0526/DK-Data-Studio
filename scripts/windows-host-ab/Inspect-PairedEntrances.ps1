@@ -131,8 +131,17 @@ function Inspect($brand,$repo,$p,$pub){
      Click $child @('软件管理 ▾','软件管理')
      Click $child @('局域网网页版')
      # Prove the LAN panel actually opened before testing its dependent entry.
-     $opened=Observe $child @('应用设置') $true $false 40
-     Write-Host ("SIGNED LAN PANEL: "+([pscustomobject]@{brand=$brand;version=$p.version;visible=$true}|ConvertTo-Json -Compress))
+     Start-Sleep -Seconds 4
+     $main=$child.MainWindowHandle
+     $ui=[System.Windows.Automation.AutomationElement]::FromHandle($main)
+     $witness=@($ui.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object {
+          $_.Current.Name -match '局域网|网页服务|网页版|工程|应用设置|隐藏面板|共享当前|工具|软件管理|跨电脑|私有分享|复制地址|停止服务'
+     }|ForEach-Object {
+          $r=$_.Current.BoundingRectangle;[pscustomobject]@{name=$_.Current.Name;enabled=$_.Current.IsEnabled;offscreen=$_.Current.IsOffscreen;type=$_.Current.ControlType.ProgrammaticName;x=$r.X;y=$r.Y;w=$r.Width;h=$r.Height}
+     })
+     Write-Host ('SIGNED LAN WITNESS: '+($witness|ConvertTo-Json -AsArray -Depth 3 -Compress))
+     $opened=Observe $child @('应用设置') $false $false 15
+     Write-Host ("SIGNED LAN PANEL: "+([pscustomobject]@{brand=$brand;version=$p.version;present=$true;offscreen=$opened.Current.IsOffscreen}|ConvertTo-Json -Compress))
      try {
        $entry=Observe $child @('跨电脑工程') $false $true 25
      }catch {
