@@ -112,7 +112,7 @@ impl ProductRunSource{
     pub(crate) async fn current(&self)->bool{
         let (live,retiring)={let s=self.state.lock().await;(s.live.clone(),s.retiring||s.finished)};
         if retiring||!self.document_current()||!live.as_ref().is_none_or(|f|f()){return false}
-        if !self.owner.current_tracked(Some(self.activity.clone())).await||!self.document_current(){return false}
+        if !self.owner.current_product_tracked(Some(self.activity.clone())).await||!self.document_current(){return false}
         let s=self.state.lock().await;!s.retiring&&!s.finished&&live.as_ref().is_none_or(|f|f())
     }
     fn signal(&self,kind:&str,session:&str)->Result<()>{
