@@ -1,0 +1,30 @@
+name: Paired selected routine held production native compile and private profile proof
+on:
+  push:
+    branches: [proof/paired-run-product-65]
+permissions:
+  contents: read
+jobs:
+  exact-candidate-windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-run-product-65' && contains(github.event.head_commit.message, '[paired-run-product-65-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Build and run actual Windows native private profile tests, no top-ci and no instrument
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,paired-run-product-candidate mcp_peer_run_product:: -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Held production candidate failed native Windows tests'}
+      - name: Build ordinary candidate feature-off gate (type check, no publication)
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,paired-test-context-candidate,official-hot-main
+          if($LASTEXITCODE -ne 0){throw 'Ordinary paired status/current-test candidate regressed'}

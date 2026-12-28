@@ -647,8 +647,8 @@ mod scoped_status_codec;
 #[path="mcp_peer_scoped_test_context_codec.rs"]
 mod scoped_test_context_codec;
 
-// A third purpose exists exclusively in the isolated hosted synthetic proof.
-#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+// The held product uses the same narrow codec as the isolated proof.
+#[cfg(any(all(windows,feature="top-ci",feature="paired-run-control-candidate"),all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))]
 #[path="mcp_peer_run_control_codec.rs"]
 mod run_control_codec;
 #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]

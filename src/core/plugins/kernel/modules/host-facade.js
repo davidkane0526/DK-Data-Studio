@@ -1,5 +1,5 @@
 'use strict';
-const {state,stagedMainFactories}=require('./context');
+const {state,stagedMainFactories,definitions,bundledDefinitions,overridePackages}=require('./context');
 const {runtimeFacade,connectivityRuntimeFacade,providerCandidateRequired}=require('./hot-update-connection');
 
 // Plugin callbacks receive only stable runtime facts and platform-neutral host services.
@@ -26,10 +26,25 @@ function pluginHostView(){
   cachedSource=source;cachedView=Object.freeze(view);return cachedView;
 }
 function resetPluginHostView(){cachedSource=null;cachedView=null;}
-function runtimeFacts(pluginId,version){const host=state.host;return Object.freeze({
+function runtimeFacts(pluginId,version,definition=null,registerCleanup=()=>{}){const host=state.host;
+  const current=()=>state.host===host&&!host?.isAuxiliaryWindow&&!host?.isWebClient&&!stagedMainFactories.has(pluginId)&&
+     !host?.hotUpdateStaged?.()&&definitions.includes(definition)&&definition?.manifest?.id===pluginId&&definition?.manifest?.version===version;
+  function nativeSource(){
+    if(!current()||pluginId!=='com.dkts.keithley-4200')return null;
+    if(definition.packageSource==='builtin'&&bundledDefinitions.has(definition))return definition.sourceIdentity;
+    const pkg=overridePackages.get(pluginId);
+    if(definition.packageSource==='override'&&pkg?.manifest?.version===version&&definition.sourceIdentity===pkg?.manifest?.entry&&window.DKDSTauriPluginStageHost?.isOfficialDktsPackage?.(pkg)===true)
+      return pkg.scriptBase+definition.manifest.entry;
+    return null;
+  }
+  return Object.freeze({
         appVersion:String(state.host?.appVersion||''),
         isAuxiliaryWindow:!!state.host?.isAuxiliaryWindow,
         isWebClient:!!state.host?.isWebClient,
+        get pairedRoutineControl(){
+          const source=nativeSource();
+          return source&&typeof host?.pairedRoutineControlFor==='function'?host.pairedRoutineControlFor(definition,()=>nativeSource()===source,registerCleanup,source):null;
+        },
         get hotUpdateStaged(){return stagedMainFactories.has(pluginId)||!!state.host?.hotUpdateStaged?.()},
         get hotUpdateConnectionReceipt(){return runtimeFacade(host,pluginId,version,()=>state.host===host);},
         get hotUpdateConnectivityReceipt(){return connectivityRuntimeFacade(host,pluginId,version,()=>state.host===host);},

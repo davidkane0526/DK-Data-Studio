@@ -298,7 +298,8 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
             // still requires native COM one-use owner attestation, fixed
             // normalized URL, project mount and independent approval.
             let hot=cfg!(all(target_arch="x86_64",feature="official-hot-main"))&&hot_app.config().identifier=="studio.dk.test.tauripreview";
-            let js = format!("(()=>{{const base='{TARGET}',url=location.href,prefix=base+'&dkdsMainHot=';const candidate={hot}&&url.startsWith(prefix)&&/^[a-f0-9]{{48}}$/.test(url.slice(prefix.length));if(window!==window.top||(url!==base&&!candidate))return;let key='{key}';Object.defineProperty(window,'__DKDSConsumeNativeIntake',{{value:()=>{{const once=key;key=null;return once;}}}});}})()");
+            let paired_run=cfg!(all(target_arch="x86_64",feature="paired-run-product-candidate"))&&hot_app.config().identifier=="studio.dk.test.tauripreview"&&!paired_run_fixture_selected();
+            let js = format!("(()=>{{const base='{TARGET}',url=location.href,prefix=base+'&dkdsMainHot=';const candidate={hot}&&url.startsWith(prefix)&&/^[a-f0-9]{{48}}$/.test(url.slice(prefix.length));if(window!==window.top||(url!==base&&!candidate))return;let key='{key}';Object.defineProperty(window,'__DKDSConsumeNativeIntake',{{value:()=>{{const once=key;key=null;return once;}}}});if({paired_run})Object.defineProperty(window,'__DKDSPairedRoutineMountEnabled',{{value:true}});}})()");
             let next = core.clone();
             let boot = state.clone();
             let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |status,_| {
@@ -508,6 +509,19 @@ impl ReceiverScope {
     #[cfg(all(feature="top-ci",feature="paired-run-renderer-candidate"))]
     pub(crate) fn run_fixture_document_current(&self)->bool{
         paired_run_renderer_fixture_selected()&&self.same_main()
+    }
+    #[cfg(all(target_arch="x86_64",feature="paired-run-product-candidate"))]
+    pub(crate) fn run_product_hashes(&self)->Option<([u8;32],[u8;32])>{
+        use sha2::{Digest,Sha256};
+        if !crate::mcp_peer_run_product::supported()||!self.same_main(){return None}
+        let mut d=Sha256::new();d.update(b"DKDS selected-routine document v1");d.update(self.snapshot.0.presentation_id());
+        let document:[u8;32]=d.finalize().into();
+        let mut h=Sha256::new();h.update(b"DKDS selected-routine owner v1");h.update(document);
+        h.update(serde_json::to_vec(&self.snapshot.1).ok()?);Some((h.finalize().into(),document))
+    }
+    #[cfg(all(target_arch="x86_64",feature="paired-run-product-candidate"))]
+    pub(crate) fn run_product_document_current(&self)->bool{
+        crate::mcp_peer_run_product::supported()&&self.same_main()
     }
     fn same_main(&self) -> bool {
         let Some(main) = self.window.app_handle().get_webview_window("main") else {

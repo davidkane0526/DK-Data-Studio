@@ -236,6 +236,6 @@
     if(result===true)hotTokens.delete(ticket);
     return result;
   }
-  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},externalDktsFor,signedExternalTrial:pkg=>externalDktsTrials.has(pkg),settleExternalDkts,get signedPulse(){return pulse&&win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===pulse)?signedPulse:null;},signedPulsePackageDigest:pkg=>pulsePackages.get(pkg)||null,resourceStatus:()=>invoke('plugin_resource_status'),resourceRetry,hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
+  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},externalDktsFor,signedExternalTrial:pkg=>externalDktsTrials.has(pkg),settleExternalDkts,get signedPulse(){return pulse&&win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===pulse)?signedPulse:null;},signedPulsePackageDigest:pkg=>pulsePackages.get(pkg)||null,isOfficialDktsPackage:pkg=>officialPackages.has(pkg),resourceStatus:()=>invoke('plugin_resource_status'),resourceRetry,hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();

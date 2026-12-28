@@ -470,6 +470,12 @@ async function initializePluginArchitecture(mark,candidate=null){
       'builtin.status-monitor':{version:'1.3.9',entry:'plugins/status-monitor/plugin.js',unavailableIndicators}
     },
     isWebClient:!tauriPreview&&!!window.electronAPI?.isWebClient,
+    // Optional, native-attested main-mount service. In ordinary builds this
+    // fixed host is absent, so no mailbox or subscription is created.
+    ...require('./paired-routine-control').bindings(tauriPreview?require('./paired-routine-native-host').create(window):null,{
+      isMain:()=>tauriPreview&&!window.electronAPI?.isWebClient,
+      appWritable:()=>!mainCandidateStaged()&&!state.mainHotUpdateHeld&&!state.mainHotUpdateStaged
+    }),
     renderActivityNavigation:()=>window.DKDSDesktopPresentationShell?.renderNavigation?.({isAuxiliaryWindow:false}),
     getRuntimeStatus,
     getLanWebStatus,
