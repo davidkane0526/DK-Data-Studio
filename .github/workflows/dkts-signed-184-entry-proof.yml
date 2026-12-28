@@ -1,0 +1,17 @@
+name: Signed DKTS 0.3.184 official plugin entry smoke
+on:
+  push:
+    branches: [proof/dkts-184-signed-update-entry]
+permissions:
+  contents: read
+jobs:
+  signed-entry:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/dkts-184-signed-update-entry' && contains(github.event.head_commit.message, '[signed-184-entry-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./scripts/windows-host-ab/Probe-Dkts184SignedEntry.ps1
