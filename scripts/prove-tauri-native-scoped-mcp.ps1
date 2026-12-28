@@ -63,7 +63,7 @@ function Wait-Prompt($p,[string]$title,[bool]$isPair){
   if($p.HasExited){throw ('Fixture exited before exact framework consent; exit='+$p.ExitCode+'; '+$shape)}
   $h=[PairedProductDialogProof]::Dialog([uint32]$p.Id,$title)
   if($h -ne [IntPtr]::Zero){try{
-   Start-Sleep -Milliseconds 500
+   Start-Sleep -Milliseconds 1000
    $e=[System.Windows.Automation.AutomationElement]::FromHandle($h)
    if($e.Current.ProcessId -ne $p.Id -or $e.Current.NativeWindowHandle -ne $h.ToInt64()){throw 'Framework consent UIA owner changed.'}
    $nodes=@($e.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition))
@@ -79,11 +79,11 @@ function Wait-Prompt($p,[string]$title,[bool]$isPair){
    if($yes.Count -ne 1 -or $no.Count -ne 1){continue}
    $yr=$yes[0].Current.BoundingRectangle;$nr=$no[0].Current.BoundingRectangle
    if($yr.IsEmpty -or $nr.IsEmpty -or $yr.IntersectsWith($nr)){throw 'Confirmation geometry invalid.'}
-   if($isPair){$fp=[regex]::Match($body,'指纹[：:]\s*([0-9a-f]{64})(?![0-9a-f])');$device=[regex]::Match($body,'设备[：:]\s*(dkds-[0-9a-f]{64})(?![0-9a-f])');if($fp.Success -and $device.Success -and $body.Contains('仅 DKTS 连接状态')){return @{Handle=$h;Fingerprint=$fp.Groups[1].Value;Device=$device.Groups[1].Value;Port=0;Yes=$yr;No=$nr}}}
+   if($isPair){$fp=[regex]::Match($body,'指纹[：:]\s*([0-9a-f]{64})(?![0-9a-f])');$device=[regex]::Match($body,'设备[：:]\s*(dkds-[0-9a-f]{64})(?![0-9a-f])');$currentScope=$body.Contains('状态查询范围不变') -and $body.Contains('工程共享需另行确认');$shape+=';fingerprint='+$fp.Success+';id='+$device.Success+';currentScope='+$currentScope;if($fp.Success -and $device.Success -and $currentScope){return @{Handle=$h;Fingerprint=$fp.Groups[1].Value;Device=$device.Groups[1].Value;Port=0;Yes=$yr;No=$nr}}}
    else{$fp=[regex]::Match($body,'Fingerprint:\s*([0-9a-f]{64})(?![0-9a-f])');$device=[regex]::Match($body,'Device:\s*(dkds-[0-9a-f]{64})(?![0-9a-f])');$port=[regex]::Match($body,'127\.0\.0\.1:(\d{1,5})(?!\d)');if($fp.Success -and $device.Success -and $port.Success -and $body.Contains('DKTS connection status only')){$n=[int]$port.Groups[1].Value;if($n -ge 1024 -and $n -le 65535 -and $n -ne 8766){return @{Handle=$h;Fingerprint=$fp.Groups[1].Value;Device=$device.Groups[1].Value;Port=$n;Yes=$yr;No=$nr}}}}
   }catch{# No arbitrary window or missing identity fallback.
   }}Start-Sleep -Milliseconds 75
- }throw ('Exact owned framework consent not observed; '+$shape)
+ }throw ('Exact owned framework consent not observed for '+$title+'; '+$shape)
 }
 function Click-Prompt($p,[string]$title,$row,[bool]$approve){
  $rect=if($approve){$row.Yes}else{$row.No}
@@ -236,6 +236,7 @@ function Approve-Card($app,$other){
  Write-Host ('PRESENT PAIRED SCOPE UI: '+$app.Role)
 }
 function Decide-Scope($app,$other,[string]$button,[string]$title,[bool]$approve){
+ Write-Host ('DKDS_PAIRED_PROOF exact purpose dialog '+$app.Role+' '+$(if($approve){'accept'}else{'cancel'}))
  Hit-Control $app $button
  $row=Wait-Prompt $app.Process $title $false
  if($row.Fingerprint -cne $other.fingerprint -or $row.Device -cne $other.peer -or $row.Port -ne $port){throw 'Scope prompt route or fingerprint mismatch'}
@@ -259,7 +260,9 @@ try {
   $b=Get-Content -Raw (Join-Path $receiver.Root 'scoped-own-card.json')|ConvertFrom-Json
   if($a.peer -ceq $b.peer -or $a.fingerprint -ceq $b.fingerprint){throw 'Synthetic peers are not independent'}
   Port-Closed $port
+  Write-Host 'DKDS_PAIRED_PROOF begin provider identity confirmation'
   Approve-Card $provider $b
+  Write-Host 'DKDS_PAIRED_PROOF begin receiver identity confirmation'
   Approve-Card $receiver $a
   # Each actual settings button opens the exact independent native purpose
   # confirmation. Cancel and re-approve, never copy an approval bit.
@@ -308,6 +311,9 @@ try {
   Set-Content -LiteralPath (Join-Path $receiver.Root 'scoped-finish') -NoNewline -Encoding ascii -Value 'done'
   foreach($app in @($provider,$receiver)){Finish-ProductProcess $app.Process $app.Out $app.Err ("PASS native paired scope "+$app.Role+": explicit independent purposes")}
   Write-Host 'PAIRED SCOPE TWO-APP PASS: independent DPAPI cards and native OK/Cancel purpose dialogs; actual settings controls, local-only standard HTTP to pinned peer, one tool, false->true provider, stop closes both endpoints.'
+}catch{
+ foreach($app in @($provider,$receiver)){if($app){foreach($log in @($app.Out,$app.Err)){if(Test-Path -LiteralPath $log){foreach($line in (Get-Content -LiteralPath $log -Tail 30)){if($line -match '^(FAIL|PASS native paired scope|DKDS_PAIRED_PROOF)'){$safe=($line -replace '[0-9a-f]{32,}','<redacted>' -replace '[\x00-\x1F]','');Write-Host ($safe.Substring(0,[Math]::Min(240,$safe.Length)))}}}}}}
+ throw
 }finally{
  Set-Clipboard -Value 'empty synthetic clipboard'
  foreach($app in @($provider,$receiver)){
