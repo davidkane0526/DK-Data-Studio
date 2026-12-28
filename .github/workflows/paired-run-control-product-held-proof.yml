@@ -35,7 +35,7 @@ jobs:
             New-Item -ItemType Directory -Path $proof | Out-Null
             $scratch=Join-Path $proof 'scratch'
             New-Item -ItemType Directory -Path $scratch | Out-Null
-            $bin=Get-ChildItem -LiteralPath 'scripts/paired-run-product-acl-harness/target/release/deps' -Filter 'paired_run_product_actor_held-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            $bin=Get-ChildItem -Recurse -File -LiteralPath 'scripts/paired-run-product-acl-harness/target/release' -Filter 'paired_run_product_actor_held-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
             if(!$bin){throw 'Exact native test executable not found'}
             Copy-Item -LiteralPath $bin.FullName -Destination (Join-Path $proof 'acl-proof.exe')
             & icacls $proof /grant ("${user}:(RX)") | Out-Null
