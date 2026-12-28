@@ -173,3 +173,6 @@ async fn wrong_key_and_existing_status_protocol_cannot_connect(){
         assert!(task.await.unwrap().is_err());assert_eq!(calls.load(Ordering::SeqCst),0);
     }
 }
+
+#[path = "mcp_peer_status_mcp_e2e_fixture.rs"]
+mod paired_status_mcp_e2e_fixture;

@@ -39,6 +39,10 @@ pub struct Parcel {
 
 #[cfg(test)]
 impl Parcel {
+    pub(crate) fn paired_fixture_request(&self) -> (&str, &str) {
+        (&self.body, &self.protocol_version)
+    }
+
     pub(crate) fn test_request() -> Self {
         Self {
             body: r#"{"jsonrpc":"2.0","method":"ping","id":42}"#.into(),
