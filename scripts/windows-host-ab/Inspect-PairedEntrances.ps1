@@ -103,7 +103,13 @@ function Inspect($brand,$repo,$p,$pub){
      $statusQuery=Observe $child @('查询对方状态') $false $false
      $mcpStart=Observe $child @('启动 MCP') $false $true
      if($statusStart.Current.IsEnabled -or $statusQuery.Current.IsEnabled){throw 'Unpaired status should not be open or queryable'}
-     Click $child @('关闭')
+     Write-Host ("SIGNED MCP SETTINGS UI: "+([pscustomobject]@{brand=$brand;version=$p.version;pairControls=$true;unpairedActionsDisabled=$true;separateStart=$true}|ConvertTo-Json -Compress))
+     # Separate closed/reopened signed app session avoids relying on the web
+     # dialog's close button being uniquely represented by UIAutomation.
+     if(!$child.CloseMainWindow() -or !$child.WaitForExit(25000) -or $child.ExitCode -ne 0){throw 'Normal closure of first observation session failed'}
+     $child.Dispose();$child=$null
+     Start-Sleep -Milliseconds 500
+     $child=Start-Process -FilePath $exe -WorkingDirectory $dest -PassThru
      Click $child @('软件管理 ▾','软件管理')
      Click $child @('局域网网页版')
      Click $child @('跨电脑工程')
