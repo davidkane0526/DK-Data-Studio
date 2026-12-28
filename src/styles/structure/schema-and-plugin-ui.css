@@ -746,6 +746,10 @@ textarea:not(.dkds-field-control):not(.dkds-analysis-workbench *):not(.schema-pa
   padding-inline:var(--dkds-plugin-card-action-padding-inline);
   font-size:var(--plugin-font-meta,11px)
 }
+/* A resource retry is one more ordinary card action, not a compressed label. */
+.plugin-card-footer:has(.plugin-resource-retry-btn){flex-wrap:wrap}
+.plugin-card-actions:has(.plugin-resource-retry-btn){flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}
+.plugin-card-actions:has(.plugin-resource-retry-btn) button{flex:0 0 auto;white-space:nowrap}
 .plugin-card-details{
   padding:9px 13px 10px;
   font-size:var(--plugin-font-meta,11px);

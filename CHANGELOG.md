@@ -1,3 +1,8 @@
+# 3.72.122
+
+- Show the paired plugin resource state on its own card and offer one real-click Retry after failure, with live status updates that preserve the card and existing plugin data.
+- Use each verified embedded resource directly or cache a verified pinned online fallback in memory for the running session. Re-stage each attempt in an independently owned native job; remove settled temporary staging without touching other directories, retaining a stage if identity or process completion is uncertain.
+
 # 3.72.121
 
 - Restore the Windows release gate for the localized Pulse file toolbar. Verify the natural-width observer contract and the exact Pulse Unit cascade owner without changing other layout counts or runtime behavior.

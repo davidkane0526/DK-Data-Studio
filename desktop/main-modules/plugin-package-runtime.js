@@ -19,13 +19,13 @@ const {wirePluginResourceRuntime}=require('./plugin-resource-runtime');
 const RETIRED_BUILTIN_PLUGIN_IDS=new Set(['com.dkds.keithley-4200']);
 
 const OFFICIAL_DKTS_ID='com.dkts.keithley-4200';
-function createPluginPackageRuntime({app,BrowserWindow,ipcMain}){
+function createPluginPackageRuntime({app,BrowserWindow,ipcMain,acceptResourceRetry}){
   let officialSelection=null,officialExternalSelection=null;
   function configureOfficialExternalSelection(policy){if(officialExternalSelection||!policy||typeof policy.selectExternal!=='function'||typeof policy.localChanged!=='function')throw Error('Invalid stock DKTS native selection.');officialExternalSelection=policy;}
   function externalChanged(id){if(id===OFFICIAL_DKTS_ID)officialExternalSelection?.localChanged(id);}
   function configureOfficialSelection(policy){if(officialSelection||!policy||policy.preserveLegacy!==true||typeof policy.selectedOverride!=='function'||typeof policy.blockUnsigned!=='function')throw Error('Invalid official DKTS native selection.');officialSelection=policy;}
   function assertUnsignedAllowed(id){if(id===OFFICIAL_DKTS_ID&&officialSelection?.blockUnsigned()===true){const error=Error('此 DKTS 已使用官方签名插件通道。请通过插件检查更新；现有旧包已保留。');error.code='OFFICIAL_DKTS_SIGNED_CHANNEL_REQUIRED';throw error;}}
-  const resources=ipcMain?wirePluginResourceRuntime({app,ipcMain,getPackage:currentPluginPackage}):null;
+  const resources=ipcMain?wirePluginResourceRuntime({app,ipcMain,getPackage:currentPluginPackage,acceptRetry:acceptResourceRetry}):null;
   function externalPluginDirectory(){return path.join(app.getPath('userData'),'plugins');}
   function ensureExternalPluginDirectory(){const dir=externalPluginDirectory();fs.mkdirSync(dir,{recursive:true});return dir;}
   function pluginOverrideDirectory(){return path.join(app.getPath('userData'),'plugin-overrides');}

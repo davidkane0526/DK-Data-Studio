@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/plugin-resource-retry.test.cjs", "args": [] },
     { "file": "tests/electron-smb-typed-unc.test.cjs", "args": [] },
     { "file": "tests/electron-smb-native-picker-ui.test.cjs", "args": [] },
     { "file": "tests/smb-picker-package-seal.test.cjs", "args": [] },
@@ -2405,6 +2406,7 @@ module.exports = {
     }
   ],
   "check": [
+    { "file": "tests/plugin-resource-retry.test.cjs", "args": [] },
     { "file": "tests/electron-smb-typed-unc.test.cjs", "args": [] },
     { "file": "tests/electron-smb-native-picker-ui.test.cjs", "args": [] },
     { "file": "tests/smb-picker-package-seal.test.cjs", "args": [] },

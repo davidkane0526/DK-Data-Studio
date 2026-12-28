@@ -72,7 +72,11 @@ function getProjectFileSafety(){
 
 const appearanceRuntime=createAppearanceRuntime({app,BrowserWindow,nativeTheme});
 const {readPersistedAppearanceTheme,nativeWindowBackground,applyNativeAppearance}=appearanceRuntime;
-const pluginPackageRuntime=createPluginPackageRuntime({app,BrowserWindow,ipcMain});
+const pluginPackageRuntime=createPluginPackageRuntime({app,BrowserWindow,ipcMain,acceptResourceRetry:event=>{
+  const win=primaryWindow,wc=win?.webContents,frame=event?.senderFrame;
+  if(appQuitting||!wc||win.isDestroyed()||event.sender!==wc||frame!==wc.mainFrame)return false;
+  try{const actual=new URL(frame.url),expected=require('node:url').pathToFileURL(path.join(APP_ROOT,'src','index.html'));return actual.protocol===expected.protocol&&actual.host===expected.host&&actual.pathname===expected.pathname&&(!mainHotProduct||['ordinary','live'].includes(mainHotProduct.mode(event)));}catch{return false;}
+}});
 const {
   PLUGIN_API_VERSION,pendingPluginInstalls,
   ensureExternalPluginDirectory,pluginInstallErrorPayload,sweepPendingPluginInstalls,

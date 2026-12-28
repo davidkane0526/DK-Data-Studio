@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron');
+const resourceRetryIntent=require('./preload-modules/plugin-resource-retry-intent').create({document,eligible:process.isMainFrame&&location.protocol==='file:'&&/\/src\/index\.html$/.test(location.pathname)});
 const {createBridge:createHotOwnerBridge}=require('./preload-modules/auxiliary-hot-owner-bridge');
 const mainHotBridge=process.isMainFrame&&location.protocol==='file:'&&/\/src\/index\.html$/.test(location.pathname)?require('./preload-modules/main-hot-update-bridge').createMainBridge(ipcRenderer):{};
 const hotOwnerBridge=process.isMainFrame&&location.protocol==='file:'&&/\/src\/plugin-window\/index\.html$/.test(location.pathname)?createHotOwnerBridge(ipcRenderer):{};
@@ -247,6 +248,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pluginReadPackage: (bytes, pin) => require('./plugin-package-reader').readPinnedPluginPackage(bytes, pin),
   pluginSelectPackage: () => ipcRenderer.invoke('plugins:selectPackage'),
   pluginResourceStatus: () => ipcRenderer.invoke('plugins:resourceStatus'),
+  pluginResourceRetry: pluginId => resourceRetryIntent.consume(pluginId)?ipcRenderer.invoke('plugins:resourceRetry',pluginId):Promise.resolve(false),
   pluginInstallPackage: token => ipcRenderer.invoke('plugins:installPackage', token),
   pluginValidateGeneratedPackage: pkg => ipcRenderer.invoke('plugins:validateGeneratedPackage', pkg || {}),
   pluginApproveGeneratedPackage: payload => ipcRenderer.invoke('plugins:approveGeneratedPackage', payload || {}),

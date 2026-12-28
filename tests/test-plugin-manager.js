@@ -43,7 +43,52 @@ const managerUi = fs.readFileSync(path.join(__dirname,'..','src','core','plugins
 assert(managerUi.includes("PLUGIN_TYPE_ORDER=['foundation','data','algorithm','workbench','task','tool','theme','extension','developer']"),'Plugin Manager must render explicit capability/domain sections instead of only builtin/user source groups.');
 assert(!managerUi.includes("label:'系统插件'")&&!managerUi.includes("label:'用户插件'"),'Plugin Manager must not use source-only sections as its primary information architecture.');
 assert(managerUi.includes('const groupId=pluginTypeMeta(plugin).id')&&!managerUi.includes("plugin.source==='builtin'?'system':'user'"),'Plugin cards must mount into the explicit pluginType section rather than the legacy source group.');
-assert(managerUi.includes('owners.get(row.pluginId)')&&managerUi.includes('renderResourceStatus(resourceOwners,resourceGeneration)'),'Native resource status must render only on the exact owning plugin card.');
+assert(managerUi.includes('renderResourceStatus(resourceOwners,resourceGeneration)'),'The plugin manager must supply owning cards and the current generation to native resource rendering.');
+// Exercise the actual manager's resource selection/deduplication and polling
+// function against synthetic native status only; card painting is a recording
+// seam, while the existing hosted browser fixture covers the DOM itself.
+async function verifyResourceManager(){
+  const start=managerUi.indexOf('  const resourceLabels=Object.freeze(');
+  const end=managerUi.indexOf('  function renderList(',start);
+  assert(start>=0&&end>start,'Shared resource status runtime must be present.');
+  let visible=true,reads=0,rows=[],deferred=false,waiters=[],timers=[];
+  const state={resourceGeneration:1,resourceTimer:null,resourceRefresh:null,resourceRetrying:new Set(),resourceRetryCompleted:new Set(),busy:new Set()};
+  const cards=new Map([['owner',{isConnected:true}],['other',{isConnected:true}],['detached',{isConnected:false}]]);
+  const seen=[];
+  const ctx={state,managerVisible:()=>visible,console,
+    setTimeout:(callback,delay)=>{timers.push({callback,delay});return timers.length;},clearTimeout:()=>{},
+    bridge:{read:()=>{reads++;return deferred?new Promise(resolve=>waiters.push(resolve)):Promise.resolve(rows);},retry:null},
+    record:(card,id,states)=>seen.push({correct:cards.get(id)===card,id,states:Array.from(states)})};
+  vm.runInNewContext(managerUi.slice(start,end)+`
+resourceBridge=()=>bridge;
+paintResourceCard=(card,id,statuses)=>record(card,id,statuses);
+globalThis.windowResource=renderResourceStatus;`,ctx);
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  rows=[{pluginId:'owner',state:'installed'},{pluginId:'owner',state:'installed'},{pluginId:'owner-extra',state:'failed'},{pluginId:'other',state:'constructor'},{pluginId:'detached',state:'failed'},null,{pluginId:123,state:'failed'}];
+  ctx.windowResource(cards,1);await flush();
+  assert(seen.length===1&&seen[0].correct&&seen[0].id==='owner'&&seen[0].states.join(',')==='installed','Native rows must resolve only the exact connected owner, deduplicate, and ignore unrecognized states.');
+  assert(timers.length===0,'Terminal resource states must not schedule a scan.');
+  seen.length=0;rows=[{pluginId:'other',state:'failed'}];await state.resourceRefresh();
+  assert(seen.length===2&&seen.every(row=>row.correct)&&seen[0].id==='owner'&&!seen[0].states.length&&seen[1].id==='other'&&seen[1].states.join(',')==='failed','Resource removal must clear only previously painted owners, while replacement status remains bound to the correct card.');
+  rows=[{pluginId:'other',state:'installing'}];await state.resourceRefresh();
+  assert(timers.at(-1).delay===2000,'In-progress resources must retain prompt polling.');
+  visible=false;const priorReads=reads;await timers.at(-1).callback();
+  assert(reads===priorReads,'Hidden manager must not query native status.');
+  visible=true;seen.length=0;deferred=true;
+  const stale=state.resourceRefresh();state.resourceGeneration=2;ctx.windowResource(cards,2);await flush();
+  assert(waiters.length===2,'Synthetic generations must both reach asynchronous status read.');
+  waiters[0]([{pluginId:'owner',state:'installed'}]);await stale;await flush();
+  assert(!seen.length,'Out-of-date resource reads must not paint any card.');
+  waiters[1]([{pluginId:'other',state:'failed'}]);await flush();
+  assert(seen.length===1&&seen[0].correct&&seen[0].id==='other','The current resource result must remain visible to its owning card.');
+  // The real Core translation engine must translate every resource affordance.
+  const tables=[];
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/core/ui/language-en.js'),'utf8'),{window:{DKDSLanguage:{register:(_id,table)=>tables.push(table)}}});
+  const translator=require('../src/core/ui/language-translate.js').create();translator.build(tables);
+  for(const label of ['资源已就绪','资源等待空闲','资源等待插件','需在设备上安装','资源下载中','资源安装中','资源重试中','资源安装失败','资源不可用','重试资源','重新尝试安装此插件的配套资源','重试安装此插件的资源'])
+    assert(!/[\u3400-\u9fff]/.test(translator.translate(label)),`Untranslated resource control: ${label}`);
+}
+
 assert(!/keithley|kxci|4200|\bdkts\b|\btest studio\b/i.test(managerUi),'The shared Plugin Manager must not contain product-specific resource presentation.');
 vm.runInNewContext(source,sandbox,{filename:'plugin-kernel.js'});
 const P=sandbox.DKDSPlugins;
@@ -123,6 +168,7 @@ P.configure({
 });
 
 (async()=>{
+  await verifyResourceManager();
   await P.activateAll();
   assert(sandbox.performanceRuntimeCalls===4,'Performance facade must call each Core method once.');
   assert(performanceComputes===4,'Nullish compute results must not cause a second execution.');
