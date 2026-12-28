@@ -108,6 +108,8 @@ public static class ScopedScopeUi{
  [StructLayout(LayoutKind.Sequential)] public struct Rect{public int L,T,R,B;}
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int cmd);
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+ [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
@@ -124,42 +126,59 @@ function Wait-File($p,[string]$path,[int]$seconds=90){
  throw ('Fixture marker missing: '+[IO.Path]::GetFileName($path))
 }
 $script:fixtureApps=@()
+function Place-FixtureWindows {
+ $width=[ScopedScopeUi]::GetSystemMetrics(0);$height=[ScopedScopeUi]::GetSystemMetrics(1)
+ if($width -lt 1000 -or $height -lt 680){throw 'Hosted screen too small for actual owned-window interaction'}
+ # Keep both WebView2 windows shown and use exposed left/right title strips.
+ # Only these exact disposable HWNDs are moved. No global desktop/display
+ # settings and no restore-from-minimize accessibility race.
+ $i=0
+ foreach($app in $script:fixtureApps){
+   $app.Process.Refresh();$h=$app.Process.MainWindowHandle
+   if(![ScopedScopeUi]::Own($h,[uint32]$app.Process.Id)){throw 'Expected exact disposable main window'}
+   $r=[ScopedScopeUi+Rect]::new()
+   if(![ScopedScopeUi]::GetWindowRect($h,[ref]$r)){throw 'Owned frame unavailable'}
+   $w=[Math]::Max(900,[Math]::Min(($r.R-$r.L),($width-100)))
+   $tall=[Math]::Min(($r.B-$r.T),($height-30))
+   $x=if($i -eq 0){0}else{$width-$w}
+   if(![ScopedScopeUi]::SetWindowPos($h,[IntPtr]::Zero,$x,12,$w,$tall,0x14)){throw 'Could not place exact owned frame'}
+   $i++
+ }
+ Start-Sleep -Milliseconds 500
+ $left=[ScopedScopeUi+Rect]::new();$right=[ScopedScopeUi+Rect]::new()
+ $script:fixtureApps[0].Process.Refresh();$script:fixtureApps[1].Process.Refresh()
+ if(![ScopedScopeUi]::GetWindowRect($script:fixtureApps[0].Process.MainWindowHandle,[ref]$left) -or ![ScopedScopeUi]::GetWindowRect($script:fixtureApps[1].Process.MainWindowHandle,[ref]$right) -or $right.L-$left.L -lt 48 -or [Math]::Min($width,$right.R)-$left.R -lt 48){throw 'Owned exposed title strips unavailable'}
+ Write-Host 'DKDS_PAIRED_PROOF two owned live windows have distinct exposed title strips'
+}
 function Owned-Main($app){
  $app.Process.Refresh();$h=$app.Process.MainWindowHandle
  if(![ScopedScopeUi]::Own($h,[uint32]$app.Process.Id)){throw 'Expected owned main HWND'}
  if([ScopedScopeUi]::GetForegroundWindow() -ne $h){
-  # Only these two known disposable app windows may be repositioned/focused.
-  # Minimize the OTHER foreground app rather than trying to override Windows'
-  # foreground lock or interacting with an unrelated desktop process.
-  foreach($other in $script:fixtureApps){
-   if($other.Process.Id -ne $app.Process.Id -and !$other.Process.HasExited){
-    $other.Process.Refresh();$o=$other.Process.MainWindowHandle
-    if([ScopedScopeUi]::Own($o,[uint32]$other.Process.Id) -and [ScopedScopeUi]::GetForegroundWindow() -eq $o){$null=[ScopedScopeUi]::ShowWindowAsync($o,6);Start-Sleep -Milliseconds 350}
-   }
-  }
-  $null=[ScopedScopeUi]::ShowWindowAsync($h,9);Start-Sleep -Milliseconds 200
-  $el=[System.Windows.Automation.AutomationElement]::FromHandle($h);try{$el.SetFocus()}catch{}
-  $null=[ScopedScopeUi]::SetForegroundWindow($h);Start-Sleep -Milliseconds 350
-  if([ScopedScopeUi]::GetForegroundWindow() -ne $h){
-   # A normal physical click of the visible owned upper frame (not a button)
-   # grants foreground like a user would. Never click overlapped/foreign hits.
-   $r=[ScopedScopeUi+Rect]::new()
-   if([ScopedScopeUi]::GetWindowRect($h,[ref]$r)){
-    foreach($fraction in @(0.5,0.25,0.75)){
-     $pos=[ScopedScopeUi+Point]::new([int]($r.L+($r.R-$r.L)*$fraction),($r.T+3))
-     $hit=[ScopedScopeUi]::WindowFromPoint($pos)
-     if($hit -ne [IntPtr]::Zero -and [ScopedScopeUi]::GetAncestor($hit,2) -eq $h -and [ScopedScopeUi]::SetCursorPos($pos.X,$pos.Y)){
-       $a=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($pos.X,$pos.Y))
-       if($a.Current.ControlType -notin @([System.Windows.Automation.ControlType]::Button,[System.Windows.Automation.ControlType]::Edit,[System.Windows.Automation.ControlType]::CheckBox,[System.Windows.Automation.ControlType]::MenuItem)){
-         [ScopedScopeUi]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[ScopedScopeUi]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 300
-         if([ScopedScopeUi]::GetForegroundWindow() -eq $h){break}
+  # Foreground activation may be refused by normal Windows policy. Click an
+  # actually uncovered area of this still-visible physical frame; never
+  # minimize the other WebView or use an unrelated input target.
+  $r=[ScopedScopeUi+Rect]::new()
+  if([ScopedScopeUi]::GetWindowRect($h,[ref]$r)){
+    foreach($fraction in @(0.04,0.07,0.12,0.9,0.95,0.5,0.25,0.75)){
+      foreach($dy in @(3,13,23)){
+       $x=[int]($r.L+($r.R-$r.L)*$fraction);$y=$r.T+$dy
+       if($x -lt 0 -or $x -ge [ScopedScopeUi]::GetSystemMetrics(0) -or $y -lt 0 -or $y -ge [ScopedScopeUi]::GetSystemMetrics(1)){continue}
+       $pos=[ScopedScopeUi+Point]::new($x,$y);$hit=[ScopedScopeUi]::WindowFromPoint($pos)
+       if($hit -ne [IntPtr]::Zero -and [ScopedScopeUi]::GetAncestor($hit,2) -eq $h -and [ScopedScopeUi]::SetCursorPos($x,$y)){
+         $a=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
+         if($a.Current.ControlType -notin @([System.Windows.Automation.ControlType]::Button,[System.Windows.Automation.ControlType]::Edit,[System.Windows.Automation.ControlType]::CheckBox,[System.Windows.Automation.ControlType]::MenuItem,[System.Windows.Automation.ControlType]::ComboBox)){
+           [ScopedScopeUi]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[ScopedScopeUi]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 350
+           if([ScopedScopeUi]::GetForegroundWindow() -eq $h){break}
+         }
        }
-     }
+      }
+      if([ScopedScopeUi]::GetForegroundWindow() -eq $h){break}
     }
-   }
   }
+  if([ScopedScopeUi]::GetForegroundWindow() -ne $h){$null=[ScopedScopeUi]::SetForegroundWindow($h);Start-Sleep -Milliseconds 350}
  }
  if([ScopedScopeUi]::GetForegroundWindow() -ne $h){throw 'App not foreground'}
+ Start-Sleep -Milliseconds 250
  return $h
 }
 function Button($app,[string]$name,[bool]$enabled=$true,[int]$seconds=30){
@@ -176,6 +195,15 @@ function Button($app,[string]$name,[bool]$enabled=$true,[int]$seconds=30){
       }catch [System.Windows.Automation.ElementNotAvailableException]{}
    };Start-Sleep -Milliseconds 150
  }while($clock.Elapsed.TotalSeconds -lt $seconds)
+ try{
+   $app.Process.Refresh();$h=$app.Process.MainWindowHandle
+   if([ScopedScopeUi]::Own($h,[uint32]$app.Process.Id)){
+     $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+     $all=@($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition))
+     $rows=@($all|Where-Object{$_.Current.Name -in @('配对','开放 MCP 状态','连接对方 MCP','复制 MCP 配置','停止开放 MCP','关闭') }|ForEach-Object{[pscustomobject]@{name=$_.Current.Name;enabled=$_.Current.IsEnabled;offscreen=$_.Current.IsOffscreen;type=$_.Current.ControlType.ProgrammaticName}})
+     Write-Host ('DKDS_PAIRED_PROOF UIA inventory '+$app.Role+' count='+$all.Count+' fixedControls='+($rows|ConvertTo-Json -AsArray -Compress))
+   }
+ }catch{}
  throw ('Expected native control missing: '+$name)
 }
 function Hit-Control($app,[string]$name){
@@ -259,6 +287,7 @@ try {
   $provider=Start-Role 'provider';Wait-File $provider.Process (Join-Path $provider.Root 'scoped-own-card.json')
   $receiver=Start-Role 'receiver';Wait-File $receiver.Process (Join-Path $receiver.Root 'scoped-own-card.json')
   $script:fixtureApps=@($provider,$receiver)
+  Place-FixtureWindows
   $a=Get-Content -Raw (Join-Path $provider.Root 'scoped-own-card.json')|ConvertFrom-Json
   $b=Get-Content -Raw (Join-Path $receiver.Root 'scoped-own-card.json')|ConvertFrom-Json
   if($a.peer -ceq $b.peer -or $a.fingerprint -ceq $b.fingerprint){throw 'Synthetic peers are not independent'}
