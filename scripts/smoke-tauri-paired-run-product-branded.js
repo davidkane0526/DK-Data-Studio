@@ -118,8 +118,22 @@
     await until('actual scope button',()=>start.textContent.trim()===(provider?'开放选定流程 MCP':'连接选定流程 MCP')&&get('Device').value==='0'&&get('Interface').value==='0'&&!start.disabled);
     start.scrollIntoView({block:'center'});await pause(250);await probe('peer-scope-ready');
     stage='actual-independent-native-purposes';
-    let switched=false,cancelIdle=false;
+    let switched=false,cancelIdle=false,busyWindow=0;
     await until('actual owner scope test complete',async()=>{
+      if(provider&&busyWindow<2&&await probe('peer-brand-busy-'+(busyWindow+1)+'-request')){
+        // Explicit hosted synthetic-only long-render stress, while the real
+        // original selected routine is already acquiring. No settings/output
+        // or data change. Fixed 1.2s main-thread stall forces the actual COM
+        // read to exceed the former 350ms budget, not a mocked clock.
+        const n=busyWindow+1,started=await ask('status'),before=owner();
+        assert(started.run?.state==='running'&&before?.tabId===priorOwner.tabId,'actual original run before busy rendering');
+        await probe('peer-brand-busy-'+n+'-started');
+        const deadline=performance.now()+1200;
+        while(performance.now()<deadline){/* hosted fixed-duration synthetic busy surface */}
+        const after=owner();
+        assert(after?.tabId===before.tabId&&after.projectId===before.projectId&&after.mount===before.mount,'busy renderer preserved exact owner');
+        await probe('peer-brand-busy-'+n+'-finished');busyWindow=n;
+      }
       if(provider&&!cancelIdle&&await probe('peer-brand-cancel-idle-request')&&await probe('peer-scope-idle')){
         await probe('peer-brand-cancel-idle-done');cancelIdle=true;
       }
@@ -137,7 +151,7 @@
     },180000);
     const detached=await cmd({action:'mcp_status'});assert(!detached.serving&&!detached.client,'scope endpoints retired');
     if(provider){
-      assert(switched,'actual native owner switch');
+      assert(switched&&busyWindow===2,'real long-test busy windows and actual native owner switch');
       stage='reopen-original-archive';
       const original=[...document.querySelectorAll('#projectTabs .project-tab')].find(b=>b.dataset.tabId===priorOwner.tabId);
       assert(original,'original project remains open');original.click();

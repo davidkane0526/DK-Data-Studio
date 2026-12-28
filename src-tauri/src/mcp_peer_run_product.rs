@@ -154,7 +154,7 @@ impl ProductRunSource{
         if retiring{proof_trace("owner-retiring");return false}
         if !self.document_current(){proof_trace("owner-document-not-current");return false}
         if !live.as_ref().is_none_or(|f|f()){proof_trace("owner-purpose-not-live");return false}
-        if !self.owner.current_tracked(Some(self.activity.clone())).await{proof_trace("owner-com-scope-not-current");return false}
+        if !self.owner.current_product_tracked(Some(self.activity.clone())).await{proof_trace("owner-com-scope-not-current");return false}
         if !self.document_current(){proof_trace("owner-document-after-com-not-current");return false}
         let s=self.state.lock().await;let ok=!s.retiring&&!s.finished&&live.as_ref().is_none_or(|f|f());
         if !ok{proof_trace("owner-final-not-current");}ok

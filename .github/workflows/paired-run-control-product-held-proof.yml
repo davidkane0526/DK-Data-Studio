@@ -114,6 +114,10 @@ jobs:
         run: |
           cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,paired-run-product-candidate mcp_peer_run_product:: -- --test-threads=1
           if($LASTEXITCODE -ne 0){throw 'Held production candidate failed native Windows tests'}
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,paired-run-product-candidate scope_observation::tests:: -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Actual native fresh scope observation regression'}
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,paired-run-product-candidate ping_activity::tests:: -- --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Actual native idle ping activity regression'}
       - name: Build ordinary candidate feature-off gate (type check, no publication)
         if: ${{ !cancelled() }}
         shell: pwsh

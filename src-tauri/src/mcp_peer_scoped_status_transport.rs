@@ -9,6 +9,7 @@ use tokio::{net::{TcpSocket,TcpStream},sync::{Semaphore,watch},task::{JoinHandle
 use tokio_rustls::{TlsAcceptor,TlsConnector};
 use serde_json::{json,Value};
 use ring::rand::{SecureRandom,SystemRandom};
+#[path="mcp_peer_scoped_ping_activity.rs"]mod ping_activity;
 const ALPN:&[u8]=b"dkds-paired-status-mcp/1";
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Purpose{Status,#[cfg(feature="paired-test-context-candidate")] Context,
@@ -380,26 +381,40 @@ impl Receiver{
         let mut bytes=[0;32];SystemRandom::new().fill(&mut bytes).map_err(|_|reject())?;
         let token:Arc<str>=super::super::super::hex(bytes).into();
         let l=lease.clone();let proof=lease.clone();let wire=token.clone();
+        #[cfg(any(all(windows,feature="top-ci",feature="paired-run-control-candidate"),all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))]
+        let selected_run=lease.purpose==Purpose::SelectedRoutine;
+        #[cfg(not(any(all(windows,feature="top-ci",feature="paired-run-control-candidate"),all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))))]
+        let selected_run=false;
+        let (traffic,mut monitor_activity)=ping_activity::Activity::new();
         let task=tokio::spawn(async move{
             let stop=async move {
                 let monitor=async {
                     loop{
                         if !proof.live(){break}
                         tokio::time::sleep(Duration::from_secs(2)).await;
-                        if !proof.live()||request(&proof,target,&json!({"jsonrpc":"2.0","id":3,"method":"ping"})).await.is_err(){break}
+                        if !proof.live(){break}
+                        let ping=json!({"jsonrpc":"2.0","id":3,"method":"ping"});
+                        if selected_run{
+                            match ping_activity::idle_ping(&mut monitor_activity,request(&proof,target,&ping)).await{
+                                Some(Err(_))=>break,Some(Ok(_))=>(),None=>brand_route("receiver-idle-ping-skipped-real-traffic",None)
+                            }
+                        }else if request(&proof,target,&ping).await.is_err(){break}
                     }
                 };
                 tokio::select!{biased;_=proof.cancelled()=>{},_=monitor=>{}}
                 proof.invalidate();
             };
             crate::mcp_http::serve_until(listener,addr,wire,None,move|parcel|{
-                 let l=l.clone();
+                 let l=l.clone();let traffic=traffic.clone();
                  async move{
                      let(body,protocol)=parcel.scoped_status_request();
                      if body.len()>LIMIT||!matches!(protocol,""|crate::mcp_http::VERSION|"2025-11-25"){return Err("配对 MCP 请求无效。".into())}
                      let v=l.purpose.decode(body.as_bytes()).map_err(|_|"配对 MCP 请求无效。")?;
                      if !l.purpose.allowed(&v){return Ok(l.purpose.rpc_error(&v))}
                      if !l.live(){return Err("配对 MCP 授权已停止。".into())}
+                     // This receipt only suppresses redundant idle pings. The
+                     // caller still independently proves exact owner/purpose.
+                     let _traffic=selected_run.then(||traffic.begin());
                      request(&l,target,&v).await.map_err(|_|"配对 DKTS 状态不可用。".into())
                  }},stop).await;
         });

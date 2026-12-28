@@ -364,6 +364,12 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
         "peer-brand-standing-ready" if branded&&project_provider=>{new_file(&root.join("brand-standing-ready"),b"ready")?;Ok(json!(true))},
         "peer-brand-standing-finished" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-standing-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
         "peer-brand-original-reopened" if branded&&project_provider=>{new_file(&root.join("brand-original-reopened"),b"done")?;Ok(json!(true))},
+        "peer-brand-busy-1-request" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-busy-1-request"),4)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-brand-busy-1-started" if branded&&project_provider=>{new_file(&root.join("brand-busy-1-started"),b"done")?;Ok(json!(true))},
+        "peer-brand-busy-1-finished" if branded&&project_provider=>{new_file(&root.join("brand-busy-1-finished"),b"done")?;Ok(json!(true))},
+        "peer-brand-busy-2-request" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-busy-2-request"),4)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-brand-busy-2-started" if branded&&project_provider=>{new_file(&root.join("brand-busy-2-started"),b"done")?;Ok(json!(true))},
+        "peer-brand-busy-2-finished" if branded&&project_provider=>{new_file(&root.join("brand-busy-2-finished"),b"done")?;Ok(json!(true))},
         "peer-scope-pair-ready"=>{new_file(&root.join("scoped-pair-ready"),b"ready")?;Ok(json!(true))}
         "peer-scope-pair-finished"=>Ok(json!(existing(&root.join("scoped-pair-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
         "peer-scope-ready"=>{new_file(&root.join("scoped-ui-ready"),b"ready")?;Ok(json!(true))}

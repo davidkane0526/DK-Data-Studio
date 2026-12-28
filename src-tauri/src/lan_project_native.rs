@@ -24,6 +24,7 @@ use webview2_com::{
 use windows::core::{BOOL, PWSTR};
 pub(crate) const TARGET: &str = "http://tauri.localhost/src/index.html?dkdsNativeOwner=1";
 const SCOPE_SCRIPT: &str = "window.__DKDSNativeProjectScope?.() ?? null";
+#[path="mcp_peer_scope_observation.rs"]mod scope_observation;
 type Shared = Arc<Mutex<NativeState>>;
 thread_local! { static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) }; }
 
@@ -389,18 +390,44 @@ async fn read_attested_scope(
 ) -> Result<(Document, Scope), String> {
     read_attested_scope_tracked(window,state,timeout,None).await
 }
+// Keep the existing read-only/share policy and error surface. The new
+// product path may wait for a *fresh*, actual COM observation during a
+// synchronous rendering burst, but can never substitute an old witness.
+enum ScopeReadFailure {State(String),MissingDocument,Dispatch,Timeout,NoScope,DocumentChanged}
+impl ScopeReadFailure{
+    fn legacy(self)->String{match self{
+        Self::State(e)=>e,Self::MissingDocument=>"未观测到主窗口文档".into(),
+        Self::Dispatch=>"无法检查当前项目".into(),
+        Self::Timeout|Self::NoScope=>"当前项目未就绪".into(),
+        Self::DocumentChanged=>"主窗口文档已变更".into()
+    }}
+    #[cfg(feature="paired-run-product-branded-proof")]
+    fn label(&self)->&'static str{match self{
+        Self::State(_)=>"native-state-unavailable",Self::MissingDocument=>"missing-document",
+        Self::Dispatch=>"dispatch-refused",Self::Timeout=>"timeout-no-fresh-witness",
+        Self::NoScope=>"missing-or-invalid-scope",Self::DocumentChanged=>"document-changed"
+    }}
+}
 async fn read_attested_scope_tracked(
     window: &WebviewWindow,
     state: &Shared,
     timeout: Duration,
     activity: Option<std::sync::Arc<()>>,
 ) -> Result<(Document, Scope), String> {
-    let _read=HotRead::begin(state)?;
+    read_attested_scope_tracked_detail(window,state,timeout,activity).await.map_err(ScopeReadFailure::legacy)
+}
+async fn read_attested_scope_tracked_detail(
+    window: &WebviewWindow,
+    state: &Shared,
+    timeout: Duration,
+    activity: Option<std::sync::Arc<()>>,
+) -> Result<(Document, Scope), ScopeReadFailure> {
+    let _read=HotRead::begin(state).map_err(ScopeReadFailure::State)?;
     let initial = state
         .lock()
         .ok()
         .and_then(|s| s.document.clone())
-        .ok_or("未观测到主窗口文档")?;
+        .ok_or(ScopeReadFailure::MissingDocument)?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let expected = initial.clone();
     let before = state.clone();
@@ -435,20 +462,16 @@ async fn read_attested_scope_tracked(
                 let _ = core.ExecuteScript(*cmd.as_ref().as_pcwstr(), &done);
             }
         })
-        .map_err(|_| "无法检查当前项目")?;
-    let scope = tokio::time::timeout(timeout, rx)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten()
-        .ok_or("当前项目未就绪")?;
-    if !state
-        .lock()
-        .is_ok_and(|s| s.document.as_ref() == Some(&initial))
-    {
-        return Err("主窗口文档已变更".into());
+        .map_err(|_| ScopeReadFailure::Dispatch)?;
+    let scope=match scope_observation::observe(rx,timeout).await{
+        scope_observation::Fresh::Observed(scope)=>scope,
+        scope_observation::Fresh::Missing=>return Err(ScopeReadFailure::NoScope),
+        scope_observation::Fresh::TimedOut=>return Err(ScopeReadFailure::Timeout)
+    };
+    if !state.lock().is_ok_and(|s|s.document.as_ref()==Some(&initial)){
+        return Err(ScopeReadFailure::DocumentChanged)
     }
-    Ok((initial, scope))
+    Ok((initial,scope))
 }
 
 // Opaque document + mount witness only. No viewer, grant, project mutation,
@@ -565,6 +588,31 @@ impl ReceiverScope {
     }
     pub(crate) async fn current(&self) -> bool {
         self.current_tracked(None).await
+    }
+    /// Fresh, exact native owner observation for a product measurement.
+    /// The 350ms read-only polling budget was too short when starting the
+    /// real DKTS workbench (synchronous compilation/full rendering). A fresh
+    /// COM read may wait up to two seconds, never a cached scope. Explicit
+    /// owner/doc mismatch, malformed/no scope and actual timeout all refuse.
+    /// No retry or grace-based permission; the original callback remains
+    /// tracked independently across the wait.
+    #[cfg(all(target_arch="x86_64",feature="paired-run-product-candidate"))]
+    pub(crate) async fn current_product_tracked(&self,activity:Option<std::sync::Arc<()>>)->bool{
+        if !self.same_main(){
+            #[cfg(feature="paired-run-product-branded-proof")]
+            if paired_run_branded_fixture_selected(){println!("BRANDED_ROUTE_TRACE owner-observation kind=native-main-before-not-current elapsedMs=0");}
+            return false
+        }
+        let started=Instant::now();
+        let read=read_attested_scope_tracked_detail(&self.window,&self.state,scope_observation::PRODUCT_SCOPE_WAIT,activity).await;
+        let current=read.as_ref().is_ok_and(|(doc,scope)|scope_observation::exact((&self.snapshot.0,&self.snapshot.1),(doc,scope),self.same_main()));
+        #[cfg(feature="paired-run-product-branded-proof")]
+        if paired_run_branded_fixture_selected()&&(!current||started.elapsed()>Duration::from_millis(350)){
+            let label=match &read{Ok(_)if current=>"fresh-exact",Ok(_)=>"owner-or-document-mismatch",Err(e)=>e.label()};
+            println!("BRANDED_ROUTE_TRACE owner-observation kind={label} elapsedMs={}",started.elapsed().as_millis());
+        }
+        #[cfg(not(feature="paired-run-product-branded-proof"))]let _=started;
+        current
     }
     pub(crate) async fn current_tracked(&self,activity:Option<std::sync::Arc<()>>) -> bool {
         self.same_main()

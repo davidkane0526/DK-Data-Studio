@@ -469,13 +469,22 @@ try {
   $first=Receipt (Tool 8 'dkts_start_selected_routine' $startArgs)
   if($first.state -cne 'running' -or !(NonzeroToken $first.runToken)){throw 'Synthetic first run did not start'}
   $run1=$first.runToken
+  # Two hosted synthetic-only rendering bursts while this actual saved
+  # routine acquires. Request the duplicate and status during the real busy
+  # main thread. Neither request may release stale scope or repeat launch.
+  Set-Content -LiteralPath (Join-Path $provider.Root 'brand-busy-1-request') -NoNewline -Encoding ascii -Value 'true'
+  Wait-File $provider.Process (Join-Path $provider.Root 'brand-busy-1-started') 5
   $duplicate=Receipt (Tool 9 'dkts_start_selected_routine' $startArgs)
-  if($duplicate.runToken -cne $run1){throw 'Duplicate start launched another run'}
+  Wait-File $provider.Process (Join-Path $provider.Root 'brand-busy-1-finished') 5
+  if($duplicate.runToken -cne $run1){throw 'Duplicate start launched another run after real rendering stall'}
   $busy=Scoped-Value (Tool 10 'dkts_selected_routine' @{}) $selectionFields
   if($busy.canStart -ne $false -or $busy.blocker -cne 'busy'){throw 'Expected live busy witness before second request'}
   Denied-Tool 11 'dkts_start_selected_routine' @{requestId='10000000000000000000000000000002';selectionToken=$selection}
+  Set-Content -LiteralPath (Join-Path $provider.Root 'brand-busy-2-request') -NoNewline -Encoding ascii -Value 'true'
+  Wait-File $provider.Process (Join-Path $provider.Root 'brand-busy-2-started') 5
   $byRequest=Receipt (Tool 12 'dkts_run_status' @{startRequestId=$startId})
-  if($byRequest.runToken -cne $run1){throw 'Busy refusal disturbed the original owner'}
+  Wait-File $provider.Process (Join-Path $provider.Root 'brand-busy-2-finished') 5
+  if($byRequest.runToken -cne $run1){throw 'Busy refusal/rendering stall disturbed the original owner'}
   $completed=Wait-Terminal $run1 'completed' 13
   $replay=Receipt (Tool 14 'dkts_start_selected_routine' $startArgs)
   if($replay.runToken -cne $run1 -or $replay.state -cne 'terminal' -or $replay.archive -cne 'archived'){throw 'Archived request replay was not inert'}
@@ -516,6 +525,9 @@ try {
   Set-Content -LiteralPath (Join-Path $receiver.Root 'scoped-finish') -NoNewline -Encoding ascii -Value 'done'
   Wait-File $provider.Process (Join-Path $provider.Root 'brand-original-reopened') 100
   foreach($app in @($provider,$receiver)){Finish-ProductProcess $app.Process $app.Out $app.Err ("PASS native paired branded "+$app.Role+": explicit independent purposes")}
+  $freshOverOldBudget=@(Get-Content -LiteralPath $provider.Out|Where-Object{$_ -match '^BRANDED_ROUTE_TRACE owner-observation kind=fresh-exact elapsedMs=([0-9]+)$' -and [int]$Matches[1] -gt 350})
+  if(!$freshOverOldBudget.Count){throw 'No actual fresh COM owner observation exceeded the old 350ms limit'}
+  Write-Host ('BRANDED_BUSY_OWNER_PROOF '+(@{windows=2;oldBudgetMs=350;freshSlowOwnerReads=$freshOverOldBudget.Count}|ConvertTo-Json -Compress))
   $localLines=@(Get-Content -LiteralPath $provider.Out|Where-Object{$_ -match '^BRANDED_PRODUCT_SUMMARY \{.*\}$'})
   if($localLines.Count -ne 1){throw 'Missing actual brand product archive summary'}
   $local=($localLines[0] -replace '^BRANDED_PRODUCT_SUMMARY ','')|ConvertFrom-Json
