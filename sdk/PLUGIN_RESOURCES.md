@@ -29,3 +29,6 @@ different Windows instrument. When the desktop host is not the KULT computer,
 status is not-local. A separately authenticated instrument-side installer is
 required for remote deployment. No resource installer may write, move or
 delete measurement data or operate an instrument.
+
+## Optional timed SMU range-v2 resource
+The activated official 4200A package may also contain resources/kult-v2.json. This exact pinned asset is an optional embedded-only second recipe, not a fallback for any existing v1 asset and not downloaded for older packages. Its separately named DKTSsmuRangeV2 library never overwrites the existing DKTSsmu and DKTSCoRunCompile libraries or user files. Both installers share the fixed local lock and remain deferred while Clarius/KXCI/UTMServer run. Older packages remain fully compatible; an installed v1 does not prevent automatic v2 staging after a committed plugin update. The same scoped trusted retry operates only on failed or unavailable eligible resources; ready v1 is left alone. The card reports ready only once all eligible recipes are installed. Both libraries require actual instrument-side GD signature validation before test execution.

@@ -27,7 +27,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Shared UI dependencies failed.' }
           node scripts/prepare-tauri-desktop.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Shared UI renderer staging failed.' }
-          node scripts/check-shared-ui-contracts.js
+          node tools/quality/check-shared-ui-contracts.js
           if ($LASTEXITCODE -ne 0) { throw 'Shared UI contract failed.' }
       # Exact native active/closing/unknown inventory witness, without keys or
       # external instruments. The release package cannot start if this fails.
@@ -43,6 +43,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native paired resource witness failed.' }
           cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags connectivity_hot_idle -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Connectivity idle/active admission failed.' }
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags plugin_resource -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Compatible resource recipe state/ownership failed.' }
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags official_dkts_plugin -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Signed plugin compatibility floor failed.' }
   package:
     needs: shared-ui-health
     if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-publish]')

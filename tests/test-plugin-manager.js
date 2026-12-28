@@ -66,7 +66,12 @@ async function verifyResourceManager(){
   vm.runInNewContext(resourceSource.slice(start,end)+`
 resourceBridge=()=>bridge;
 paintResourceCard=(card,id,statuses)=>record(card,id,statuses);
-globalThis.windowResource=renderResourceStatus;`,ctx);
+globalThis.windowResource=renderResourceStatus;
+globalThis.retryForResourceProof=canRetryResources;`,ctx);
+  assert(ctx.retryForResourceProof(['installed','failed']),'A failed second recipe must remain manually retryable while the first is ready.');
+  assert(ctx.retryForResourceProof(['installed','unavailable']),'Unavailable second recipe must remain retryable.');
+  assert(!ctx.retryForResourceProof(['installed','installed']),'Ready resources must not be rerun.');
+  assert(!ctx.retryForResourceProof(['failed','installing'])&&!ctx.retryForResourceProof(['unavailable','retrying']),'No extra retry during the active recipe install.');
   const flush=()=>new Promise(resolve=>setImmediate(resolve));
   rows=[{pluginId:'owner',state:'installed'},{pluginId:'owner',state:'installed'},{pluginId:'owner-extra',state:'failed'},{pluginId:'other',state:'constructor'},{pluginId:'detached',state:'failed'},null,{pluginId:123,state:'failed'}];
   ctx.windowResource(cards,1);await flush();

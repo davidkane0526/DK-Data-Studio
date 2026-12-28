@@ -1,3 +1,10 @@
+# 3.72.126
+
+Tauri Preview application version: 0.1.64.
+
+- Install the additional fixed, independently verified KULT range resource only when a compatible active package actually contains it. Preserve the existing resource and existing measurement data; retry only a failed applicable recipe, without redownloading a verified resource.
+- Advance the real common Core compatibility identity for the additional resource, while retaining the independent Tauri application version.
+
 # Tauri Preview 0.1.63
 
 - Permit an explicitly requested signed connectivity/plugin update to complete live when all actual paired native operations and listeners are idle. Retain the existing deferral for active operations, unsettled native ownership and unknown resource scope; never close a live peer merely to install an update.

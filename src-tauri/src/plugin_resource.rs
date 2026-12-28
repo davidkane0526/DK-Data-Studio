@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 const POLICY: &str = include_str!("../../sdk/plugin-resource-recipes.json");
 const SCRIPT: &str = include_str!("../../sdk/plugin-resource-kult.ps1");
+const SCRIPT_V2: &str = include_str!("../../sdk/plugin-resource-kult-range-v2.ps1");
 const BUNDLED_IDS: &str = include_str!(concat!(env!("OUT_DIR"), "/tauri-builtin-plugin-ids.txt"));
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -53,61 +54,74 @@ pub struct ResourceStatus {
     detail: String,
 }
 #[derive(Default)]
+struct ResourceProgress {
+    status: Vec<ResourceStatus>,
+    complete: std::collections::BTreeSet<String>,
+}
+#[derive(Default)]
 pub struct ResourceRuntime {
     busy: AtomicBool,
-    status: Mutex<Vec<ResourceStatus>>,
-    complete: AtomicBool,
+    progress: Mutex<ResourceProgress>,
     wake: tokio::sync::Notify,
 }
 impl ResourceRuntime {
     fn set(&self, r: &Recipe, state: &str, detail: &str) {
-        if let Ok(mut rows) = self.status.lock() {
-            *rows = vec![ResourceStatus {
-                id: r.id.clone(),
-                plugin_id: r.plugin_id.clone(),
-                revision: r.revision.clone(),
-                state: state.into(),
-                detail: detail.into(),
-            }]
+        if let Ok(mut progress) = self.progress.lock() {
+            let row = ResourceStatus { id:r.id.clone(), plugin_id:r.plugin_id.clone(), revision:r.revision.clone(), state:state.into(), detail:detail.into() };
+            if let Some(current) = progress.status.iter_mut().find(|current| current.id == r.id) { *current=row; }
+            else { progress.status.push(row); }
         }
     }
-    fn request_retry(&self, r: &Recipe, plugin_id: &str, local: bool) -> bool {
-        if !local || plugin_id != r.plugin_id ||
+    fn forget(&self, r: &Recipe) {
+        if let Ok(mut progress) = self.progress.lock() {
+            progress.status.retain(|row| row.id != r.id); progress.complete.remove(&r.id);
+        }
+    }
+    fn completed(&self, r: &Recipe) -> bool { self.progress.lock().map(|p| p.complete.contains(&r.id)).unwrap_or(true) }
+    fn complete(&self, r: &Recipe) { if let Ok(mut p)=self.progress.lock(){p.complete.insert(r.id.clone());} }
+    fn has_status(&self, r: &Recipe)->bool { self.progress.lock().map(|p|p.status.iter().any(|row|row.id==r.id)).unwrap_or(true) }
+    fn request_retry(&self, recipes: &[Recipe], plugin_id: &str, local: bool) -> bool {
+        if !local || !recipes.iter().any(|r|r.plugin_id==plugin_id) ||
             self.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() { return false; }
-        let accepted = if let Ok(mut rows) = self.status.lock() {
-            if let Some(row) = rows.iter_mut().find(|row| row.id == r.id && matches!(row.state.as_str(), "failed" | "unavailable")) {
-                row.state = "retrying".into();
-                row.detail.clear();
-                self.complete.store(false, Ordering::Release);
-                true
-            } else { false }
+        let accepted = if let Ok(mut p) = self.progress.lock() {
+            let ids: Vec<String> = p.status.iter_mut().filter_map(|row| {
+                if row.plugin_id != plugin_id || !recipes.iter().any(|r|r.id==row.id&&r.plugin_id==plugin_id) || !matches!(row.state.as_str(), "failed" | "unavailable") { return None; }
+                row.state="retrying".into();row.detail.clear();Some(row.id.clone())
+            }).collect();
+            for id in &ids { p.complete.remove(id); }
+            !ids.is_empty()
         } else { false };
         self.busy.store(false, Ordering::Release);
         if accepted { self.wake.notify_one(); }
         accepted
     }
     fn status(&self) -> Vec<ResourceStatus> {
-        self.status.lock().map(|s| s.clone()).unwrap_or_default()
+        self.progress.lock().map(|p| p.status.clone()).unwrap_or_default()
     }
 }
-fn recipe() -> Result<Recipe, String> {
+impl Recipe {
+    fn embedded_only(&self) -> bool { self.id=="keithley-4200-kult-v2" }
+    fn script(&self) -> &'static str { if self.embedded_only(){SCRIPT_V2}else{SCRIPT} }
+}
+fn recipes() -> Result<Vec<Recipe>, String> {
     let p: Policy = serde_json::from_str(POLICY).map_err(|_| "Invalid host resource policy.")?;
-    if p.schema != 1 || p.recipes.len() != 1 {
+    if p.schema != 1 || p.recipes.is_empty() || p.recipes.len()>2 {
         return Err("Invalid host resource recipe count.".into());
     }
-    let r = p.recipes.into_iter().next().unwrap();
-    if r.id != "keithley-4200-kult-v1"
-        || r.plugin_id != "com.dkts.keithley-4200"
-        || r.platform != "win32"
-        || r.asset != "resources/kult-v1.json"
-        || r.url
-            != "https://davidkane0526.github.io/DK-Test-Studio/kult/DKTS-KULT-resources-v1.json"
-        || r.bytes > 128 * 1024
-    {
-        return Err("Invalid host resource recipe identity.".into());
+    let mut ids=std::collections::BTreeSet::new();
+    for r in &p.recipes {
+        let fixed=match r.id.as_str(){
+            "keithley-4200-kult-v1"=>r.asset=="resources/kult-v1.json"&&r.url=="https://davidkane0526.github.io/DK-Test-Studio/kult/DKTS-KULT-resources-v1.json",
+            "keithley-4200-kult-v2"=>r.asset=="resources/kult-v2.json"&&r.url=="https://davidkane0526.github.io/DK-Test-Studio/kult/DKTS-KULT-resources-v2.json"&&r.revision=="2026.12.28-v2"&&r.files.len()==1&&r.files[0].name=="Smutimed.c"&&r.libraries==serde_json::json!([{"name":"DKTSsmuRangeV2","modules":["Smutimed"]}]),
+            _=>false,
+        };
+        if !fixed||r.plugin_id!="com.dkts.keithley-4200"||r.platform!="win32"||r.bytes>128*1024||!ids.insert(r.id.clone()) { return Err("Invalid host resource recipe identity.".into()); }
     }
-    Ok(r)
+    if !ids.contains("keithley-4200-kult-v1"){return Err("Legacy host resource recipe missing.".into());}
+    Ok(p.recipes)
 }
+#[cfg(test)]
+fn recipe() -> Result<Recipe,String>{recipes()?.into_iter().find(|r|!r.embedded_only()).ok_or("No legacy resource recipe".into())}
 fn hash(raw: &[u8]) -> String {
     format!("{:x}", Sha256::digest(raw))
 }
@@ -191,6 +205,7 @@ impl VerifiedFallback {
             verify(&raw, r)?;
             return Ok(raw);
         }
+        if r.embedded_only(){return Err("This resource requires an embedded pinned asset.".into());}
         if let Some((id, plugin_id, revision, digest, size, url, raw)) = &self.value {
             if id == &r.id && plugin_id == &r.plugin_id && revision == &r.revision &&
                 digest == &r.sha256 && *size == r.bytes && url == &r.url {
@@ -251,9 +266,9 @@ fn still_selected(original: &ResourceOrigin, r: &Recipe, current: ActiveResource
     if let Some(bytes) = embedded { verify(&bytes, r)?; }
     Ok(true)
 }
-fn active(app: &AppHandle, r: &Recipe) -> Result<ActiveResource, String> {
+fn active_package(app: &AppHandle, r: &Recipe) -> Result<ActiveResource, String> {
     use crate::official_dkts_plugin::KultResource;
-    match crate::official_dkts_plugin::active_kult_resource(app)? {
+    match crate::official_dkts_plugin::active_kult_resource(app, &r.asset)? {
         KultResource::Pending => return Ok(ActiveResource::Pending),
         KultResource::Bundled => return Ok(select_legacy(bundled(app, r))),
         KultResource::Verified { revision, bytes } => return Ok(ActiveResource::Selected {
@@ -271,6 +286,31 @@ fn active(app: &AppHandle, r: &Recipe) -> Result<ActiveResource, String> {
         return Ok(select_legacy(Some(resource)));
     }
     Ok(select_legacy(bundled(app, r)))
+}
+fn selected_resource(r:&Recipe, active:ActiveResource)->ActiveResource {
+    if r.embedded_only() && matches!(&active,ActiveResource::Selected{embedded:None,..}) { ActiveResource::Absent } else { active }
+}
+fn active(app:&AppHandle,r:&Recipe)->Result<ActiveResource,String>{Ok(selected_resource(r,active_package(app,r)?))}
+// The manager may reopen before the background scan has seen the new hot
+// selection. Project only the fixed actually-selected v2 asset as waiting;
+// no renderer-selected path, no V2 URL fallback, and no new invoke permission.
+fn refresh_optional(app:&AppHandle,state:&ResourceRuntime,recipes:&[Recipe]) {
+    if !cfg!(windows)||cfg!(any(feature="top-ci",feature="dkts-shadow-ci")){return;}
+    if state.busy.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire).is_err(){return;}
+    let mut wake=false;
+    for r in recipes.iter().filter(|r|r.embedded_only()) {
+        match active(app,r) {
+            Ok(ActiveResource::Selected{embedded:Some(raw),..})=>{
+                if let Err(error)=verify(&raw,r){
+                    state.forget(r);state.set(r,"unavailable",&error);
+                }else if !state.has_status(r){state.set(r,"waiting-plugin","");wake=true;}
+            }
+            Ok(ActiveResource::Absent)=>state.forget(r),
+            _=>(),
+        }
+    }
+    state.busy.store(false,Ordering::Release);
+    if wake{state.wake.notify_one();}
 }
 // One private job per attempted launch; the installer may create a separate
 // compiler work tree inside it. Never scan or delete earlier jobs or vendor
@@ -453,7 +493,7 @@ fn stage(root: &Path, r: &Recipe, raw: &[u8]) -> Result<StagedResource, StageFai
     let write = || -> Result<(), String> {
         staged.identity.verify(&staged.job)?;
         use std::io::Write;
-        for (file, bytes) in [(&staged.bundle, raw), (&staged.script, SCRIPT.as_bytes())] {
+        for (file, bytes) in [(&staged.bundle, raw), (&staged.script, r.script().as_bytes())] {
             std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -512,7 +552,7 @@ fn trusted_stage_inputs(staged: &StagedResource, r: &Recipe) -> Result<[std::fs:
     let mut bundle = open_resource_file(&staged.bundle)?;
     let mut script = open_resource_file(&staged.script)?;
     verify(&read_exact_stage_file(&mut bundle, r.bytes)?, r)?;
-    if read_exact_stage_file(&mut script, SCRIPT.len())? != SCRIPT.as_bytes() {
+    if read_exact_stage_file(&mut script, r.script().len())? != r.script().as_bytes() {
         return Err("Resource installer script changed.".into());
     }
     staged.identity.verify(&staged.job)?;
@@ -628,22 +668,29 @@ pub fn start(app: AppHandle) {
     }
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        let Ok(r) = recipe() else { return };
-        let mut fallback = VerifiedFallback::default();
+        let Ok(recipes) = recipes() else { return };
+        let mut fallbacks = std::collections::BTreeMap::<String,VerifiedFallback>::new();
         loop {
             let state = app.state::<ResourceRuntime>();
-            if !state.complete.load(Ordering::Acquire) && !state.busy.swap(true, Ordering::AcqRel) {
+            if !state.busy.swap(true, Ordering::AcqRel) {
+              for r in &recipes {
+                if state.completed(r) && !r.embedded_only(){continue;}
+                let fallback=fallbacks.entry(r.id.clone()).or_default();
                 let mut launched = false;
                 let result = async {
                     let (origin, embedded) = match active(&app, &r)? {
                         ActiveResource::Selected { origin, embedded } => (origin, embedded),
-                        ActiveResource::Pending => return Ok("waiting-plugin"),
+                        ActiveResource::Pending => return Ok(if r.embedded_only()&&!state.has_status(r)||state.completed(r){"known-terminal"}else{"waiting-plugin"}),
                         ActiveResource::Absent => {
                             fallback.clear();
-                            state.set(&r, "not-installed", "");
+                            if r.embedded_only(){state.forget(r);}else{state.set(r,"not-installed", "");}
                             return Ok("not-installed");
                         }
                     };
+                    if state.completed(r){
+                        if let Some(raw)=embedded.as_ref(){if let Err(error)=verify(raw,r){state.forget(r);return Err(error);}}
+                        return Ok("known-terminal");
+                    }
                     if !local_kult() {
                         state.set(
                             &r,
@@ -652,6 +699,7 @@ pub fn start(app: AppHandle) {
                         );
                         return Ok("not-local");
                     }
+                    if r.embedded_only() && embedded.is_none(){return Ok("not-installed");}
                     let bytes = fallback.bytes(&r, embedded, || async {
                         state.set(&r, "downloading", "");
                         download(&r).await
@@ -664,7 +712,7 @@ pub fn start(app: AppHandle) {
                         .path()
                         .app_local_data_dir()
                         .map_err(|_| "Application resource directory unavailable.")?;
-                    let recipe = r.clone();
+                    let recipe = (*r).clone();
                     let read_app = app.clone();
                     let (attempted, result) = tauri::async_runtime::spawn_blocking(move || {
                         let prepare = || -> Result<Option<_>, StageFailure> {
@@ -698,20 +746,21 @@ pub fn start(app: AppHandle) {
                 .await;
                 match result {
                     Ok(status) => {
-                        if !matches!(status, "not-local" | "not-installed") {
+                        if !matches!(status, "not-local" | "not-installed" | "known-terminal") {
                             state.set(&r, status, "");
                         }
                         if status == "installed" {
-                            state.complete.store(true, Ordering::Release)
+                            state.complete(r)
                         }
                     }
                     Err(error) => {
                         state.set(&r, if launched { "failed" } else { "unavailable" }, &error);
                         if launched {
-                            state.complete.store(true, Ordering::Release);
+                            state.complete(r);
                         }
                     }
                 }
+              }
                 state.busy.store(false, Ordering::Release);
             }
             tokio::select! {
@@ -727,6 +776,7 @@ pub fn plugin_resource_status(
     state: State<'_, ResourceRuntime>,
 ) -> Result<Vec<ResourceStatus>, String> {
     crate::local_main(&window)?;
+    refresh_optional(window.app_handle(),&state,&recipes()?);
     Ok(state.status())
 }
 
@@ -738,7 +788,9 @@ pub fn plugin_resource_retry(
 ) -> Result<bool, String> {
     crate::local_main(&window)?;
     let local = local_kult() && !cfg!(any(feature = "top-ci", feature = "dkts-shadow-ci"));
-    Ok(state.request_retry(&recipe()?, &plugin_id, local))
+    let recipes=recipes()?;
+    refresh_optional(window.app_handle(),&state,&recipes);
+    Ok(state.request_retry(&recipes, &plugin_id, local))
 }
 
 #[cfg(test)]
@@ -749,24 +801,50 @@ mod tests {
         let r = recipe().unwrap();
         let state = ResourceRuntime::default();
         state.set(&r, "failed", "fixture install failure");
-        state.complete.store(true, Ordering::Release);
-        assert!(!state.request_retry(&r, "wrong.owner", true));
-        assert!(!state.request_retry(&r, &r.plugin_id, false));
+        state.complete(&r);
+        assert!(!state.request_retry(std::slice::from_ref(&r), "wrong.owner", true));
+        assert!(!state.request_retry(std::slice::from_ref(&r), &r.plugin_id, false));
         state.busy.store(true, Ordering::Release);
-        assert!(!state.request_retry(&r, &r.plugin_id, true));
+        assert!(!state.request_retry(std::slice::from_ref(&r), &r.plugin_id, true));
         state.busy.store(false, Ordering::Release);
-        assert!(state.request_retry(&r, &r.plugin_id, true));
-        assert!(!state.complete.load(Ordering::Acquire));
+        assert!(state.request_retry(std::slice::from_ref(&r), &r.plugin_id, true));
+        assert!(!state.completed(&r));
         assert_eq!(state.status()[0].state, "retrying");
-        assert!(!state.request_retry(&r, &r.plugin_id, true));
+        assert!(!state.request_retry(std::slice::from_ref(&r), &r.plugin_id, true));
         state.set(&r, "installed", "");
-        state.complete.store(true, Ordering::Release);
-        assert!(!state.request_retry(&r, &r.plugin_id, true));
+        state.complete(&r);
+        assert!(!state.request_retry(std::slice::from_ref(&r), &r.plugin_id, true));
         state.set(&r, "unavailable", "fixture digest failure");
-        assert!(state.request_retry(&r, &r.plugin_id, true));
+        assert!(state.request_retry(std::slice::from_ref(&r), &r.plugin_id, true));
         for blocked in ["waiting-idle", "not-local", "installing", "not-installed"] {
             state.set(&r, blocked, "");
-            assert!(!state.request_retry(&r, &r.plugin_id, true));
+            assert!(!state.request_retry(std::slice::from_ref(&r), &r.plugin_id, true));
+        }
+    }
+    #[tokio::test]
+    async fn optional_v2_embedded_selection_and_retry_do_not_reset_ready_v1() {
+        let list=recipes().unwrap();
+        let v1=list.iter().find(|r|!r.embedded_only()).unwrap();
+        let Some(v2)=list.iter().find(|r|r.embedded_only()) else {return;};
+        assert_ne!(v1.script(),v2.script());
+        assert!(matches!(selected_resource(v2,ActiveResource::Selected{origin:ResourceOrigin::Legacy,embedded:None}),ActiveResource::Absent));
+        assert!(matches!(selected_resource(v1,ActiveResource::Selected{origin:ResourceOrigin::Legacy,embedded:None}),ActiveResource::Selected{..}));
+        assert!(matches!(selected_resource(v2,ActiveResource::Selected{origin:ResourceOrigin::Legacy,embedded:Some(vec![1])}),ActiveResource::Selected{..}));
+        let state=ResourceRuntime::default();
+        state.set(v1,"installed", "");state.complete(v1);
+        state.set(v2,"failed", "fixture");state.complete(v2);
+        assert!(!state.request_retry(&list,"unrelated.owner",true));
+        assert!(state.request_retry(&list,&v1.plugin_id,true));
+        assert!(state.completed(v1)&&!state.completed(v2));
+        let rows=state.status();assert_eq!(rows.iter().find(|r|r.id==v1.id).unwrap().state,"installed");assert_eq!(rows.iter().find(|r|r.id==v2.id).unwrap().state,"retrying");
+        assert!(!state.request_retry(&list,&v1.plugin_id,true));
+        state.forget(v2);assert_eq!(state.status().len(),1);assert!(state.completed(v1));
+        let mut fallback=VerifiedFallback::default();let fetched=std::cell::Cell::new(false);
+        assert!(fallback.bytes(v2,None,||async{fetched.set(true);Ok(Vec::new())}).await.is_err());assert!(!fetched.get());
+        if let Some(path)=std::env::var_os("DKDS_KULT_RESOURCE_V2_FIXTURE"){
+            let raw=std::fs::read(path).unwrap();verify(&raw,v2).unwrap();
+            assert_eq!(fallback.bytes(v2,Some(raw.clone()),||async{fetched.set(true);Ok(Vec::new())}).await.unwrap(),raw);
+            assert!(!fetched.get());
         }
     }
     #[tokio::test]
@@ -786,8 +864,8 @@ mod tests {
         runtime.set(&r, "waiting-idle", "");
         assert_eq!(cache.bytes(&r, None, fetch).await.unwrap(), raw);
         runtime.set(&r, "failed", "fixture");
-        runtime.complete.store(true, Ordering::Release);
-        assert!(runtime.request_retry(&r, &r.plugin_id, true));
+        runtime.complete(&r);
+        assert!(runtime.request_retry(std::slice::from_ref(&r), &r.plugin_id, true));
         assert_eq!(cache.bytes(&r, None, fetch).await.unwrap(), raw);
         runtime.set(&r, "installed", "");
         assert_eq!(gets.get(), 1);

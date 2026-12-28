@@ -241,6 +241,11 @@ impl InstalledPlugins {
     // Host-owned recipe lookup only, not a renderer command or general asset path.
     pub(crate) fn resource_asset(&self, app_dir:&Path, builtins:&BTreeSet<String>, id:&str, asset:&str) -> Result<Option<Option<Vec<u8>>>,String> {
         let session=self.catalog_session(app_dir,builtins)?;
+        // The new recipe is embedded-only and must not activate from a
+        // renderer-visible but unconfirmed external trial archive.
+        if asset=="resources/kult-v2.json"&&(session.top_trial.as_ref().is_some_and(|trial|trial.id==id)||session.hot.as_ref().is_some_and(|trial|trial.id==id)||external_trial_ids(app_dir,&session).iter().any(|trial|trial==id)){
+            return Ok(Some(None));
+        }
         Ok(session.rows.get(id).filter(|row|row.package.manifest["id"].as_str()==Some(id))
             .map(|row|row.package.files.get(asset).map(|text|text.as_bytes().to_vec())))
     }
