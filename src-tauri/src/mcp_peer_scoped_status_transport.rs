@@ -157,7 +157,11 @@ async fn serve_one(tcp:TcpStream,addr:SocketAddrV4,lease:PurposeLease,data:Data)
     if !data.current().await||!current(&stream){return Err(reject().into())}
     let r=timeout_at(end,data.response(&v,&lease)).await??;
     if !data.current().await||!current(&stream){return Err(reject().into())}
-    write_frame(&mut stream,end,&serde_json::to_vec(&r)?).await
+    let bytes=serde_json::to_vec(&r)?;
+    // Explicit revocation wins over an outstanding write. A frame already
+    // delivered while authorized cannot be recalled; no new frame should
+    // start or continue if cancellation is already observable here.
+    tokio::select!{biased;_=lease.cancelled()=>Err(reject().into()),sent=write_frame(&mut stream,end,&bytes)=>sent}
 }
 
 pub(crate) struct Provider{
