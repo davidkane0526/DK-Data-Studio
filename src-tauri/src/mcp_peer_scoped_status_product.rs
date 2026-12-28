@@ -173,8 +173,13 @@ impl Slots{
             if !source.current().await{return Err(deny())}Some(source)
         }else{None};
         #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
-        let run_source=if run_fixture&&target.is_none(){
+        let run_source=if run_fixture&&target.is_none()&&!crate::lan_project_native::paired_run_renderer_fixture_selected(){
             let source=SyntheticRunSource::capture(app,fp,epoch,activity.clone()).await.map_err(|_|deny())?;
+            if !source.current().await{return Err(deny())}Some(source)
+        }else{None};
+        #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+        let renderer_source=if run_fixture&&target.is_none()&&crate::lan_project_native::paired_run_renderer_fixture_selected(){
+            let source=crate::mcp_peer_run_renderer_fixture::RendererRunSource::capture(app,fp,epoch,revision,activity.clone()).await.map_err(|_|deny())?;
             if !source.current().await{return Err(deny())}Some(source)
         }else{None};
         let access=if run_fixture{"DKTS selected routine control fixture only (synthetic, no instrument)."}else if context{"DKTS current test context only (type, run state and counts; no names, measurement values or commands)."}else{"DKTS connection status only."};
@@ -195,6 +200,8 @@ impl Slots{
         if let Some(source)=&context_source{if !source.current().await{return Err(deny())}}
         #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
         if let Some(source)=&run_source{if !source.current().await{return Err(deny())}}
+        #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+        if let Some(source)=&renderer_source{if !source.current().await{return Err(deny())}}
         let lease=self.lease(app,window,root,owner,epoch,local_pin,plan,activity.clone(),purpose,if context||run_fixture{provider_version}else{None})?;
         if let Some(target)=target{
             let endpoint=Receiver::connect(lease,target).await.map_err(|_|"无法与已配对的只读 MCP 端点建立连接。")?;
@@ -203,6 +210,21 @@ impl Slots{
             {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.client=new.take();}}
             if let Some(c)=new{c.stop().await;return Err(deny())}
         }else{
+            #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+            if let Some(source)=renderer_source{
+                let lease_check=lease.clone();
+                if source.initialize(Arc::new(move||lease_check.live())).await.is_err(){
+                    lease.invalidate();let _=source.retire().await;return Err(deny())
+                }
+                let endpoint=match Provider::open_renderer_run_fixture(lease.clone(),port,source.clone()).await{
+                    Ok(e)=>e,Err(_)=>{lease.invalidate();let _=source.retire().await;return Err(deny())}
+                };
+                if !source.current().await||self.still_current(app,window,owner,epoch).is_err(){endpoint.stop().await;return Err(deny())}
+                let mut new=Some(ServeSlot{choice,endpoint:Some(endpoint),cache:None,poll:None});
+                {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.server=new.take();}}
+                if let Some(s)=new{s.stop().await;return Err(deny())}
+                return self.state_json(app)
+            }
             #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
             if let Some(source)=run_source{
                 let endpoint=Provider::open_run_fixture(lease,port,source.clone()).await.map_err(|_|deny())?;
@@ -257,7 +279,7 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
     let phase=std::env::var("DKDS_TOP_QA_PHASE").map_err(|_|deny())?;
     let context=cfg!(feature="paired-test-context-candidate")&&matches!(phase.as_str(),"mcp-peer-context-provider"|"mcp-peer-context-receiver")&&std::env::args().any(|a|a=="--paired-current-test-proof");
     let run=crate::lan_project_native::paired_run_fixture_selected();
-    let project_provider=(context&&phase=="mcp-peer-context-provider")||(run&&phase=="mcp-peer-run-provider");
+    let project_provider=(context&&phase=="mcp-peer-context-provider")||(run&&matches!(phase.as_str(),"mcp-peer-run-provider"|"mcp-peer-run-renderer-provider"));
     if !matches!(phase.as_str(),"mcp-peer-scope-provider"|"mcp-peer-scope-receiver")&&!context&&!run{return Err(deny())}
     fn existing(path:&Path,cap:u64)->Result<Option<Vec<u8>>,String>{
         let m=match fs::symlink_metadata(path){Ok(m)=>m,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(_)=>return Err(deny())};

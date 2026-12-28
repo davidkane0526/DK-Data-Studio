@@ -683,10 +683,10 @@
         window.DKDSTauriActivityHost?.experimentalEnabled &&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id===activity));
       const phase=globalThis.__dkdsNativeZipQaPhase;
-      if(['mcp-peer-scope-provider','mcp-peer-scope-receiver','mcp-peer-context-provider','mcp-peer-context-receiver','mcp-peer-run-provider','mcp-peer-run-receiver'].includes(phase)){
-        const context=phase.startsWith('mcp-peer-context-'),run=phase.startsWith('mcp-peer-run-');
+      if(['mcp-peer-scope-provider','mcp-peer-scope-receiver','mcp-peer-context-provider','mcp-peer-context-receiver','mcp-peer-run-provider','mcp-peer-run-receiver','mcp-peer-run-renderer-provider','mcp-peer-run-renderer-receiver'].includes(phase)){
+        const context=phase.startsWith('mcp-peer-context-'),run=phase.startsWith('mcp-peer-run-'),renderer=phase.startsWith('mcp-peer-run-renderer-');
         const provider=phase.endsWith('provider'),cmd=request=>invoke('paired_peer',{request}),probe=name=>invoke('mcp_fixture_probe',{probe:name});
-        let connected=false;
+        let connected=false,rendererFixture=null;
         pairedFixtureStage='scoped-readiness';
         let initial=null;
         for(let i=0;i<50;i++){try{initial=await cmd({action:'status'});break;}catch(e){if(String(e?.message||e)!=='正在处理配对设置。')throw e;await pause(100);}}
@@ -707,6 +707,11 @@
           activeRun:connected?{state:'running',kind:'test',rows:7,points:13}:null,shutdownUnknown:false
         }):({connected})}});
         try{
+          if(renderer&&provider){
+            pairedFixtureStage='private-actual-runtime';
+            const module=await import(new URL('paired-run-renderer-fixture.js',document.baseURI).href);
+            rendererFixture=await module.startFixture(invoke);
+          }
           pairedFixtureStage='scoped-own-card';const own=await cmd({action:'initialize'});if(!own.initialized||!own.ownCard)throw Error('No synthetic public card');
           // Open the ordinary settings page before exchange. The fixture only
           // provides public synthetic card text; the actual Pair button and
@@ -774,12 +779,13 @@
           if((context||run)&&provider&&!switched)throw Error('Fixture did not actually switch current project owner');
           const stop=await cmd({action:'mcp_status'});if(stop.serving||stop.client)throw Error('Purpose sessions not stopped');
           if(run){
-            const idleUntil=Date.now()+12000;let idle=false;
+            const idleUntil=Date.now()+(phase.startsWith('mcp-peer-run-renderer-')?30000:12000);let idle=false;
             while(Date.now()<idleUntil){if(await probe('peer-scope-idle')){idle=true;break;}await pause(150);}
             if(!idle)throw Error('Synthetic run or peer listener did not fully retire');
           }
-        }finally{if(!run)cap.unregister(id);}
-        await invoke('top_fixture_report',{passed:true,message:'PASS native paired '+(run?'run-control':context?'context':'scope')+' '+(provider?'provider':'receiver')+': explicit independent purposes, UI controls and stopped fixture.'});return;
+          if(rendererFixture){await rendererFixture.finish();rendererFixture=null;}
+        }finally{if(rendererFixture)await rendererFixture.dispose().catch(()=>{});if(!run)cap.unregister(id);}
+        await invoke('top_fixture_report',{passed:true,message:'PASS native paired '+(renderer?'run-renderer':run?'run-control':context?'context':'scope')+' '+(provider?'provider':'receiver')+': explicit independent purposes, UI controls and stopped fixture.'});return;
       }
       if(phase==='mcp-peer-product'||phase==='mcp-peer-product-reopen'){
  pairedFixtureStage='mcp-status';const mcp=await window.DKDSConnectivity.mcp.status();if(mcp.running)throw Error('Paired product fixture must not start bearer listener');

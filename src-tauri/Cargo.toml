@@ -53,6 +53,7 @@ paired-status-mcp-candidate = ["paired-peer"]
 paired-test-context-candidate = ["paired-status-mcp-candidate", "native-project-sharing"]
 # Isolated hosted synthetic owner proof only. No production endpoint or device adapter.
 paired-run-control-candidate = ["paired-test-context-candidate"]
+paired-run-renderer-candidate = ["paired-run-control-candidate"]
 custom-protocol = ["tauri/custom-protocol"]
 experimental-top = []
 # Native owner and project-wide read-only sharing for the signed Windows host.

@@ -102,12 +102,13 @@ enum Data{
     Status{owner:u64,cache:Arc<StatusCache>},
     #[cfg(all(windows,feature="paired-test-context-candidate"))] Context(TestContextSource),
     #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] RunFixture(SyntheticRunSource),
+    #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))] RendererRunFixture(crate::mcp_peer_run_renderer_fixture::RendererRunSource),
 }
 impl Data{
-    fn purpose(&self)->Purpose{match self{Self::Status{..}=>Purpose::Status,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Purpose::Context,#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(_)=>Purpose::RunFixture}}
-    fn immediate(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>true,#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(_)=>true}}
-    fn check_interval(&self)->Duration{match self{Self::Status{..}=>CHECK,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Duration::from_secs(2),#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(_)=>Duration::from_secs(1)}}
-    async fn current(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(source)=>source.current().await,#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(source)=>source.current().await}}
+    fn purpose(&self)->Purpose{match self{Self::Status{..}=>Purpose::Status,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Purpose::Context,#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(_)=>Purpose::RunFixture,#[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))] Self::RendererRunFixture(_)=>Purpose::RunFixture}}
+    fn immediate(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>true,#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(_)=>true,#[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))] Self::RendererRunFixture(_)=>true}}
+    fn check_interval(&self)->Duration{match self{Self::Status{..}=>CHECK,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Duration::from_secs(2),#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(_)=>Duration::from_secs(1),#[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))] Self::RendererRunFixture(_)=>Duration::from_secs(1)}}
+    async fn current(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(source)=>source.current().await,#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(source)=>source.current().await,#[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))] Self::RendererRunFixture(source)=>source.current().await}}
     async fn response(&self,v:&Value,lease:&PurposeLease)->Result<Value>{
         match self{
             Self::Status{owner,cache}=>codec::response(v,codec::parse_op(v).ok_or_else(reject)?,cache,*owner),
@@ -120,11 +121,30 @@ impl Data{
             }
             #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
             Self::RunFixture(source)=>source.respond(v,lease).await,
+            #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+            Self::RendererRunFixture(source)=>{
+                if !lease.live()||!source.current().await||!lease.live(){return Err(reject().into())}
+                let op=run_codec::parse_op(v).ok_or_else(reject)?;
+                let result=match &op{
+                    run_codec::Op::Init|run_codec::Op::Ping|run_codec::Op::List=>None,
+                    run_codec::Op::SelectedRoutine=>Some(run_codec::Output::Selected(serde_json::from_value(source.selected().await?)?)),
+                    run_codec::Op::Start{request_id,selection_token}=>Some(run_codec::Output::Receipt(serde_json::from_value(source.start(request_id,selection_token).await?)?)),
+                    run_codec::Op::Stop{request_id,run_token}=>Some(run_codec::Output::Receipt(serde_json::from_value(source.stop(request_id,run_token).await?)?)),
+                    run_codec::Op::Status{lookup}=>{
+                        let args=match lookup{run_codec::RunLookup::RunToken(x)=>json!({"runToken":x}),run_codec::RunLookup::StartRequestId(x)=>json!({"startRequestId":x})};
+                        Some(run_codec::Output::Receipt(serde_json::from_value(source.status(args).await?)?))
+                    }
+                };
+                if !lease.live()||!source.current().await||!lease.live(){return Err(reject().into())}
+                run_codec::response(v,op,result)
+            }
         }
     }
     async fn retire(&self)->Result<()>{
         #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
         if let Self::RunFixture(source)=self{return source.retire().await}
+        #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+        if let Self::RendererRunFixture(source)=self{return source.retire().await}
         Ok(())
     }
 }
@@ -242,6 +262,10 @@ impl Provider{
     #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
     pub(crate) async fn open_run_fixture(lease:PurposeLease,port:u16,source:SyntheticRunSource)->Result<Self>{
         Self::open_data(lease,port,Data::RunFixture(source)).await
+    }
+    #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+    pub(crate) async fn open_renderer_run_fixture(lease:PurposeLease,port:u16,source:crate::mcp_peer_run_renderer_fixture::RendererRunSource)->Result<Self>{
+        Self::open_data(lease,port,Data::RendererRunFixture(source)).await
     }
     async fn open_data(lease:PurposeLease,port:u16,data:Data)->Result<Self>{
         if lease.purpose!=data.purpose()||!lease.live()||!data.current().await||!lease.live()||!lease.plan.route_valid(port,None){return Err(reject().into())}

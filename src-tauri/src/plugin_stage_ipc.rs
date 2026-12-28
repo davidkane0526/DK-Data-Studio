@@ -240,7 +240,7 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
         #[cfg(all(windows,feature="paired-test-context-candidate"))]
         "mcp-peer-context-provider" | "mcp-peer-context-receiver" if crate::lan_project_native::paired_context_fixture_selected() && crate::mcp_peer_ipc::PeerHost::fixture_selected(app)? => (),
         #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
-        "mcp-peer-run-provider" | "mcp-peer-run-receiver" if crate::lan_project_native::paired_run_fixture_selected() && crate::mcp_peer_ipc::PeerHost::fixture_selected(app)? => (),
+        "mcp-peer-run-provider" | "mcp-peer-run-receiver" | "mcp-peer-run-renderer-provider" | "mcp-peer-run-renderer-receiver" if crate::lan_project_native::paired_run_fixture_selected() && crate::mcp_peer_ipc::PeerHost::fixture_selected(app)? => (),
         #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
         "signed-bundled-pulse-proof" if std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true")&&std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&app.config().identifier=="com.dk.datastudio.tauripreview" => (),
         #[cfg(windows)]

@@ -14,6 +14,8 @@ mod mcp_host;
 #[cfg(any(test,all(windows,feature="paired-peer")))]
 mod mcp_peer_challenge;
 mod mcp_peer_ipc;
+#[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+mod mcp_peer_run_renderer_fixture;
 mod lan_web;
 mod lan_project_companion;
 #[cfg(all(feature = "companion-loopback", any(windows, test)))]
@@ -250,6 +252,15 @@ async fn project_save(app: AppHandle, window: WebviewWindow, files: State<'_, Pr
 
 // This command is inert in any distributable build.
 #[tauri::command]
+async fn paired_run_renderer_fixture(app:AppHandle,window:WebviewWindow,request:serde_json::Value)->Result<serde_json::Value,String>{
+    #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+    {let request=serde_json::from_value(request).map_err(|_|"Invalid synthetic renderer request")?;
+     return mcp_peer_run_renderer_fixture::command(app,window,request).await;}
+    #[cfg(not(all(windows,feature="top-ci",feature="paired-run-renderer-candidate")))]
+    {let _=(app,window,request);Err("Synthetic renderer fixture unavailable".into())}
+}
+
+#[tauri::command]
 async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool, message: String, focus_role: Option<String>) -> Result<serde_json::Value, String> {
     local_main(&window)?;
     if !cfg!(feature = "top-ci")
@@ -432,6 +443,8 @@ fn main() {
                 }
                 app.manage(project_compat_fixture::CompatPicker::default());
             }
+            #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+            if lan_project_native::paired_run_renderer_fixture_selected(){app.manage(mcp_peer_run_renderer_fixture::RendererRunHost::default());}
             #[cfg(any(feature="top-ci",feature="dkts-shadow-ci"))]
             app.manage(device_fixture::Fixture::start(cfg!(feature="dkts-shadow-ci"))?);
             Ok(())
@@ -768,7 +781,7 @@ fn main() {
             lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
             ui_hot_ipc::ui_hot_status, ui_hot_ipc::ui_hot_check, ui_hot_ipc::ui_hot_css,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
-            mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe, mcp_peer_ipc::paired_peer, mcp_peer_ipc::paired_project,
+            mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe, mcp_peer_ipc::paired_peer, mcp_peer_ipc::paired_project, paired_run_renderer_fixture,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
             smb_files_ipc::smb_pick_folder, smb_files_ipc::smb_list_folder, smb_files_ipc::smb_read_files,
             screenshot_ipc::capture_pick_directory, screenshot_ipc::capture_screenshot,
