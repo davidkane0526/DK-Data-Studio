@@ -127,8 +127,8 @@ function Inspect($brand,$repo,$p,$pub){
    try{
      $child=Start-Process -FilePath $exe -WorkingDirectory $dest -PassThru
      # No pair, project share, MCP start, network configuration, or instrument click.
-     Click $child @('软件管理 ▾','软件管理')
-     Click $child @('局域网网页版')
+     # The existing stable status-bar entry reaches the exact same LAN panel.
+     Click $child @('局域网网页版未运行')
      # Prove the LAN panel actually opened before testing its dependent entry.
      Start-Sleep -Seconds 4
      $main=$child.MainWindowHandle
