@@ -43,3 +43,16 @@ test('actual independent Rust Minisign reference prehashed test vector passes',(
  const sig=b64('untrusted comment: reference signature\nRUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\ntrusted comment: timestamp:1556193335\tfile:test\ny/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg==\n');
  assert.equal(verifyMinisign(Buffer.from('test'),sig,pub),true);assert.throws(()=>verifyMinisign(Buffer.from('test2'),sig,pub));
 });
+
+test('signed v2 compatible index requires the actual new Core; old versions and unsigned data reject',()=>{
+ const f=fixture();const row={...f.row,version:'0.8.287',file:'DKTS-4200A-native-v0.8.287.dkplugin',url:URL+'DKTS-4200A-native-v0.8.287.dkplugin',minimumCoreVersion:'3.72.126'};
+ const bytes=Buffer.from(JSON.stringify(row,null,2)+'\n'),signature=f.sign(bytes);
+ for(const coreVersion of ['3.72.87','3.72.125']){
+  const v=create({...f.config,coreVersion});assert.throws(()=>v.index(bytes,signature),{code:'OFFICIAL_DKTS_CORE_UPDATE_REQUIRED'});
+  // Do not trust the compatibility field or surface a spoofed update request
+  // before verifying the publisher's signature.
+  assert.throws(()=>v.index(bytes,f.witness.signature),e=>e.code!=='OFFICIAL_DKTS_CORE_UPDATE_REQUIRED');
+ }
+ const next=create({...f.config,coreVersion:'3.72.126'});assert.equal(next.index(bytes,signature).version,'0.8.287');
+ assert.equal(next.index(f.raw,f.witness.signature).version,'0.8.265');
+});

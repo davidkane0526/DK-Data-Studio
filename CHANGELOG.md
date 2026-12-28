@@ -1,3 +1,7 @@
+# 3.72.126
+
+- Install the additional fixed KULT range resource only when a compatible active package actually contains its pinned resource. Preserve the existing resource and measurement data, and retry only applicable failed resources without repeated downloads.
+
 # 3.72.125
 
 - Place the common framework and real-renderer release check with the other quality tools, retaining the existing scripts-directory boundary and every resource UI/Unit test.

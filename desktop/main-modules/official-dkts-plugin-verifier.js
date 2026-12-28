@@ -54,7 +54,7 @@ function create({encodedPublicKey,expectedKeySha256,coreVersion,baselineVersion,
  const key=publicKey(encodedPublicKey);
  function index(raw,signature){
   verifySignature(raw,signature,key);const row=parseIndex(raw);
-  if(compare(row.minimumCoreVersion,coreVersion)>0)bad();return row;
+  if(compare(row.minimumCoreVersion,coreVersion)>0){const error=Error('此 DKTS 插件需要先更新主程序后才能安装。');error.code='OFFICIAL_DKTS_CORE_UPDATE_REQUIRED';throw error;}return row;
  }
  function validateArchive(bytes,witness,historical){
   if(!Buffer.isBuffer(bytes)||!witness||Object.keys(witness).length!==2||typeof witness.signature!=='string')bad();

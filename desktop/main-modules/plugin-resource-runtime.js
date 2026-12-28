@@ -4,6 +4,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
 const recipes=require('../../sdk/plugin-resource-recipes.json').recipes;
+const embeddedOnly=recipe=>recipe.id==='keithley-4200-kult-v2';
+const hasEmbedded=(pkg,recipe)=>pkg?.manifest?.id===recipe.pluginId&&pkg.resourceSelectionPending!==true&&pkg.files?.[recipe.asset]!==undefined;
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const assert=(v,m)=>{if(!v)throw Error(m)};
@@ -21,6 +23,7 @@ function verifyBundle(raw,recipe){
  return bytes;
 }
 async function pinnedDownload(recipe,fetcher=fetch){
+ assert(!embeddedOnly(recipe),'This resource requires an embedded pinned asset.');
  // Registry URL is static host policy, never derived from the plugin.
  const r=await fetcher(recipe.url,{redirect:'error',signal:AbortSignal.timeout(20000)});
  assert(r.status===200&&r.body,'Plugin resource download unavailable.');
@@ -100,18 +103,33 @@ function runFixedInstaller({bundle,runner,job},recipe,{spawnChild=spawn,systemRo
   });
  });
 }
-function createPluginResourceRuntime({userData,getPackage,platform=process.platform,fetcher=fetch,exists=fs.existsSync,runner=runFixedInstaller,scriptPath=path.join(__dirname,'../../sdk/plugin-resource-kult.ps1')}){
- let busy=false,timer=null,initial=null,closed=false;const status=new Map(),completed=new Set();
+function createPluginResourceRuntime({userData,getPackage,platform=process.platform,fetcher=fetch,exists=fs.existsSync,runner=runFixedInstaller,scriptPath=path.join(__dirname,'../../sdk/plugin-resource-kult.ps1'),scriptPathV2=path.join(__dirname,'../../sdk/plugin-resource-kult-range-v2.ps1')}){
+ let busy=false,timer=null,initial=null,closed=false,rescan=false,scanned=false;const status=new Map(),completed=new Set();
  function set(recipe,state,detail=''){status.set(recipe.id,Object.freeze({id:recipe.id,pluginId:recipe.pluginId,revision:recipe.revision,state,detail}))}
  const verifiedDownloads=new Map();
+ function forgetOptional(recipe){status.delete(recipe.id);completed.delete(recipe.id);verifiedDownloads.delete(recipe.id);}
+ // A renderer entering the manager just after a hot selection needs to see the
+ // optional recipe waiting, even when the old recipe is already terminal.
+ // Resolve only the fixed optional asset, never a renderer-supplied name.
+ function refreshOptional(){
+  if(busy||closed||!scanned)return;
+  for(const recipe of recipes.filter(embeddedOnly)){
+   let pkg;try{pkg=getPackage(recipe.pluginId)}catch{continue}
+   if(!hasEmbedded(pkg,recipe)){forgetOptional(recipe);continue;}
+   if(!status.has(recipe.id)){set(recipe,'waiting-plugin');void check().catch(()=>{});}
+   else if(completed.has(recipe.id)){try{verifyBundle(pkg.files[recipe.asset],recipe);}catch(error){completed.delete(recipe.id);set(recipe,'unavailable',String(error.message||error).slice(0,200));}}
+  }
+ }
  async function check(){
-  if(busy||closed)return;busy=true;
+  if(closed)return;if(busy){rescan=true;return;}busy=true;scanned=true;
   try{for(const recipe of recipes){
-   if(completed.has(recipe.id))continue;
+   if(completed.has(recipe.id)&&!embeddedOnly(recipe))continue;
    const local=platform===recipe.platform&&localKult(platform,exists);
-   if(!local&&status.get(recipe.id)?.state==='not-local')continue;
    let pkg;
-   try{pkg=getPackage(recipe.pluginId)}catch{set(recipe,'unavailable','Plugin package could not be read.');continue}
+   try{pkg=getPackage(recipe.pluginId)}catch{if(!embeddedOnly(recipe)||status.has(recipe.id))set(recipe,'unavailable','Plugin package could not be read.');continue}
+   if(embeddedOnly(recipe)&&!hasEmbedded(pkg,recipe)){forgetOptional(recipe);continue;}
+   if(completed.has(recipe.id)){try{verifyBundle(pkg.files[recipe.asset],recipe);}catch(error){completed.delete(recipe.id);set(recipe,'unavailable',String(error.message||error).slice(0,200));}continue;}
+   if(!local&&status.get(recipe.id)?.state==='not-local')continue;
    if(!pkg||pkg.manifest?.id!==recipe.pluginId){verifiedDownloads.delete(recipe.id);set(recipe,'not-installed');continue}
    if(!local){set(recipe,'not-local','KULT must be installed on the instrument Windows host.');continue}
    let launched=false,stage=null,retainStage=false;
@@ -131,8 +149,8 @@ function createPluginResourceRuntime({userData,getPackage,platform=process.platf
       if(!closed)verifiedDownloads.set(recipe.id,{key,bytes:Buffer.from(bytes)});
      }
     }
-    if(closed)break;const current=getPackage(recipe.pluginId);if(!current||current.manifest?.id!==recipe.pluginId)continue;if(current.files?.[recipe.asset]!==undefined)verifyBundle(current.files[recipe.asset],recipe);set(recipe,'installing');
-    stage=stageRecipe(path.join(userData,'plugin-resources',recipe.id),recipe,bytes,fs.readFileSync(scriptPath));
+    if(closed)break;const current=getPackage(recipe.pluginId);if(!current||current.manifest?.id!==recipe.pluginId||embeddedOnly(recipe)&&!hasEmbedded(current,recipe)){if(embeddedOnly(recipe))forgetOptional(recipe);continue;}if(current.files?.[recipe.asset]!==undefined)verifyBundle(current.files[recipe.asset],recipe);set(recipe,'installing');
+    stage=stageRecipe(path.join(userData,'plugin-resources',recipe.id),recipe,bytes,fs.readFileSync(embeddedOnly(recipe)?scriptPathV2:scriptPath));
     launched=true;const result=await runner(stage,recipe);set(recipe,result);
     if(result==='installed')completed.add(recipe.id);
    }catch(e){retainStage=e?.retainResourceStage===true;set(recipe,launched||retainStage?'failed':'unavailable',String(e?.message||e).slice(0,200));if(launched||retainStage)completed.add(recipe.id);}
@@ -142,16 +160,23 @@ function createPluginResourceRuntime({userData,getPackage,platform=process.platf
      else if(!disposeStage(stage)){set(recipe,'failed','Resource staging cleanup failed; private job retained.');completed.add(recipe.id);}
     }
    }
-  }}finally{busy=false;}
+  }}finally{busy=false;if(rescan&&!closed){rescan=false;void check().catch(()=>{});}}
  }
  function retry(pluginId){
-  if(closed||busy)return false;
-  const recipe=recipes.find(r=>r.pluginId===pluginId);
-  if(!recipe||!['failed','unavailable'].includes(status.get(recipe.id)?.state)||!localKult(platform,exists))return false;
-  // A fresh staging directory on every explicit retry. Never re-execute previous staged bytes.
-  completed.delete(recipe.id);set(recipe,'retrying');void check().catch(()=>{});return true;
+  if(closed||busy||!localKult(platform,exists))return false;
+  const eligible=recipes.filter(r=>r.pluginId===pluginId&&['failed','unavailable'].includes(status.get(r.id)?.state));
+  const selected=eligible.filter(r=>{
+   if(!embeddedOnly(r))return true;
+   try{if(hasEmbedded(getPackage(r.pluginId),r))return true;forgetOptional(r);}catch{}
+   return false;
+  });
+  if(!selected.length)return false;
+  // One owner-scoped click retries only failed/ unavailable recipes. A ready v1
+  // is never rerun to repair v2. Every attempt receives a fresh private job.
+  for(const recipe of selected){completed.delete(recipe.id);set(recipe,'retrying');}
+  void check().catch(()=>{});return true;
  }
- return Object.freeze({check,retry,start(){if(timer)return;closed=false;initial=setTimeout(()=>void check(),5000);initial.unref?.();timer=setInterval(()=>void check(),60000);timer.unref?.();},stop(){closed=true;verifiedDownloads.clear();clearTimeout(initial);clearInterval(timer);initial=null;timer=null;},status:()=>Array.from(status.values()),busy:()=>busy});
+ return Object.freeze({check,retry,start(){if(timer)return;closed=false;initial=setTimeout(()=>void check(),5000);initial.unref?.();timer=setInterval(()=>void check(),60000);timer.unref?.();},stop(){closed=true;verifiedDownloads.clear();clearTimeout(initial);clearInterval(timer);initial=null;timer=null;},status:()=>{refreshOptional();return Array.from(status.values());},busy:()=>busy});
 }
 function wirePluginResourceRuntime({app,ipcMain,getPackage,acceptRetry=()=>false,createRuntime=createPluginResourceRuntime}){
  const runtime=createRuntime({userData:app.getPath('userData'),getPackage});

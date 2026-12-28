@@ -18,7 +18,7 @@
     failed:['资源安装失败','danger'],
     unavailable:['资源不可用','warning']
   });
-  const canRetryResources=states=>states.length>0&&states.every(status=>status==='failed'||status==='unavailable');
+  const canRetryResources=states=>states.some(status=>status==='failed'||status==='unavailable')&&!states.some(status=>['downloading','installing','retrying'].includes(status));
   const resourceRetryLabel='重试资源';
 
   function resourceBridge(){
@@ -38,10 +38,12 @@
     const title=card.querySelector('.plugin-card-title-line');
     const actions=card.querySelector('.plugin-card-actions');
     if(!title||!actions)return;
+    // Ready is an aggregate: never show all resources ready while another is pending or failed.
+    const display=statuses.some(status=>status!=='installed')?statuses.filter(status=>status!=='installed'):statuses;
     const current=Array.from(title.querySelectorAll('.plugin-resource-status'));
-    if(current.length!==statuses.length||current.some((badge,i)=>badge.dataset.resourceState!==statuses[i])){
+    if(current.length!==display.length||current.some((badge,i)=>badge.dataset.resourceState!==display[i])){
       current.forEach(badge=>badge.remove());
-      for(const status of statuses){
+      for(const status of display){
         const [label,tone]=resourceLabels[status],badge=document.createElement('span');
         badge.className='plugin-status-badge plugin-resource-status';
         badge.dataset.dkdsComponentIdentity='chip';

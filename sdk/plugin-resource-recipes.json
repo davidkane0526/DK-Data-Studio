@@ -53,6 +53,31 @@
           "sha256": "5b8d5155d3b4833cd28004dd06be92467077b6ae511ab0ecc10aef0d94995032"
         }
       ]
+    },
+    {
+      "id": "keithley-4200-kult-v2",
+      "pluginId": "com.dkts.keithley-4200",
+      "revision": "2026.12.28-v2",
+      "platform": "win32",
+      "asset": "resources/kult-v2.json",
+      "bytes": 10554,
+      "sha256": "545a803431a4e317250f422dd8439baa14b56d2457385d509a3eb7f1a6df4af7",
+      "url": "https://davidkane0526.github.io/DK-Test-Studio/kult/DKTS-KULT-resources-v2.json",
+      "libraries": [
+        {
+          "name": "DKTSsmuRangeV2",
+          "modules": [
+            "Smutimed"
+          ]
+        }
+      ],
+      "files": [
+        {
+          "name": "Smutimed.c",
+          "bytes": 9868,
+          "sha256": "6a548ff0efed3ccdb69b41d3500f855c4d10deb267484f4a836aaf2bfe734374"
+        }
+      ]
     }
   ]
 }

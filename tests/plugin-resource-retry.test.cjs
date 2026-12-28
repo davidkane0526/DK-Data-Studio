@@ -155,3 +155,21 @@ test('resource retry reuses authoritative main document identity and allows only
  assert(validateLiveMode(null,own));assert(validateLiveMode({mode:()=> 'ordinary'},own));assert(validateLiveMode({mode:()=> 'live'},own));
  assert(!validateLiveMode({mode:()=> 'trial'},own));assert(!validateLiveMode({mode:()=>{throw Error('disposed')}},own));
 });
+
+test('always-on dual resource fixture: cold v1, unconfirmed trial, hot v2, failure retry, downgrade, no fallback for v2',async()=>{
+ const crypto=require('node:crypto'),digest=b=>crypto.createHash('sha256').update(b).digest('hex');
+ const make=version=>{const key='keithley-4200-kult-v'+version,revision='fixture-'+version,source='/* inert fixture '+version+' */',file={name:'Smutimed.c',bytes:Buffer.byteLength(source),sha256:digest(source),text:source},libraries=[{name:'Fixture'+version,modules:['Smutimed']}];const raw=Buffer.from(JSON.stringify({schema:1,pluginId:id,recipe:key,revision,libraries,files:[file]}));return {raw,policy:{...pinned,id:key,revision,asset:'resources/kult-v'+version+'.json',bytes:raw.length,sha256:digest(raw),libraries,files:[{name:file.name,bytes:file.bytes,sha256:file.sha256}]}};};
+ const v1=make(1),v2=make(2),localModule={exports:{}},{createRequire,wrap}=require('node:module'),realRequire=createRequire(runtimeFile);
+ require('node:vm').runInThisContext(wrap(fs.readFileSync(runtimeFile,'utf8')),{filename:runtimeFile})(localModule.exports,name=>name==='../../sdk/plugin-resource-recipes.json'?{recipes:[v1.policy,v2.policy]}:realRequire(name),localModule,runtimeFile,path.dirname(runtimeFile));
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'resource-two-recipes-')),script1=path.join(dir,'v1.ps1'),script2=path.join(dir,'v2.ps1');fs.writeFileSync(script1,'# fixed v1 test script');fs.writeFileSync(script2,'# fixed v2 test script');
+ let selected={manifest:{id,version:'0.8.286'},files:{[v1.policy.asset]:v1.raw}},runs=[],fetches=0,failed=false;
+ const r=localModule.exports.createPluginResourceRuntime({userData:dir,platform:'win32',exists:()=>true,getPackage:()=>selected,scriptPath:script1,scriptPathV2:script2,fetcher:async()=>{fetches++;throw Error('no fixture download');},runner:async(stage,recipe)=>{runs.push(recipe.id);assert.deepEqual(fs.readFileSync(stage.runner),fs.readFileSync(recipe.id===v1.policy.id?script1:script2));if(recipe.id===v2.policy.id&&!failed){failed=true;throw Error('synthetic v2 launch failure');}return 'installed';}});
+ try{
+  await r.check();assert.deepEqual(r.status().map(x=>x.state),['installed']);assert.deepEqual(runs,[v1.policy.id]);
+  selected={manifest:{id,version:'0.8.287'},files:{[v1.policy.asset]:v1.raw,[v2.policy.asset]:v2.raw},resourceSelectionPending:true};await r.check();assert.deepEqual(r.status().map(x=>x.state),['installed']);
+  delete selected.resourceSelectionPending;r.status();await settle(r);assert.deepEqual(r.status().map(x=>x.state),['installed','failed']);
+  assert.equal(r.retry('wrong-owner'),false);assert.equal(r.retry(id),true);await settle(r);assert.deepEqual(r.status().map(x=>x.state),['installed','installed']);assert.deepEqual(runs,[v1.policy.id,v2.policy.id,v2.policy.id]);
+  selected={manifest:{id,version:'0.8.286'},files:{[v1.policy.asset]:v1.raw}};await r.check();assert.deepEqual(r.status().map(x=>x.state),['installed']);assert.equal(fetches,0);
+  selected={manifest:{id,version:'0.8.287'},files:{[v1.policy.asset]:v1.raw,[v2.policy.asset]:'tampered v2'}};await r.check();assert.deepEqual(r.status().map(x=>x.state),['installed','unavailable']);assert.deepEqual(runs,[v1.policy.id,v2.policy.id,v2.policy.id]);assert.equal(fetches,0);
+ }finally{r.stop();fs.rmSync(dir,{recursive:true,force:true});}
+});

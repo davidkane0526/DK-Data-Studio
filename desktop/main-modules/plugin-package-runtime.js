@@ -144,7 +144,7 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain,acceptResourceRet
       if(!manifest.entry)throw new Error(`Built-in plugin ${pluginId} is missing manifest.entry.`);
       const referenced=new Set(referencedPluginAssets(manifest));
       if(fs.existsSync(path.join(folder,'README.md')))referenced.add('README.md');
-      if(pluginId==='com.dkts.keithley-4200'&&fs.existsSync(path.join(folder,'resources/kult-v1.json')))referenced.add('resources/kult-v1.json');const files={};
+      if(pluginId==='com.dkts.keithley-4200')for(const resource of ['resources/kult-v1.json','resources/kult-v2.json'])if(fs.existsSync(path.join(folder,resource)))referenced.add(resource);const files={};
       for(const rel of referenced){const normalized=String(rel).replace(/\\/g,'/');const file=path.resolve(folder,normalized);if(!file.startsWith(folder+path.sep)&&file!==folder)throw new Error(`Unsafe built-in plugin path: ${normalized}`);if(!fs.existsSync(file)||!fs.statSync(file).isFile())throw new Error(`Built-in plugin file missing: ${normalized}`);files[normalized]=fs.readFileSync(file,'utf8');}
       return normalizePluginPackage({schema:1,manifest,files},{allowBuiltinId:true});
     }
@@ -170,7 +170,11 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain,acceptResourceRet
         const base={...adoptInstalledPackage(filePath,pkg,entry.migrate),installedPath:filePath};
         if(officialExternalSelection&&id===OFFICIAL_DKTS_ID&&name===pluginPackageFileName(id)&&entry.normalized){
           const selected=officialExternalSelection.selectExternal({pkg:base,digest:entry.digest,revision:entry.revision,installedPath:filePath});
-          packages.push(selected?{...selected.pkg,installedPath:filePath}:base);
+          const effective=selected?{...selected.pkg,installedPath:filePath}:base;
+          // Internal-only witness: an unconfirmed external trial may be
+          // presented to the renderer, but cannot authorize the new recipe.
+          if(selected?.trial===true)Object.defineProperty(effective,'resourceSelectionPending',{value:true});
+          packages.push(effective);
         }else packages.push(base);
       }catch(err){errors.push({file:name,...(id?{id}:{}),error:err?.message||String(err)});}
     }

@@ -1,6 +1,6 @@
 {
   "name": "dk-data-studio",
-  "version": "3.72.125",
+  "version": "3.72.126",
   "description": "Plugin-oriented interactive scientific data analysis studio",
   "main": "desktop/main.js",
   "author": {
@@ -129,6 +129,7 @@
       "sdk/source-contract.js",
       "sdk/plugin-resource-recipes.json",
       "sdk/plugin-resource-kult.ps1",
+      "sdk/plugin-resource-kult-range-v2.ps1",
       "package.json",
       "build-info.json",
       "config/update-config.default.json",
