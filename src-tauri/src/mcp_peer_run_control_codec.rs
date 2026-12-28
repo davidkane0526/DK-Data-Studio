@@ -14,7 +14,7 @@ const MAX_RESPONSE:usize=16384;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="kebab-case")]
-pub(crate) enum RoutineStep{DcSystem,DcPointByPoint}
+pub(crate) enum RoutineStep{DcSystem,DcPointByPoint,SmuTimeSystem}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="kebab-case")]
 pub(crate) enum Blocker{None,Unavailable,Busy,Unsaved,Unsupported,Disconnected,Interlock,ShutdownUnknown,ArchivePending,AuthorizationRequired,StaleSelection}
@@ -325,4 +325,17 @@ mod tests{
         let mut bad_selected=selected();bad_selected.loop_count=0;
         assert!(response(&get,Op::SelectedRoutine,Some(Output::Selected(bad_selected))).is_err());
     }
+    #[test]fn exact_smu_time_system_projection_and_unchanged_v1_requests(){
+        let get=call(SELECTED,json!({}));let mut r=selected();r.steps.push(RoutineStep::SmuTimeSystem);
+        let out=response(&get,Op::SelectedRoutine,Some(Output::Selected(r))).unwrap();assert!(validate(&get,&out).is_ok());
+        assert_eq!(out["result"]["structuredContent"]["steps"],json!(["dc-system","dc-point-by-point","smu-time-system"]));
+        for wrong in ["smu-time-point-by-point","time","smu-time-list","retention","stress","pmu-time","kult"]{
+            let mut bad=out.clone();bad["result"]["structuredContent"]["steps"][2]=json!(wrong);
+            bad["result"]["content"][0]["text"]=json!(bad["result"]["structuredContent"].to_string());assert!(validate(&get,&bad).is_err());
+        }
+        let mut extra=out.clone();extra["result"]["structuredContent"]["program"]=json!({"voltage":1});extra["result"]["content"][0]["text"]=json!(extra["result"]["structuredContent"].to_string());assert!(validate(&get,&extra).is_err());
+        for bad in [call(START,json!({"requestId":A,"selectionToken":B,"step":"smu-time-system"})),call(START,json!({"requestId":A,"selectionToken":B,"timeProgram":{}})),call(STOP,json!({"requestId":A,"runToken":B,"mode":"smu-time-system"}))]{assert!(parse_op(&bad).is_none());}
+        assert!(parse_op(&call(START,json!({"requestId":A,"selectionToken":B}))).is_some());
+    }
+
 }

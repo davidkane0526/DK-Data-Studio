@@ -202,7 +202,7 @@
         const short=id=>typeof id==='string'&&id.length>24?id.slice(0,17)+'…':id||'—';
         setText('#dkaiPeerMcpStart',selectedRoutine?'开放选定流程 MCP':currentTest?'开放当前测试 MCP':'开放 MCP 状态');
         setText('#dkaiPeerMcpConnect',selectedRoutine?'连接选定流程 MCP':currentTest?'连接当前测试 MCP':'连接对方 MCP');
-        setText('#dkaiPeerMcpHelp',selectedRoutine?(mcpState.runControlProduct===true?'开放当前已保存且已授权的 DC 流程；仅可启动、查询、停止自己的运行。切换工程或修改流程后授权失效。':'仅合成验收：控制已授权的选定流程，不连接或操作真实仪器。'):currentTest?'只读当前测试类型、运行状态与计数，不含名称或原始测量值。切换工程标签页后需重新授权。':'只读 DKTS 版本与连接状态。使用上方所选电脑、接口和对方 IPv4，需独立授权。');
+        setText('#dkaiPeerMcpHelp',selectedRoutine?(mcpState.runControlProduct===true?'开放当前已保存且已授权的选定流程；仅可启动、查询、停止自己的运行。切换工程或修改流程后授权失效。':'仅合成验收：控制已授权的选定流程，不连接或操作真实仪器。'):currentTest?'只读当前测试类型、运行状态与计数，不含名称或原始测量值。切换工程标签页后需重新授权。':'只读 DKTS 版本与连接状态。使用上方所选电脑、接口和对方 IPv4，需独立授权。');
         setText('#dkaiPeerMcpServing',mcpState.serving?'已开放 · '+purposeLabel(mcpState.serving)+' · '+mcpState.serving.address+' · '+short(mcpState.serving.peer):'未开启');
         setText('#dkaiPeerMcpRemote',mcpState.client?'对方：'+purposeLabel(mcpState.client)+' · '+mcpState.client.target+' · '+short(mcpState.client.peer):'');
       }

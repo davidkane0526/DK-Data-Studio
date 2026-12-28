@@ -300,7 +300,7 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
             // normalized URL, project mount and independent approval.
             let hot=cfg!(all(target_arch="x86_64",feature="official-hot-main"))&&hot_app.config().identifier=="studio.dk.test.tauripreview";
             let paired_run=cfg!(all(target_arch="x86_64",feature="paired-run-product-candidate"))&&hot_app.config().identifier=="studio.dk.test.tauripreview"&&!paired_run_fixture_selected();
-            let js = format!("(()=>{{const base='{TARGET}',url=location.href,prefix=base+'&dkdsMainHot=';const candidate={hot}&&url.startsWith(prefix)&&/^[a-f0-9]{{48}}$/.test(url.slice(prefix.length));if(window!==window.top||(url!==base&&!candidate))return;let key='{key}';Object.defineProperty(window,'__DKDSConsumeNativeIntake',{{value:()=>{{const once=key;key=null;return once;}}}});if({paired_run})Object.defineProperty(window,'__DKDSPairedRoutineMountEnabled',{{value:true}});}})()");
+            let js = format!("(()=>{{const base='{TARGET}',url=location.href,prefix=base+'&dkdsMainHot=';const candidate={hot}&&url.startsWith(prefix)&&/^[a-f0-9]{{48}}$/.test(url.slice(prefix.length));if(window!==window.top||(url!==base&&!candidate))return;let key='{key}';Object.defineProperty(window,'__DKDSConsumeNativeIntake',{{value:()=>{{const once=key;key=null;return once;}}}});if({paired_run}){{Object.defineProperty(window,'__DKDSPairedRoutineMountEnabled',{{value:true}});Object.defineProperty(window,'__DKDSPairedRoutineSmuTimeSystemEnabled',{{value:true}});}}}})()");
             let next = core.clone();
             let boot = state.clone();
             let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |status,_| {

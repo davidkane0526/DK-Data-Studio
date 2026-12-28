@@ -57,6 +57,9 @@ function create(win){
  try{Object.defineProperty(win,acceptKey,{value:accept,writable:false,configurable:false,enumerable:false});}catch{return null;}
  const host=Object.freeze({
   canBind,
+  // Feature discovery only. An absent marker on an older native host is
+  // false, including when newer UI files have been hot-staged.
+  supportsSmuTimeSystem:win.__DKDSPairedRoutineSmuTimeSystemEnabled===true,
   subscribeScope(request,handler){
    if(!canBind(request)||typeof handler!=='function')throw Error('Paired scope subscription unavailable.');
    const key=Symbol('paired-routine-subscriber');

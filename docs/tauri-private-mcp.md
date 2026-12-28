@@ -44,8 +44,13 @@ later compatible) 4200A bridge is required to provide this scope. No
 Electron/web/Android host exposes this new private native capability.
 
 Use the same mutual pairing and dedicated port procedure above, but select
-**选定流程控制** on both computers. In DKTS, first open and save the exact DC
-routine you intend to allow (currently DC system/point-by-point scan stages).
+**选定流程控制** on both computers. In DKTS, first open and save the exact
+routine you intend to allow. DC system/point-by-point scan stages remain
+supported. Starting in Tauri 0.1.69 with the verified DKTS 4200 plugin
+0.8.292, the same native scope can also include a saved SMU fixed-bias
+system-mode time test (ME1). Older hosts or plugins without the exact bound
+time capability do not authorize that stage. This does not enable other
+SMU time modes, PMU stages, or caller-supplied measurement parameters.
 Click **开放选定流程 MCP** and verify the actual paired identity and displayed
 saved stages and loop count. In the receiver, click **连接选定流程 MCP**, confirm
 the separate purpose, then **复制 MCP 配置**. Both applications require their

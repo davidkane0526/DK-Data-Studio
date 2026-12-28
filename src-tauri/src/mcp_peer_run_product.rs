@@ -130,7 +130,7 @@ pub(crate) struct Prompt{pub peer:String,pub fingerprint:String,pub address:Stri
 impl Prompt{
     fn message(&self,steps:&[codec::RoutineStep],loops:u16)->String{
         let stages=steps.iter().map(|x|match x{
-            codec::RoutineStep::DcSystem=>"DC 系统扫描",codec::RoutineStep::DcPointByPoint=>"DC 逐点扫描"
+            codec::RoutineStep::DcSystem=>"DC 系统扫描",codec::RoutineStep::DcPointByPoint=>"DC 逐点扫描",codec::RoutineStep::SmuTimeSystem=>"SMU 固定偏置时间测试 (ME1)"
         }).collect::<Vec<_>>().join(" → ");
         format!("设备：{}\n指纹：{}\n本机接口：{}\n当前已保存流程：{}\n循环 {} 次\n仅允许指定电脑重复启动这个原样流程、查询和停止它自己开启的运行。不允许改参数、接线、设备或删除/修改既有数据。切换工程、修改流程或撤销时失效。",self.peer,self.fingerprint,self.address,stages,loops)
     }
