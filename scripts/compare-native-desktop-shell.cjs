@@ -58,6 +58,9 @@ for(const [i,stage] of ['shell','manage','data-center','workbench'].entries()){
       assert.ok(a.controls[key].visible&&b.controls[key].visible,'Data Center anchor missing: '+key);
     assert.equal(a.controls.selected.label,'Synthetic IV');
     assert.equal(b.controls.selected.label,'Synthetic IV');
+    for(const row of [a,b]){assert.ok(row.chartWitness?.stable,'Data Center stable chart witness missing');const c=row.chartWitness.stable;assert.deepEqual(c.source,[{x:[-2,-1,0,1,2],y:[-4,-2,0,2,4]}]);assert.deepEqual(c.identity,[{artifactId:'parity-iv',seriesId:'id'}]);assert.equal(c.renderer,'d3');assert.equal(c.empty,null);assert.equal(c.rendered.length,1);assert.deepEqual(c.markers.map(m=>m.point),[0,1,2,3,4]);}
+    for(const key of ['box','rendered','markers'])diff(stage,'scientificChart',key,a.chartWitness.stable[key],b.chartWitness.stable[key]);
+    console.log('DATA CENTER STABLE CHART '+JSON.stringify({electron:a.chartWitness,tauri:b.chartWitness}));
   }
   if(stage==='workbench')
     assert.ok(a.controls.analysis.visible&&b.controls.analysis.visible,'Embedded resonance workbench missing.');

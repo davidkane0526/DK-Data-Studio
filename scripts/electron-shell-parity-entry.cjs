@@ -27,6 +27,7 @@ app.on('browser-window-created',(_,win)=>{
         const image=await win.webContents.capturePage();
         if(image.isEmpty())throw Error('Electron captured an empty surface.');
         fs.writeFileSync(path.join(out,'electron-'+stage+'.png'),image.toPNG(),{flag:'wx'});
+        if(stage==='data-center'){const after=await win.webContents.executeJavaScript(source+'("data-center-after-capture")');if(JSON.stringify(after)!==JSON.stringify(samples.at(-1).chartWitness.stable))throw Error('Electron chart changed during screenshot.');}
       }
       fs.writeFileSync(path.join(out,'electron.json'),JSON.stringify({defaults,samples},null,2),{flag:'wx'});
       app.exit(0);

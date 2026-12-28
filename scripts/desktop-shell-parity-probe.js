@@ -25,6 +25,35 @@
     for(let i=0;i<160;i++){if(test())return;await pause(50);}
     throw Error('Desktop visual fixture timed out: '+label);
   }
+  // A selected DataTable and visible Workflow tab do NOT prove that the
+  // independently scheduled ScientificPlot provider has painted. Require
+  // exact scientific source, renderer artifact/series identity, SVG line,
+  // all original markers, and no former empty/error caption. Then witness
+  // stable frames on the same host; never use a blind sleep or redraw.
+  const expectedX=[-2,-1,0,1,2],expectedY=[-4,-2,0,2,4];
+  function chartState(){
+    const host=document.querySelector('#dcChart'),box=read(host),source=window.DKDSCharts?.sourceData?.(host)||[];
+    const rendered=Array.from(host?.querySelectorAll('.dkds-d3-trace-line')||[]).map(n=>n.getAttribute('d'));
+    const markers=Array.from(host?.querySelectorAll('.dkds-d3-trace-marker')||[]).map(n=>({point:Number(n.getAttribute('data-point-index')),geometry:n.getAttribute('transform')})).sort((a,b)=>a.point-b.point);
+    const identity=(host?.data||[]).map(t=>({artifactId:String(t.artifactId||''),seriesId:String(t.seriesId||'')}));
+    return {selected:el('selected')?.textContent==='Synthetic IV'&&el('table')?.querySelectorAll('tbody tr').length===5,visible:box.visible,box:box.box||null,renderer:host?.dataset.dkdsChartRenderer||null,source:source.map(t=>({x:Array.from(t.x||[]),y:Array.from(t.y||[])})),identity,rendered,markers,empty:host?.querySelector('.empty-state')?.textContent||null};
+  }
+  function chartComplete(v){return v.selected&&v.visible&&v.renderer==='d3'&&v.source.length===1&&JSON.stringify(v.source[0].x)===JSON.stringify(expectedX)&&JSON.stringify(v.source[0].y)===JSON.stringify(expectedY)&&v.identity.length===1&&v.identity[0].artifactId==='parity-iv'&&v.identity[0].seriesId==='id'&&v.rendered.length===1&&/^M.+L/.test(v.rendered[0]||'')&&v.markers.map(m=>m.point).join(',')==='0,1,2,3,4'&&v.markers.every(m=>/^translate\(/.test(m.geometry||''))&&v.empty===null;}
+  async function checkChartStable(){
+    const start=performance.now(),initial=chartState();let last='',same=0;
+    // Real animation frames plus bounded deadline: complete visual state
+    // must remain exactly stable for three successive observations.
+    while(performance.now()-start<8000){await new Promise(resolve=>requestAnimationFrame(resolve));const state=chartState(),key=JSON.stringify(state);if(!chartComplete(state)){last='';same=0;}else{same=last===key?same+1:1;last=key;}if(same>=3)break;}
+    if(same<3)throw Error('Stable five-point Data Center scientific chart timed out: '+JSON.stringify(chartState()));
+    const final=chartState(),artifact=await window.DKDSKernel.call('data.artifacts.get',{id:'parity-iv'},{source:'view'});
+    if(!chartComplete(final)||JSON.stringify(final)!==last||artifact?.rowCount!==5||JSON.stringify(artifact?.columns?.[0]?.values)!==JSON.stringify(expectedX)||JSON.stringify(artifact?.columns?.[1]?.values)!==JSON.stringify(expectedY))throw Error('Chart no longer exact or altered synthetic raw artifact.');
+    return {oldCaptureCut:initial,oldCaptureComplete:chartComplete(initial),waitMs:Math.round(performance.now()-start),stable:final};
+  }
+  // Capture callbacks call this after the same-page PNG is written; this
+  // ensures no hidden asynchronous redraw changed the observed state.
+  if(stage==='data-center-after-capture'){
+    const state=chartState();if(!chartComplete(state))throw Error('Chart not complete immediately after capture: '+JSON.stringify(state));return state;
+  }
   await until(()=>document.querySelector('#projectTabs .project-tab.selected')&&read(el('close')).visible,'project and custom controls');
   // Startup intentionally paints before deferred bundled workspaces finish.
   // Measure both hosts after the same activation milestone, not at first paint.
@@ -112,7 +141,8 @@
   }else if(stage!=='shell')throw Error('Unknown desktop visual fixture stage.');
   await document.fonts.ready;
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  return {stage,viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,lang:document.documentElement.lang,
+  const chartWitness=stage==='data-center'?await checkChartStable():null;
+  return {stage,chartWitness,viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,lang:document.documentElement.lang,
     updater,darkSystem:matchMedia('(prefers-color-scheme: dark)').matches,
     controls:Object.fromEntries(Object.entries(selectors).map(([name,sel])=>[name,read(document.querySelector(sel))]))};
 })
