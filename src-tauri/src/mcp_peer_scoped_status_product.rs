@@ -320,8 +320,9 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
     if proof_root(app)?.as_deref()!=Some(root){return Err(deny())}
     let phase=std::env::var("DKDS_TOP_QA_PHASE").map_err(|_|deny())?;
     let context=cfg!(feature="paired-test-context-candidate")&&matches!(phase.as_str(),"mcp-peer-context-provider"|"mcp-peer-context-receiver")&&std::env::args().any(|a|a=="--paired-current-test-proof");
-    let run=crate::lan_project_native::paired_run_fixture_selected();
-    let project_provider=(context&&phase=="mcp-peer-context-provider")||(run&&matches!(phase.as_str(),"mcp-peer-run-provider"|"mcp-peer-run-renderer-provider"));
+    let branded=crate::lan_project_native::paired_run_branded_fixture_selected();
+    let run=crate::lan_project_native::paired_run_fixture_selected()||branded;
+    let project_provider=(context&&phase=="mcp-peer-context-provider")||(run&&matches!(phase.as_str(),"mcp-peer-run-provider"|"mcp-peer-run-renderer-provider"|"mcp-peer-product-branded-provider"));
     if !matches!(phase.as_str(),"mcp-peer-scope-provider"|"mcp-peer-scope-receiver")&&!context&&!run{return Err(deny())}
     fn existing(path:&Path,cap:u64)->Result<Option<Vec<u8>>,String>{
         let m=match fs::symlink_metadata(path){Ok(m)=>m,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(_)=>return Err(deny())};
@@ -352,6 +353,9 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
             let p=std::env::var("DKDS_PAIRED_SCOPE_PROOF_PORT").map_err(|_|deny())?.parse::<u16>().map_err(|_|deny())?;
             if p<1024||matches!(p,8766|8767|8768){return Err(deny())}Ok(json!(p))
         }
+        "peer-brand-standing-ready" if branded&&project_provider=>{new_file(&root.join("brand-standing-ready"),b"ready")?;Ok(json!(true))},
+        "peer-brand-standing-finished" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-standing-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
+        "peer-brand-original-reopened" if branded&&project_provider=>{new_file(&root.join("brand-original-reopened"),b"done")?;Ok(json!(true))},
         "peer-scope-pair-ready"=>{new_file(&root.join("scoped-pair-ready"),b"ready")?;Ok(json!(true))}
         "peer-scope-pair-finished"=>Ok(json!(existing(&root.join("scoped-pair-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
         "peer-scope-ready"=>{new_file(&root.join("scoped-ui-ready"),b"ready")?;Ok(json!(true))}

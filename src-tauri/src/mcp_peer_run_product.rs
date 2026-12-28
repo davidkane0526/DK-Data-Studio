@@ -97,6 +97,13 @@ impl ProductRunSource{
         let identity=MountIdentity{plugin_id:"com.dkts.keithley-4200".into(),version,digest,document_token:hex(&document_hash),owner_token:hex(&owner_hash)};
         if !identity.checked(){return fail()}
         let root=app.path().app_local_data_dir().map_err(|_|reject())?;
+        #[cfg(feature="paired-run-product-branded-proof")]
+        let root=if crate::lan_project_native::paired_run_branded_fixture_selected(){
+            let r=crate::lan_project_native::paired_run_branded_fixture_root(app).ok_or_else(reject)?.join("product-native-private-profile");
+            // Created as a new app-owned descendant, with native trusted-base
+            // verification by the unchanged production manager below.
+            std::fs::create_dir_all(&r)?;r
+        }else{root};
         // Manager retains its private exclusive profile lock and refuses
         // unresolved previous scopes before preflight/consent.
         let actor=ProductActor::new_product(attestation,&root)?;

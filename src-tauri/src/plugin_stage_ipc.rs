@@ -194,6 +194,8 @@ pub fn seed_ci_zip(app:&AppHandle) -> Result<(),Box<dyn std::error::Error>> {
     let state=app.state::<InstalledPlugins>();
     let fixture=|q:&str|plugin_stage::verify(STANDARD.decode(q.trim()).map_err(|e|e.to_string())?,&known);
     match std::env::var("DKDS_TOP_QA_PHASE")?.as_str() {
+        #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+        "mcp-peer-product-branded-provider"|"mcp-peer-product-branded-receiver" if crate::lan_project_native::paired_run_branded_fixture_root(app).is_some()=>(),
         #[cfg(feature="official-hot-main-proof")]
         "native-main-hot-product-e2e" if crate::main_hot_product_e2e::selected(app)=>{crate::main_hot_product_e2e::root(app)?;},
         "install" => {

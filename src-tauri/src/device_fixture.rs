@@ -26,6 +26,9 @@ pub async fn device_fixture(window:WebviewWindow,request:Request)->Result<Value,
 #[cfg(any(feature="top-ci",feature="dkts-shadow-ci"))]
 pub use native::Fixture;
 
+#[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+#[path="device_paired_dc_fixture.rs"]
+mod paired_dc;
 #[cfg(any(feature="top-ci",feature="dkts-shadow-ci"))]
 mod native {
     use super::*;
@@ -34,6 +37,8 @@ mod native {
     use crate::device_transport::DeviceTransport;
     use std::{io::{Read,Write},net::{Ipv4Addr,SocketAddr,TcpListener},sync::{Arc,atomic::{AtomicU64,AtomicBool,Ordering}},thread,time::Duration};
     use tauri::Manager;
+    #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+    use super::paired_dc;
 
     // Fixed, read-only KXCI inventory transcript. No measurement/output
     // command is accepted; module data is synthetic and deterministic.
@@ -51,7 +56,9 @@ mod native {
     ];
 
     #[derive(Default)]
-    struct IdentityStats { queries:AtomicU64, rejected:AtomicU64, inventories:AtomicU64,accepted:AtomicU64,active:AtomicU64,delay_next:AtomicBool,delaying:AtomicBool }
+    struct IdentityStats { queries:AtomicU64, rejected:AtomicU64, inventories:AtomicU64,accepted:AtomicU64,active:AtomicU64,delay_next:AtomicBool,delaying:AtomicBool,
+        #[cfg(all(windows,feature="paired-run-product-branded-proof"))] paired:paired_dc::Stats,
+    }
 
     pub struct Fixture {
         peer:SocketAddr,
@@ -72,7 +79,9 @@ mod native {
             self.stats.active.load(Ordering::Acquire)==1&&self.stats.accepted.load(Ordering::Acquire)==1&&
             !self.stats.delaying.load(Ordering::Acquire)&&!self.stats.delay_next.swap(true,Ordering::AcqRel)
         }
-        pub fn start(shadow:bool)->Result<Self,Box<dyn std::error::Error>>{
+        pub fn start(shadow:bool,branded:bool)->Result<Self,Box<dyn std::error::Error>>{
+            #[cfg(not(all(windows,feature="paired-run-product-branded-proof")))]
+            let _=branded;
             // This exact connected signed proof is separately selected in a
             // GitHub-hosted disposable Tauri build. No other fixture changes.
             #[cfg(all(windows,target_arch="x86_64",feature="top-ci",feature="preview-updater"))]
@@ -87,18 +96,28 @@ mod native {
                 for accepted in listener.incoming(){
                     let Ok(mut socket)=accepted else {continue;};
                     let stats=Arc::clone(&server_stats);
-                    if connected{stats.accepted.fetch_add(1,Ordering::AcqRel);stats.active.fetch_add(1,Ordering::AcqRel);}
+                    if connected||branded{stats.accepted.fetch_add(1,Ordering::AcqRel);stats.active.fetch_add(1,Ordering::AcqRel);}
                     thread::spawn(move||{
-                    let _=socket.set_read_timeout(Some(Duration::from_secs(if connected{180}else{30})));
+                    let _=socket.set_read_timeout(Some(Duration::from_secs(if connected||branded{180}else{30})));
                     let _=socket.set_write_timeout(Some(Duration::from_millis(650)));
                     let _=socket.set_nodelay(true);
                     let mut command=Vec::new();
                     let mut step=0; let mut identified=false;
+                    #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+                    let mut paired=paired_dc::Exchange::default();
                     let mut byte=[0];
                     while socket.read_exact(&mut byte).is_ok() {
                         if byte[0]!=0 {
-                            if command.len()>=(if shadow||connected {64} else {16}) {stats.rejected.fetch_add(1,Ordering::Relaxed);break;}
+                            if command.len()>=(if shadow||connected||branded {64} else {16}) {stats.rejected.fetch_add(1,Ordering::Relaxed);break;}
                             command.push(byte[0]);continue;
+                        }
+                        #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+                        if branded {
+                            let Some(r)=paired.reply(&command,&stats.paired)else{stats.rejected.fetch_add(1,Ordering::AcqRel);break};
+                            if command==b"*IDN?"{stats.queries.fetch_add(1,Ordering::AcqRel);}
+                            if command==b"EX SystemUtil systeminfo(,2048,)"{stats.inventories.fetch_add(1,Ordering::AcqRel);}
+                            if r.delay_ms>0{thread::sleep(Duration::from_millis(r.delay_ms));}
+                            command.clear();if socket.write_all(r.bytes).is_err(){break}continue
                         }
                         // Exact deterministic read-only handshake used by the
                         // actual DKTS Electron local identity fixture too.
@@ -153,7 +172,7 @@ mod native {
                         command.clear();
                         if socket.write_all(reply).is_err(){break;}
                     }
-                    if connected{stats.active.fetch_sub(1,Ordering::AcqRel);}
+                    if connected||branded{stats.active.fetch_sub(1,Ordering::AcqRel);}
                     });
                 }
             })?;
@@ -198,7 +217,16 @@ mod native {
             let generation=||request.generation.ok_or("device session generation is required");
             match request.action {
                 Action::IdentityEndpoint=>Ok(json!({"endpoint":f.peer.to_string()})),
-                Action::IdentityStats=>Ok(json!({"queries":f.stats.queries.load(Ordering::Relaxed),"rejected":f.stats.rejected.load(Ordering::Relaxed),"inventories":f.stats.inventories.load(Ordering::Relaxed)})),
+                Action::IdentityStats=>{
+                    #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+                    if crate::lan_project_native::paired_run_branded_fixture_root(&app).is_some(){
+                        return Ok(json!({"queries":f.stats.queries.load(Ordering::Relaxed),"rejected":f.stats.rejected.load(Ordering::Relaxed),"inventories":f.stats.inventories.load(Ordering::Relaxed),
+                            "starts":f.stats.paired.starts.load(Ordering::Acquire),"pointReads":f.stats.paired.point_reads.load(Ordering::Acquire),
+                            "systemStarts":f.stats.paired.system_starts.load(Ordering::Acquire),"systemStops":f.stats.paired.system_stops.load(Ordering::Acquire),
+                            "zero":f.stats.paired.zero.load(Ordering::Acquire),"active":f.stats.active.load(Ordering::Acquire)}));
+                    }
+                    Ok(json!({"queries":f.stats.queries.load(Ordering::Relaxed),"rejected":f.stats.rejected.load(Ordering::Relaxed),"inventories":f.stats.inventories.load(Ordering::Relaxed)}))
+                },
                 #[cfg(feature="top-ci")]
                 Action::Open=>Ok(json!({"generation":d.open(&owner,f.peer)?})),
                 #[cfg(feature="top-ci")]

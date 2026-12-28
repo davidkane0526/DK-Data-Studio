@@ -460,7 +460,13 @@ fn main() {
             #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
             if lan_project_native::paired_run_renderer_fixture_selected(){app.manage(mcp_peer_run_renderer_fixture::RendererRunHost::default());}
             #[cfg(any(feature="top-ci",feature="dkts-shadow-ci"))]
-            app.manage(device_fixture::Fixture::start(cfg!(feature="dkts-shadow-ci"))?);
+            {
+                #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+                let branded=app.config().identifier=="studio.dk.test.tauripreview"&&lan_project_native::paired_run_branded_fixture_root(app.handle()).is_some();
+                #[cfg(not(all(windows,feature="paired-run-product-branded-proof")))]
+                let branded=false;
+                app.manage(device_fixture::Fixture::start(cfg!(feature="dkts-shadow-ci"),branded)?);
+            }
             Ok(())
         })
         .manage(agent_transport::AgentTransport::new().expect("initialize AI network transport"))
@@ -727,6 +733,15 @@ fn main() {
                 }
                 if phase=="data-center-top" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true") && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
                     eprintln!("DKDS_DC_TOP_TRACE native-page-load-{}",if webview.label()=="main"{"main"}else{"child"});
+                }
+                #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+                if crate::lan_project_native::paired_run_branded_fixture_root(webview.app_handle()).is_some() {
+                    if webview.label()=="main" {
+                        webview.eval(format!("globalThis.__dkdsNativeZipQaPhase={};\n{}",serde_json::to_string(&phase).expect("encode branded QA phase"),
+                            include_str!("../../scripts/smoke-tauri-paired-run-product-branded.js")))
+                            .expect("launch exact branded hosted paired product proof");
+                    }
+                    return;
                 }
                 let agent_fixture = webview.state::<agent_transport::AgentTransport>().fixture.base.clone();
                 let standard_presentation = phase=="top-presentation" &&

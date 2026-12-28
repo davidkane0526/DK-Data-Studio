@@ -1,0 +1,162 @@
+// Exact hosted branded proof ONLY. The actual SDK has loaded a temporarily
+// signed official-plugin-shaped package via its native selector, and all
+// measurement traffic is constrained by the binary to its finite localhost
+// simulator. No mocked plugin registry, native callback, raw store or journal.
+(async()=>{
+ 'use strict';
+ const invoke=(command,args)=>window.__TAURI__.core.invoke(command,args);
+ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const assert=(v,name)=>{if(!v)throw Error(name)};
+ const until=async(label,read,timeout=30000)=>{const end=Date.now()+timeout;while(Date.now()<end){const result=await read();if(result)return result;await pause(100)}throw Error(label+' timed out')};
+ const provider=globalThis.__dkdsNativeZipQaPhase==='mcp-peer-product-branded-provider';
+ const cmd=request=>invoke('paired_peer',{request}),probe=probe=>invoke('mcp_fixture_probe',{probe});
+ const kernel=(operation,input={})=>window.DKDSKernel.call(operation,input,{source:'view'});
+ const tabs=()=>document.querySelector('#projectTabs .project-tab.selected');
+ const owner=()=>window.__DKDSNativeProjectScope?.();
+ let stage='actual-startup',rpcId=0,priorOwner,priorBytes=[];
+ const ask=async(name,args={})=>{
+    const {result,error}=await window.DKDSMcpRuntime.handle(JSON.stringify({jsonrpc:'2.0',id:++rpcId,method:'tools/call',params:{name:'dkts_'+name,arguments:args}}));
+    assert(!error&&result&&!result.isError,'local fixture preparation API '+name);
+    return result.structuredContent;
+ };
+ const queryDevice=action=>invoke('device_fixture',{request:{action,projectTabId:tabs()?.dataset?.tabId}});
+ const previousIds=['paired-brand-original-fixture-a','paired-brand-original-fixture-b'];
+ const raw=async id=>kernel('data.artifacts.get',{id});
+ try{
+    await until('Actual owner ready',()=>window.DKDSKernel&&window.DKDSData&&tabs()&&owner()?.mount>0);
+    if(provider){
+      assert(window.DKDSProduct?.appId==='studio.dk.test'&&window.DKDSProduct?.protectExistingData===true,'actual DKTS brand/protected data identity');
+      await until('Signed workspace activated',()=>document.querySelector('#dktsKeithley4200Page [data-dkts-nav]')&&window.DKDSCapabilities?.get?.('dkts.paired-test-context'));
+      // Native identity must report the actual selected .9000, not the .289
+      // baseline or a fallback. Actual production route binds this digest.
+      const signed=await invoke('official_dkts_plugin',{request:{operation:'list'}});
+      assert(signed?.fallback==null&&signed?.trialIds?.length===0&&signed?.packages?.length===1&&signed.packages[0].manifest?.version==='0.8.9000','actual signed selected fixture version');
+      await until('Full recovery initialized',async()=>{const s=await ask('status');return s.workspaceEditBlocker===null});
+      stage='saved-test-fixture';
+      const cursor=({tabId,revision})=>({tabId,revision});
+      const list=()=>ask('device_list');
+      const initial=await list();
+      assert(initial.devices.length&&initial.tabId===tabs().dataset.tabId,'exact current original tab');
+      const first=await ask('routine_create',{...cursor(initial),deviceId:initial.devices[0].id,templateId:'dc',name:'Synthetic paired routine',loops:2});
+      const second=await ask('page_create',{...cursor(await list()),routineId:first.routineId,templateId:'dc',name:'Synthetic point stage'});
+      for(const [row,kind] of [[first,'optimized'],[second,'point-by-point']]){
+        await ask('page_edit',{pageId:row.pageId,set:{type:kind,'dc.strategy.onLimit':'stop','dc.terminals.D.segments.0.start':'0','dc.terminals.D.segments.0.stop':'0.1','dc.terminals.D.segments.0.step':'0.1'}});
+      }
+      const before=await list();
+      assert(before.pages.filter(p=>p.routineId===first.routineId).length===2&&Number(before.routines.find(r=>r.id===first.routineId)?.loops)===2,'exact saved two-stage recipe');
+      priorOwner=owner();
+      for(const [i,id] of previousIds.entries()){
+        await kernel('data.artifacts.upsert',{artifact:window.DKDSData.createSeries({id,name:'Original fixture '+i,x:[0,1],y:[41+i,42+i]})});
+        const old=await raw(id);assert(old&&old.id===id,'original fixture persisted');
+        priorBytes.push(JSON.stringify(old));
+      }
+      // Application connection dialog, actual native TCP. Destination is the
+      // only one accepted by this exact hosted test binary.
+      stage='local-simulator-connection';
+      const {endpoint}=await queryDevice('identityEndpoint');
+      assert(/^127\.0\.0\.1:[0-9]{1,5}$/.test(endpoint),'finite simulator only');
+      const [host,port]=endpoint.split(':');
+      const toolbar=()=>document.querySelector('#dkts-workspace-connect');
+      const dialogAction=id=>document.querySelector('.dkds-dialog [data-dialog-action="'+id+'"]');
+      (await until('connection toolbar',()=>toolbar()&&!toolbar().disabled&&toolbar())).click();
+      (await until('advanced connection settings',()=>dialogAction('advanced'))).click();
+      const portSetting=await until('local simulator port',()=>document.querySelector('.dkds-settings-dialog [data-setting-id="port"]'));
+      portSetting.value=port;portSetting.closest('.dkds-settings-dialog').querySelector('[data-action="apply"]').click();
+      (await until('connection toolbar after settings',()=>toolbar()&&!toolbar().disabled&&toolbar())).click();
+      const address=await until('connection address',()=>document.querySelector('.dkds-dialog .dkds-dialog-field input'));
+      address.value=host;dialogAction('connect').click();
+      await until('actual native inventory',async()=>{const row=await ask('hardware_capabilities');return row.available&&row.inventoryChecked&&row.modules.filter(x=>x.family==='SMU'&&x.identityVerified).length>=2});
+      const id=await ask('status');assert(id.connection==='connected'&&id.serial==='1498377'&&id.shutdownUnknown===false,'actual fixture device identity');
+      const sc=await queryDevice('identityStats');assert(sc.queries>=1&&sc.inventories>=1&&sc.rejected===0&&sc.starts===0,'read-only inventory before local consent');
+      stage='actual-local-standing';
+      const scan=await until('ports control',()=>{const b=document.querySelector('#dkts-workspace-scan');return b&&!b.disabled&&b});
+      scan.click();
+      await until('trusted standing consent control',()=>{const b=document.querySelector('#dkts-local-standing-measurement');return b&&!b.disabled&&b},30000);
+      await probe('peer-brand-standing-ready');
+      await until('actual trusted local consent selected',()=>probe('peer-brand-standing-finished'),120000);
+      await until('standing consent state',async()=>{const row=await ask('status');return row.authorization?.active===true&&row.authorization?.standing===true});
+      // Actual approved product host should now expose native scope once the
+      // signed original owner on the selected real workspace has registered.
+      await until('real signed selected-routine provider',async()=>{const row=await cmd({action:'mcp_status'});return row.runControlProduct&&row.runControlProviderAvailable&&!row.serving&&!row.client});
+    }
+    stage='actual-paired-settings';
+    const initial=await until('fresh paired state',async()=>{try{return await cmd({action:'status'})}catch(e){if(String(e?.message||e)!=='正在处理配对设置。')throw e}});
+    assert(initial.supported&&!initial.initialized&&!initial.running&&!initial.peers.length,'fresh paired identity');
+    const state=await cmd({action:'mcp_status'});
+    assert(state.runControlSupported&&state.runControlProduct&&!state.serving&&!state.client&&!(await window.DKDSConnectivity.mcp.status()).running,'product pairing default off');
+    const own=await cmd({action:'initialize'});assert(own.initialized&&own.ownCard,'actual native own identity');
+    const menu=document.getElementById('manageMenu');
+    const leaf=await until('MCP settings command',()=>[...menu.querySelectorAll('button')].find(b=>b.textContent.trim()==='AI Agent / MCP…'));
+    document.getElementById('manageMenuBtn').click();leaf.click();
+    const start=await until('paired controls',()=>document.querySelector('#dkaiPeerMcpPanel:not(.hidden)')&&document.getElementById(provider?'dkaiPeerMcpStart':'dkaiPeerMcpConnect'));
+    const get=id=>document.getElementById('dkaiPeer'+id);
+    // Receiver does not have a DKTS workspace, provider does. The actual
+    // pairing UI drives both native dialogs and scoped listener setup.
+    await until('pair control',()=>get('Pair')&&!get('Pair').disabled);
+    await probe('peer-scope-own-card');
+    const remote=await until('other fixture public card',()=>probe('peer-scope-other-card'),120000);
+    assert(remote.card!==own.ownCard,'independent identity');
+    get('Card').value=remote.card;get('Card').dispatchEvent(new Event('input',{bubbles:true}));
+    await probe('peer-scope-pair-ready');
+    await until('real pairing decision',()=>probe('peer-scope-pair-finished'),120000);
+    const paired=await until('actual pair stored',async()=>{try{const row=await cmd({action:'status'});return row.peers.length&&row}catch(e){if(String(e?.message||e)!=='正在处理配对设置。')throw e}});
+    assert(paired.peers.length===1&&paired.peers[0].id===remote.peer&&paired.peers[0].fingerprint===remote.fingerprint,'exact pair and fingerprint');
+    const noScope=await cmd({action:'mcp_status'});assert(!noScope.serving&&!noScope.client,'identity did not authorize measurement');
+    get('Target').value='127.0.0.1';get('Target').dispatchEvent(new Event('input',{bubbles:true}));
+    get('McpPort').value=String(await probe('peer-scope-port'));get('McpPort').dispatchEvent(new Event('input',{bubbles:true}));
+    const purpose=get('McpPurpose');assert([...purpose.options].some(x=>x.value==='selected-routine'),'real product purpose');
+    purpose.value='selected-routine';purpose.dispatchEvent(new Event('change',{bubbles:true}));
+    await until('actual scope button',()=>start.textContent.trim()===(provider?'开放选定流程 MCP':'连接选定流程 MCP')&&get('Device').value==='0'&&get('Interface').value==='0'&&!start.disabled);
+    start.scrollIntoView({block:'center'});await pause(250);await probe('peer-scope-ready');
+    stage='actual-independent-native-purposes';
+    let switched=false,reopened=false;
+    await until('actual owner scope test complete',async()=>{
+      if(provider&&!switched&&await probe('peer-scope-project-switch')){
+        assert(owner()?.tabId===priorOwner.tabId,'original scope before switch');
+        stage='native-owner-switch';
+        const b=document.querySelector('#newProjectTabBtn');assert(b&&!b.disabled,'actual new project control');b.click();
+        await until('distinct native owner',()=>owner()?.tabId!==priorOwner.tabId&&owner()?.mount!==priorOwner.mount);
+        // The new project must not receive original raw records.
+        assert((await raw(previousIds[0]))==null&&(await raw(previousIds[1]))==null,'no old data in new project');
+        await probe('peer-scope-project-switched');switched=true;
+      }
+      if(await probe('peer-scope-finish'))return true;
+      return false;
+    },180000);
+    const detached=await cmd({action:'mcp_status'});assert(!detached.serving&&!detached.client,'scope endpoints retired');
+    if(provider){
+      assert(switched,'actual native owner switch');
+      stage='reopen-original-archive';
+      const original=[...document.querySelectorAll('#projectTabs .project-tab')].find(b=>b.dataset.tabId===priorOwner.tabId);
+      assert(original,'original project remains open');original.click();
+      await until('original native owner restored',()=>owner()?.tabId===priorOwner.tabId&&owner()?.mount>0);
+      // Pending original-project raw publication may need same durable owner.
+      await until('complete original project journal',async()=>{
+        try{
+          const rows=(await ask('context')).runs.filter(x=>x.id.startsWith('dkts-routine-paired-'));
+          if(rows.length!==3)return false;
+          const records=await Promise.all(rows.map(row=>ask('run_record',{runId:row.id})));
+          if(records.some(row=>row.publicationDeferred||row.source!=='paired-selected-routine'||row.rows>0&&!row.artifactIds?.length))return false;
+          if(records.filter(x=>x.state==='completed').length!==1||records.filter(x=>x.state==='stopped').length!==2)return false;
+          const complete=records.find(x=>x.state==='completed');
+          assert(complete.rows===8&&complete.shutdown==='commands-sent','actual complete 2x2x2 rows');
+          for(const row of records)for(const id of row.artifactIds??[]){
+            const table=await raw(id);
+            assert(table&&table.kind==='data.table'&&table.metadata?.rawInstrumentResponse===true,'actual raw table durable references');
+          }
+          return true;
+        }catch(e){if(/timed out/.test(String(e)))throw e;return false}
+      },45000);
+      await until('native scoped journal fully retired',()=>probe('peer-scope-idle'),45000);
+      for(const [i,id] of previousIds.entries())assert(JSON.stringify(await raw(id))===priorBytes[i],'original raw unchanged');
+      const stats=await queryDevice('identityStats');
+      assert(stats.rejected===0&&stats.systemStarts>=2&&stats.pointReads>=4&&stats.zero>0,'real finite fake KXCI transcript');
+      await probe('peer-brand-original-reopened');
+      const report={archived:3,completed:1,stopped:2,legacyUnchanged:true,rows:8,inventory:stats.inventories,systemStarts:stats.systemStarts,pointReads:stats.pointReads,zero:stats.zero};
+      await invoke('top_fixture_report',{passed:true,message:'BRANDED_PRODUCT_SUMMARY '+JSON.stringify(report)+'\nPASS native paired branded provider: explicit independent purposes'});
+      return;
+    }
+    await until('native client detached',()=>probe('peer-scope-idle'),30000);
+    await invoke('top_fixture_report',{passed:true,message:'PASS native paired branded receiver: explicit independent purposes'});
+ }catch(error){await invoke('top_fixture_report',{passed:false,message:'FAIL actual branded paired '+(provider?'provider':'receiver')+' stage='+stage+': '+String(error?.message||error).slice(0,180)});}
+})();
