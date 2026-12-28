@@ -35,8 +35,8 @@ function create(win){
  if(win.__DKDSPairedBrandProofDiagnostic===true){
   Object.defineProperty(win,'__DKDSPairedBrandBindingWitness',{value:()=>Object.freeze({
    subscribed:subscribers.size,
-   matching:[...subscribers.values()].filter(row=>row.request.version==='0.8.9001').length,
-   recoveryMatching:[...archiveSubscribers.values()].filter(row=>row.request.version==='0.8.9001').length
+   matching:[...subscribers.values()].filter(row=>row.request.version==='0.8.9002').length,
+   recoveryMatching:[...archiveSubscribers.values()].filter(row=>row.request.version==='0.8.9002').length
   })});
  }
  const accept=payload=>{

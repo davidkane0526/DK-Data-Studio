@@ -32,4 +32,13 @@ assert(outer.includes('h.len()==64')&&inner.includes('hash.len()!=64'));
 assert(js.includes('peer-brand-recovery-witness:')&&ps.includes('brand-recovery-before-archive-ack'));
 assert(ps.includes('Restart-OwnedProvider')&&ps.includes('Read-MatchingPrefix')&&ps.includes('afterLog[$beforeLog.Length+40] -ne 13'));
 
+// The signed disposable fixture version must agree in both renderer
+// assertions and both private subscription counts. It is not an auth token.
+const host=read('src/app/modules/paired-routine-native-host.js');
+const mounted=[...host.matchAll(/row\.request\.version==='(0\.8\.9\d{3})'/g)].map(m=>m[1]);
+const selected=[...js.matchAll(/\.version==='(0\.8\.9\d{3})'/g)].map(m=>m[1]);
+assert.equal(mounted.length,2,'expected two independent private witness counts');
+assert.equal(selected.length,2,'expected both selected version assertions');
+assert.deepEqual(mounted,selected,'private witness must count the actual signed disposable version');
+
 console.log('PASS exact hosted branded proof outer+inner fixed marker routing, isolated provider guard, all renderer literal probes and both busy windows (static).');
