@@ -3,12 +3,12 @@
 //! Doesn't invoke renderer/Kernel, instrument, project, file, or process tools.
 use super::*;
 use super::super::endpoint::StatusCache;
+use super::super::scoped_status_codec::{self,Op,TOOL,parse_op,response,rpc_error_request};
 use crate::mcp_http;
 use std::sync::atomic::AtomicBool;
 use std::net::SocketAddr;
 use tokio::task::JoinHandle;
 const PURPOSE:&[u8]=b"dkds-paired-readonly-status-mcp-proof/1";
-const TOOL:&str="dkts_connection_status";
 const TOKEN:&str="fixture-only-local-token-c4e25e71b23f123f";
 
 #[derive(Clone)]
@@ -29,46 +29,6 @@ impl Lease {
        Arc::get_mut(&mut c).ok_or_else(reject)?.alpn_protocols=vec![PURPOSE.to_vec()];Ok(c)}
     fn client_tls(&self)->Result<Arc<ClientConfig>>{let mut c=self.grant.client_tls()?;
        Arc::get_mut(&mut c).ok_or_else(reject)?.alpn_protocols=vec![PURPOSE.to_vec()];Ok(c)}
-}
-#[derive(Clone,Copy,PartialEq,Eq)]
-enum Op{Init,Ping,List,Status}
-fn error(id:Value,code:i32,message:&str)->Value{json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})}
-fn rpc_error_request(v:&Value)->Value{error(v.get("id").cloned().unwrap_or(Value::Null),-32601,"This paired connection permits only DKTS connection status")}
-fn id_ok(v:&Value)->bool{v.is_u64()||v.as_str().is_some_and(|s|!s.is_empty()&&s.len()<=64)}
-fn parse_op(v:&Value)->Option<Op>{
-    let obj=v.as_object()?;if v.get("jsonrpc")?.as_str()!=Some("2.0") || !id_ok(v.get("id")?) || obj.keys().any(|k|!matches!(k.as_str(),"jsonrpc"|"method"|"id"|"params")){return None}
-    let empty=|p:Option<&Value>|p.is_none_or(|p|p.as_object().is_some_and(|o|o.is_empty()));
-    match v.get("method")?.as_str()?{
-        "initialize"=>{
-            let p=v.get("params")?.as_object()?;
-            if p.len()!=3||p.get("protocolVersion")?.as_str()!=Some(mcp_http::VERSION)||!p.get("capabilities")?.is_object(){return None}
-            let info=p.get("clientInfo")?.as_object()?;if info.len()!=2||info.get("name")?.as_str()?.len()>100||info.get("version")?.as_str()?.len()>40{return None}
-            Some(Op::Init)
-        }
-        "ping" if empty(v.get("params"))=>Some(Op::Ping),
-        "tools/list" if empty(v.get("params"))=>Some(Op::List),
-        "tools/call"=>{
-            let p=v.get("params")?.as_object()?;
-            if p.len()!=2||p.get("name")?.as_str()!=Some(TOOL)||!p.get("arguments")?.as_object()?.is_empty(){return None}
-            Some(Op::Status)
-        }
-        _=>None
-    }
-}
-fn response(v:&Value,op:Op,cache:&StatusCache,owner:u64)->Result<Value>{
-    let r=match op{
-        Op::Init=>json!({"protocolVersion":mcp_http::VERSION,"capabilities":{"tools":{"listChanged":false}},
-                      "serverInfo":{"name":"DKDS paired status fixture","version":"1"}}),
-        Op::Ping=>json!({}),
-        Op::List=>json!({"tools":[{"name":TOOL,"description":"Read the paired DKTS version and whether it is connected. No instrument operation.",
-            "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}]}),
-        Op::Status=>{
-            let status=cache.snapshot(owner)?;
-            let raw=json!({"version":status.version,"connected":status.connected});
-            json!({"content":[{"type":"text","text":raw.to_string()}],"structuredContent":raw,"isError":false})
-        }
-    };
-    Ok(json!({"jsonrpc":"2.0","id":v["id"].clone(),"result":r}))
 }
 async fn remote_one(tcp:TcpStream,lease:Lease,cache:Arc<StatusCache>,owner:u64,provider_calls:Arc<AtomicUsize>,after_read:impl Future<Output=()>)->Result<()>{
     if !lease.current()||!exact_server(&tcp,&lease.grant){return Err(reject().into())}
@@ -96,7 +56,8 @@ async fn remote_request(lease:&Lease,v:&Value)->Result<Value>{
     write_frame(&mut stream,end,&serde_json::to_vec(v)?).await?;
     let out=read_frame(&mut stream,end).await?;
     let r:Value=serde_json::from_slice(&out)?;
-    if !live(&stream)||r.get("id")!=v.get("id")||r["jsonrpc"]!="2.0"||r.get("result").is_none(){return Err(reject().into())}
+    if !live(&stream){return Err(reject().into())}
+    scoped_status_codec::validate(v,&r)?;
     Ok(r)
 }
 struct Local {addr:SocketAddr,task:JoinHandle<()>}
@@ -192,4 +153,17 @@ async fn distinct_remote_permission_revocation_blocks_inflight_http_and_later_st
     assert_eq!(calls.load(Ordering::SeqCst),0);
     a.revoke();assert!(a.grant.live());
     let(code,value)=http(local.addr,TOKEN,status_req(12)).await;assert_eq!(code,500);assert!(value.get("result").is_none());assert_eq!(remote.load(Ordering::SeqCst),1);
+}
+
+#[test]
+fn candidate_rejects_extra_remote_tools_data_and_corrupted_status(){
+    let c=cache(35);let v=status_req(35);
+    let ok=response(&v,Op::Status,&c,35).unwrap();scoped_status_codec::validate(&v,&ok).unwrap();
+    let mut bad=ok.clone();bad["result"]["structuredContent"]["extra"]=json!("fixture");assert!(scoped_status_codec::validate(&v,&bad).is_err());
+    let mut bad=ok.clone();bad["result"]["content"][0]["text"]=json!("{\"version\":[0,8,284],\"connected\":true}");assert!(scoped_status_codec::validate(&v,&bad).is_err());
+    let request=request(36,"tools/list",json!({}));let list=response(&request,Op::List,&c,35).unwrap();scoped_status_codec::validate(&request,&list).unwrap();
+    let mut extra=list.clone();extra["result"]["tools"].as_array_mut().unwrap().push(json!({"name":"kernel_call"}));assert!(scoped_status_codec::validate(&request,&extra).is_err());
+    let newer=json!({"jsonrpc":"2.0","id":39,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}});
+    assert!(parse_op(&newer)==Some(Op::Init));let result=response(&newer,Op::Init,&c,35).unwrap();
+    assert_eq!(result["result"]["protocolVersion"],"2025-11-25");scoped_status_codec::validate(&newer,&result).unwrap();
 }
