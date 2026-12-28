@@ -81,7 +81,27 @@ function Click($child,[string[]]$names){
        # Menus animate/layout on the native WebView. Only retry when the
        # previous exact hit check failed, i.e. no physical click was sent.
        if(Click-Tool $child.MainWindowHandle $b){return}
-       Start-Sleep -Milliseconds 200
+       # Accessibility may report no clickable point for a menu item even
+       # though its own visible center is a real hit. Independently require
+       # exact UI Automation runtime-id equality at the physical center plus
+       # the already attested process HWND before sending a fallback click.
+       $r=$b.Current.BoundingRectangle;$h=$child.MainWindowHandle
+       $point=[System.Windows.Point]::new(($r.Left+$r.Width/2),($r.Top+$r.Height/2))
+       try{
+         $hit=[System.Windows.Automation.AutomationElement]::FromPoint($point)
+         $want=($b.GetRuntimeId() -join ',');$same=$false
+         $walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker
+         for($n=0;$n -lt 6 -and $hit;$n++){
+             if(($hit.GetRuntimeId() -join ',') -ceq $want){$same=$true;break}
+             $hit=$walker.GetParent($hit)
+         }
+         $pos=[BenchmarkWindow+Point]::new([int][math]::Round($point.X),[int][math]::Round($point.Y))
+         $hw=[BenchmarkWindow]::WindowFromPoint($pos)
+         if($same -and [BenchmarkWindow]::GetForegroundWindow() -eq $h -and $hw -ne [IntPtr]::Zero -and [BenchmarkWindow]::GetAncestor($hw,2) -eq $h -and [BenchmarkWindow]::SetCursorPos($pos.X,$pos.Y)){
+             [BenchmarkWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[BenchmarkWindow]::mouse_event(4,0,0,0,[UIntPtr]::Zero);return
+         }
+       }catch [System.Windows.Automation.ElementNotAvailableException]{}
+       Start-Sleep -Milliseconds 150
     }while($deadline.Elapsed.TotalSeconds -lt 30)
     throw ('Physical click not owned: '+$names[0])
 }
@@ -134,7 +154,5 @@ function Inspect($brand,$repo,$p,$pub){
    }finally{if($child){if(!$child.HasExited){$child.Kill($true)};$child.Dispose()};foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k],'Process')}}
 }
 $rows=@()
-$rows+=Inspect 'DKDS' 'davidkane0526/DK-Data-Studio' $tauri 'updates/tauri-preview/signing-public-key.pub'
-$rows|ConvertTo-Json -AsArray|Set-Content (Join-Path $env:RUNNER_TEMP 'paired-entrances.json')
 $rows+=Inspect 'DKTS' 'davidkane0526/DK-Test-Studio' $other $key
 $rows|ConvertTo-Json -AsArray|Set-Content (Join-Path $env:RUNNER_TEMP 'paired-entrances.json')
