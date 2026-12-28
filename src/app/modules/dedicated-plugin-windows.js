@@ -473,7 +473,10 @@ async function initializePluginArchitecture(mark,candidate=null){
     // Optional, native-attested main-mount service. In ordinary builds this
     // fixed host is absent, so no mailbox or subscription is created.
     ...require('./paired-routine-control').bindings(tauriPreview?require('./paired-routine-native-host').create(window):null,{
-      isMain:()=>tauriPreview&&!window.electronAPI?.isWebClient,
+      // Tauri also loads the compatibility Web Bridge, whose Electron
+      // shim reports isWebClient=true. Use the same normalized platform as
+      // this host; the native adapter itself checks main label and origin.
+      isMain:()=>tauriPreview,
       appWritable:()=>!mainCandidateStaged()&&!state.mainHotUpdateHeld&&!state.mainHotUpdateStaged
     }),
     renderActivityNavigation:()=>window.DKDSDesktopPresentationShell?.renderNavigation?.({isAuxiliaryWindow:false}),
