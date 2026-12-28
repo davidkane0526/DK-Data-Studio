@@ -1,0 +1,36 @@
+name: Published signed paired MCP entry smoke (DKDS .65 and DKTS .186)
+on:
+  push:
+    branches: [proof/paired-mcp-published-entry-65-186]
+permissions:
+  contents: read
+jobs:
+  installed-entry:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-mcp-published-entry-65-186' && contains(github.event.head_commit.message, '[paired-published-entry]')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - product: DKDS
+            size: 21596509
+            sha: a56d5c5f12d62102f8e316b319d5864579b063c8f1b034526a4ac6cb10f8708d
+            sigsize: 468
+            sigsha: 96d4375ce56e9ace64d963f3000db1943113f4b7e9905439f143e3142e8fa777
+          - product: DKTS
+            size: 23807042
+            sha: 2d0678eee1969f41e9da11ad79ce277e0ad5367c4a0103dd0d8a3df4903b3279
+            sigsize: 468
+            sigsha: 9a9bef51e8423717e9a238edeaa6c88c980b283466a0ab2fecca8015fee4711d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Ensure Rust stable verifier toolchain
+        shell: pwsh
+        run: rustup toolchain install stable --profile minimal
+      - name: Install exact public signed asset and attest actual unopened settings
+        shell: pwsh
+        run: |
+          ./scripts/prove-tauri-paired-published-entry.ps1 -Product '${{ matrix.product }}' -InstallerSize ${{ matrix.size }} -InstallerSha256 '${{ matrix.sha }}' -SignatureSize ${{ matrix.sigsize }} -SignatureSha256 '${{ matrix.sigsha }}'
