@@ -7,10 +7,10 @@ const src=fs.readFileSync(require.resolve('../src/plugins/connectivity-center/ag
 function peerHarness(nativeCredentials,supported=true,scopedSupported=false,contextSupported=false,runControlSupported=false){
   // Include the actual markup constant used by the lazy mounting path.
   const peerSource=src.slice(src.indexOf('  const peerMarkup='),src.indexOf('  function mcpPresentation('));
-  const mount=vm.runInNewContext(peerSource+'\nmountPeer');
+  const mount=vm.runInNewContext(peerSource+'\nmountPeer',{window:{id:'window'}});
   const elements=new Map(),handlers=new Map(),requests=[],messages=[],lookups=[],copies=[];
   const mcp={supported:scopedSupported,contextSupported,runControlSupported,providerAvailable:true,serving:null,client:null};
-  const fixture={recovery:null,retire:null,archive:null,cancelArchive:null,exclusiveHot:false,failStart:false};
+  const fixture={recovery:null,retire:null,archive:null,cancelArchive:null,exclusiveHot:false,failStart:false,scopeEpoch:1,scopeAvailable:true,failStatus:false};
   let hotInFlight=0;
   const el=id=>{
     const node={id,value:id==='dkaiPeerMcpPort'?'8769':id==='dkaiPeerMcpPurpose'?'status':'',hidden:false,options:[],replaceChildren(...rows){this.value='';this.options=rows;},ownerDocument:{createElement:()=>({})},setAttribute(){}};
@@ -28,8 +28,9 @@ function peerHarness(nativeCredentials,supported=true,scopedSupported=false,cont
       },
       on:(node,event,fn)=>{assert(node);handlers.set(node.id+event,fn);}
     },setText:(id,s)=>{messages.push(s);const e=elements.get(id);if(e)e.textContent=s;},runHot:async f=>{if(fixture.exclusiveHot&&hotInFlight)throw Error('queued behind verification');hotInFlight++;try{return await f();}finally{hotInFlight--; }},copyText:async v=>copies.push(v),
-    connectivity:{mcp:{nativeCredentials,pairedPeer:async request=>{
+    connectivity:{agent:{captureProjectScope:()=>{if(!fixture.scopeAvailable)return null;const epoch=fixture.scopeEpoch;return ()=>fixture.scopeEpoch===epoch&&fixture.scopeAvailable;}},mcp:{nativeCredentials,pairedPeer:async request=>{
       requests.push(JSON.parse(JSON.stringify(request)));
+      if(request.action==='mcp_status'&&fixture.failStatus)throw Error('status unavailable');
       if(request.action.startsWith('mcp_')){
         if(request.action==='mcp_run_recovery'){if(fixture.recovery instanceof Error)throw fixture.recovery;return fixture.recovery;}
         if(request.action==='mcp_run_retire_unclaimed'){if(fixture.retire instanceof Error)throw fixture.retire;return typeof fixture.retire==='function'?fixture.retire():fixture.retire;}
@@ -359,7 +360,7 @@ test('native refusal, malformed response and stale diagnostic never re-enable or
  h.fixture.recovery=unclaimed();await h.click('McpRecovery');
  selectPurpose(h,'status');selectPurpose(h,'selected-routine');
  await h.click('McpRetireUnclaimed');assert.equal(h.element('#dkaiPeerMcpRetireUnclaimed').hidden,true);
- h.fixture.recovery=unclaimed();await h.click('McpRecovery');await h.refresh();
+ h.fixture.recovery=unclaimed();await h.click('McpRecovery');await h.click('Refresh');
  assert.equal(h.element('#dkaiPeerMcpRetireUnclaimed').hidden,true);
 });
 test('delayed diagnostic and delayed retirement results are discarded after scope invalidation',async()=>{
@@ -504,4 +505,35 @@ test('native ready followed by failed diagnostic refresh reports completed recov
  await h.click('McpRecoverArchive');
  assert.equal(h.element('#dkaiPeerMcpRecoveryState').textContent,'恢复已结束，诊断暂不可用');
  assert.equal(archiveButton(h).hidden,true);assert.equal(cancelArchiveButton(h).hidden,true);
+});
+
+test('stable ordinary connectivity refresh preserves exact diagnosis without a new read-only scan',async()=>{
+ const h=archiveRecoveryHost();await h.refresh();selectPurpose(h,'selected-routine');
+ h.fixture.recovery=archiveDiagnosis();await h.click('McpRecovery');
+ const before=h.requests.length,text=h.element('#dkaiPeerMcpRecoveryState').textContent;
+ assert.equal(archiveButton(h).hidden,false);
+ for(let i=0;i<3;i++)await h.refresh();
+ assert.deepEqual(h.requests.slice(before),Array.from({length:3},()=>[{action:'status'},{action:'mcp_status'}]).flat());
+ assert.equal(archiveButton(h).hidden,false);assert.equal(archiveButton(h).disabled,false);
+ assert.equal(h.element('#dkaiPeerMcpRecoveryState').textContent,text);
+});
+test('passive state changes and real project generation event invalidate old diagnosis; no stale operation',async()=>{
+ for(const change of [
+  h=>{h.mcp.runControlVerifiedArchiveRecoverySupported=false;},h=>{h.mcp.runControlRecoverySupported=false;},
+  h=>{h.mcp.serving={peer:'peer',address:'192.168.0.2:8769',purpose:'status'};},
+  h=>{h.mcp.runControlProviderAvailable=false;},h=>{h.fixture.failStatus=true;},
+  h=>{h.fixture.scopeEpoch++;},
+ ]){
+  const h=archiveRecoveryHost();await h.refresh();selectPurpose(h,'selected-routine');h.fixture.recovery=archiveDiagnosis();await h.click('McpRecovery');
+  change(h);await h.refresh();assert.equal(archiveButton(h).hidden,true);await h.click('McpRecoverArchive');
+  assert(!h.requests.some(x=>x.action==='mcp_run_recover_archive'));
+ }
+ const h=archiveRecoveryHost();await h.refresh();selectPurpose(h,'selected-routine');
+ h.fixture.recovery=archiveDiagnosis();await h.click('McpRecovery');
+ h.handlers.get('windowdkds:project-changed')(); // same mount event does not clear
+ assert.equal(archiveButton(h).hidden,false);
+ h.fixture.scopeEpoch++;h.handlers.get('windowdkds:project-changed')();
+ assert.equal(archiveButton(h).hidden,true);
+ await h.click('McpRecoverArchive');assert(!h.requests.some(x=>x.action==='mcp_run_recover_archive'));
+ h.fixture.scopeAvailable=false;await h.click('McpRecovery');assert.equal(archiveButton(h).hidden,true);
 });

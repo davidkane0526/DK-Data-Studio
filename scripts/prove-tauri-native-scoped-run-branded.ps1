@@ -212,7 +212,7 @@ function Button($app,[string]$name,[bool]$enabled=$true,[int]$seconds=30){
    if([ScopedScopeUi]::Own($h,[uint32]$app.Process.Id)){
      $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
      $all=@($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition))
-     $rows=@($all|Where-Object{$_.Current.Name -in @('配对','开放选定流程 MCP','连接选定流程 MCP','复制 MCP 配置','停止开放 MCP','关闭') }|ForEach-Object{[pscustomobject]@{name=$_.Current.Name;enabled=$_.Current.IsEnabled;offscreen=$_.Current.IsOffscreen;type=$_.Current.ControlType.ProgrammaticName}})
+     $rows=@($all|Where-Object{$_.Current.Name -in @('配对','开放选定流程 MCP','连接选定流程 MCP','复制 MCP 配置','停止开放 MCP','关闭','恢复诊断','核实原档案并结束恢复','取消核实') }|ForEach-Object{[pscustomobject]@{name=$_.Current.Name;enabled=$_.Current.IsEnabled;offscreen=$_.Current.IsOffscreen;type=$_.Current.ControlType.ProgrammaticName}})
      Write-Host ('DKDS_PAIRED_PROOF UIA inventory '+$app.Role+' count='+$all.Count+' fixedControls='+($rows|ConvertTo-Json -AsArray -Compress))
    }
  }catch{}

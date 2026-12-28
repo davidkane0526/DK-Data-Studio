@@ -77,14 +77,14 @@
     if(!connectivity.mcp.nativeCredentials||typeof invoke!=='function')return async()=>{};
     const get=id=>$('#dkaiPeer'+id);
     let panel=null,state={},mcpState={},pending=false,unsupported=false,mcpUnsupported=false,mcpPoll=null,mcpEpoch=0,mcpPurposeKey=null;
-    let recoveryShown=false,recoveryEpoch=0,recoveryCanRetire=false,recoveryCanRecoverArchive=false,archiveJob=null;
+    let recoveryShown=false,recoveryEpoch=0,recoveryCanRetire=false,recoveryCanRecoverArchive=false,archiveJob=null,recoveryScope=null;
     function watchScopedMcp(){
       if(mcpPoll!==null||!panel?.isConnected||!(mcpState.serving||mcpState.client))return;
       mcpPoll=setTimeout(async()=>{
         mcpPoll=null;
         const overlay=panel.closest?.('.dksvc-overlay');
         if(!panel.isConnected||!overlay||overlay.classList.contains('hidden'))return;
-        if(!pending){await refreshScopedMcp();mcpPaint();}
+        if(!pending){await refreshScopedMcp(true);mcpPaint();}
         watchScopedMcp();
       },1500);
     }
@@ -103,14 +103,31 @@
       return mcpState.contextSupported===true&&value==='current-test'?'current-test':'status';
     }
     function recoveryAvailable(){
-      return mcpState.supported===true&&mcpState.runControlSupported===true&&mcpState.runControlProduct===true&&
+      return state.supported===true&&mcpState.supported===true&&mcpState.runControlSupported===true&&mcpState.runControlProduct===true&&
         mcpState.runControlRecoverySupported===true&&selectedPurpose()==='selected-routine';
     }
+    // Exact renderer project/tab activation witness. Remounting the same tab
+    // also invalidates an older diagnosis (the closure captures its generation).
+    function captureRecoveryScope(){
+      try{const scope=connectivity.agent?.captureProjectScope?.();return typeof scope==='function'?scope:null;}
+      catch{return null;}
+    }
+    function scopeCurrent(){
+      try{return typeof recoveryScope==='function'&&recoveryScope()===true;}catch{return false;}
+    }
+    function recoveryAuthorityUnchanged(next){
+      const keys=['supported','providerAvailable','runControlSupported','runControlProduct','runControlProviderAvailable',
+        'runControlRecoverySupported','runControlRetireUnclaimedSupported','runControlVerifiedArchiveRecoverySupported'];
+      const before=mcpState.client,after=next.client;
+      const sameClient=(!before&&!after)||(!!before&&!!after&&['peer','purpose','target','address'].every(key=>before[key]===after[key]));
+      return state.supported===true&&scopeCurrent()&&!mcpState.serving&&!next.serving&&sameClient&&
+        keys.every(key=>mcpState[key]===next[key]);
+    }
     function retireAvailable(){
-      return recoveryAvailable()&&mcpState.runControlRetireUnclaimedSupported===true&&recoveryCanRetire&&!mcpState.serving;
+      return scopeCurrent()&&recoveryAvailable()&&mcpState.runControlRetireUnclaimedSupported===true&&recoveryCanRetire&&!mcpState.serving;
     }
     function archiveRecoverySupported(){
-      return recoveryAvailable()&&mcpState.runControlVerifiedArchiveRecoverySupported===true&&!mcpState.serving;
+      return scopeCurrent()&&recoveryAvailable()&&mcpState.runControlVerifiedArchiveRecoverySupported===true&&!mcpState.serving;
     }
     function archiveRecoveryAvailable(){
       return archiveRecoverySupported()&&recoveryCanRecoverArchive;
@@ -119,16 +136,17 @@
       return archiveJob===job&&job.epoch===recoveryEpoch&&archiveRecoverySupported()&&panel?.isConnected!==false;
     }
     function clearRecovery(){
-      recoveryEpoch++;recoveryCanRetire=false;recoveryCanRecoverArchive=false;
+      recoveryEpoch++;recoveryCanRetire=false;recoveryCanRecoverArchive=false;recoveryScope=null;
       if(recoveryShown)setText('#dkaiPeerMcpRecoveryState','');
     }
     function presentRecovery(result,epoch){
-      if(epoch!==recoveryEpoch||!recoveryAvailable()||panel?.isConnected===false)return;
+      if(epoch!==recoveryEpoch||!recoveryAvailable()||(recoveryScope&&!scopeCurrent())||panel?.isConnected===false)return;
       const view=runRecoveryPresentation(result);
       recoveryCanRetire=view.canRetire;recoveryCanRecoverArchive=view.canRecoverArchive;
       setText('#dkaiPeerMcpRecoveryState',view.text);
     }
     function paintRecovery(){
+      if(recoveryScope&&!scopeCurrent())clearRecovery();
       const show=recoveryAvailable();
       get('McpRecoveryRow').classList.toggle('hidden',!show);
       get('McpRecovery').disabled=pending||!show;
@@ -189,16 +207,19 @@
         setText('#dkaiPeerMcpRemote',mcpState.client?'对方：'+purposeLabel(mcpState.client)+' · '+mcpState.client.target+' · '+short(mcpState.client.peer):'');
       }
     }
-    async function refreshScopedMcp(){
+    async function refreshScopedMcp(passive=false){
       if(mcpUnsupported)return;
-      clearRecovery();
+      if(!passive)clearRecovery();
       const epoch=++mcpEpoch;
       try{
         const result=await invoke({action:'mcp_status'});
         if(epoch!==mcpEpoch)return;
-        clearRecovery();
         if(result?.supported===false)mcpUnsupported=true;
-        mcpState=result?.supported===true?result:{};
+        const next=result?.supported===true?result:{};
+        // The ordinary ten-second connectivity poll must not erase a still
+        // current local diagnostic. Capability, mount or listener changes do.
+        if(!passive||!recoveryAuthorityUnchanged(next))clearRecovery();
+        mcpState=next;
       }catch{if(epoch===mcpEpoch){clearRecovery();mcpState={};}}
       watchScopedMcp();
     }
@@ -266,7 +287,7 @@
     }
     async function runRecovery(){
       if(pending||!recoveryAvailable())return;
-      clearRecovery();const epoch=recoveryEpoch;
+      clearRecovery();recoveryScope=captureRecoveryScope();const epoch=recoveryEpoch;
       pending=true;paint();setText('#dkaiPeerMcpRecoveryState','正在诊断…');
       try{
         // Exact read-only local command. No pairing scan, generic MCP status
@@ -280,12 +301,12 @@
       // The displayed diagnosis is advisory; the native owner independently
       // verifies the exact current reservation and obtains one-time consent.
       if(event?.isTrusted!==true||pending||!retireAvailable()||panel?.isConnected===false)return;
-      clearRecovery();const epoch=recoveryEpoch;
+      const scope=recoveryScope;clearRecovery();recoveryScope=scope;const epoch=recoveryEpoch;
       pending=true;paint();setText('#dkaiPeerMcpRecoveryState','正在处理…');
       let retired=false;
       try{
         const result=await runHot(()=>invoke({action:'mcp_run_retire_unclaimed'}));
-        if(epoch!==recoveryEpoch||!recoveryAvailable()||panel?.isConnected===false)return;
+        if(epoch!==recoveryEpoch||!recoveryAvailable()||!scopeCurrent()||panel?.isConnected===false)return;
         if(!runRecoveryPresentation(result).ready)throw Error();
         retired=true;
         // Only a fresh local diagnosis can describe the post-retirement state.
@@ -297,7 +318,7 @@
     }
     async function recoverArchive(event){
       if(event?.isTrusted!==true||pending||!archiveRecoveryAvailable()||panel?.isConnected===false)return;
-      clearRecovery();
+      const scope=recoveryScope;clearRecovery();recoveryScope=scope;
       const job=archiveJob={epoch:recoveryEpoch,verifying:true,cancelRequested:false,cancelTask:null,cancelled:false};
       pending=true;paint();setText('#dkaiPeerMcpRecoveryState','正在核实原档案…');
       let recovered=false;
@@ -338,9 +359,9 @@
       })();
       await job.cancelTask;
     }
-    async function run(action){
+    async function run(action,passive=false){
       if(pending)return;
-      clearRecovery();pending=true;paint();
+      if(!passive)clearRecovery();pending=true;paint();
       try{
         await runHot(async()=>{
           const selected=(id,rows)=>get(id).value===''?null:rows?.[Number(get(id).value)];
@@ -364,11 +385,11 @@
             setText('#dkaiPeerState','对方 DKTS '+next.version.join('.')+' · '+(next.connected?'已连接':'未连接'));
           }else{
             update(next);
-            await refreshScopedMcp();
+            await refreshScopedMcp(passive);
           }
         });
       }catch{
-        panel.classList.remove('hidden');
+        clearRecovery();panel.classList.remove('hidden');
         setText('#dkaiPeerState','操作未完成。请确认本机 MCP 已启动、配对未被撤销，且两台电脑的局域网接口和端口正确。');
       }finally{pending=false;paint();}
     }
@@ -377,6 +398,7 @@
       ['Device','Interface'].forEach(id=>dom.on(get(id),'change',paint));
       ['Target','McpPort'].forEach(id=>dom.on(get(id),'input',paint));
       dom.on(get('McpPurpose'),'change',()=>{clearRecovery();paint();});
+      if(typeof window!=='undefined')dom.on(window,'dkds:project-changed',()=>{if(recoveryScope&&!scopeCurrent()){clearRecovery();paint();}});
       dom.on(get('McpRecovery'),'click',()=>void runRecovery());
       dom.on(get('McpRetireUnclaimed'),'click',event=>void retireUnclaimed(event));
       dom.on(get('McpRecoverArchive'),'click',event=>void recoverArchive(event));
@@ -385,7 +407,7 @@
     }
     return async()=>{
       if(unsupported||pending)return;
-      if(panel)return run('status');
+      if(panel)return run('status',true);
       pending=true;
       try{
         await runHot(async()=>{

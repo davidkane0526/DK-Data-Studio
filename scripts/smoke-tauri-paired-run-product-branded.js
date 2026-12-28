@@ -38,7 +38,7 @@
  // Read-only diagnostics, no raw values, IDs, project names or capability
  // secrets in CI logs. A missing AI slice is distinguished from lost raw
  // tables, mismatched original owner, invalid metadata and changed digest.
- let lastRestartObservation='',restartOwner='';
+ let lastRestartObservation='',restartOwner='',restartUi='';
  function restartTrace(row){
    if(!resume)return;
    const line=JSON.stringify(row);if(line===lastRestartObservation)return;
@@ -106,7 +106,36 @@
         const purpose=await until('actual recovery purpose UI',()=>{const x=document.getElementById('dkaiPeerMcpPurpose');return x&&[...x.options].some(o=>o.value==='selected-routine')?x:null});
         purpose.value='selected-routine';purpose.dispatchEvent(new Event('change',{bubbles:true}));
         const button=await until('actual local recovery diagnosis button',()=>{const b=document.getElementById('dkaiPeerMcpRecovery');return b&&!b.disabled&&b.getClientRects().length?b:null});
+        // The harness clicks the actual trusted UI. Observe only fixed
+        // controls and safe booleans to distinguish click delivery, native
+        // diagnosis, DOM presentation, and UIA visibility. No synthetic
+        // action, no mutation of the product's actual diagnosis or consent.
+        let diagnosisClicks=0,verifyClicks=0,everEligible=false,everMatched=false;
+        const afterTrustedClick=event=>{
+         if(event.isTrusted!==true)return;
+         const target=event.target?.closest?.('button');
+         if(target?.id==='dkaiPeerMcpRecovery')diagnosisClicks++;
+         if(target?.id==='dkaiPeerMcpRecoverArchive')verifyClicks++;
+        };
+        document.addEventListener('click',afterTrustedClick,{capture:true});
+        const readUI=()=>{
+         const recover=document.getElementById('dkaiPeerMcpRecoverArchive');
+         const status=document.getElementById('dkaiPeerMcpRecoveryState')?.textContent||'';
+         const matched=status.includes('当前工程匹配'),eligible=!!recover&&!recover.disabled&&recover.getClientRects().length>0&&!recover.classList.contains('hidden');
+         everMatched||=matched;everEligible||=eligible;
+         const ui={diagnosisClicks,verifyClicks,everMatched,everEligible,diagnosisBusy:button.disabled,
+          selectedRoutine:purpose.value==='selected-routine',status:matched?'matched':status.includes('正在诊断')?'diagnosing':status.includes('暂不可用')?'unavailable':status?'other':'blank',
+          visible:!!recover&&recover.getClientRects().length>0,enabled:!!recover&&!recover.disabled};
+         restartUi=JSON.stringify(ui);return ui;
+        };
         button.scrollIntoView({block:'center'});await probe('peer-brand-recovery-ui-ready');
+        stage='actual-first-recovery-ui-controls';
+        try{await until('actual first trusted diagnostic and verified archive controls',()=>{readUI();return diagnosisClicks===1&&verifyClicks===1&&everEligible},25000);}
+        catch(error){
+         readUI();const row=await cmd({action:'mcp_run_recovery'}).catch(()=>null),scope=await cmd({action:'mcp_status'}).catch(()=>null);
+         restartOwner=JSON.stringify({state:row?.state,stage:row?.stage,currentProjectMatch:row?.currentProjectMatch===true,archiveRecoveryEligible:row?.archiveRecoveryEligible===true,verifiedArchiveRecoverySupported:scope?.runControlVerifiedArchiveRecoverySupported===true,serving:!!scope?.serving});
+         throw error;
+        }finally{document.removeEventListener('click',afterTrustedClick,{capture:true});}
         stage='actual-local-native-original-archive-recovery';
         await until('actual confirmed local recovery',async()=>{
           const row=await cmd({action:'mcp_run_recovery'});return row.state==='ready'&&row.counts.pending===0;
@@ -284,5 +313,5 @@
     }
     await until('native client detached',()=>probe('peer-scope-idle'),30000);
     await invoke('top_fixture_report',{passed:true,message:'PASS native paired branded receiver: explicit independent purposes'});
- }catch(error){const diagnostic=resume?'\nBRANDED_PRODUCT_TRACE archive-restart-owner '+restartOwner+'\nBRANDED_PRODUCT_TRACE archive-restart-observation '+lastRestartObservation:'';await invoke('top_fixture_report',{passed:false,message:'FAIL actual branded paired '+(provider?'provider':'receiver')+' stage='+stage+': '+String(error?.message||error).slice(0,180)+diagnostic});}
+ }catch(error){const diagnostic=resume?'\nBRANDED_PRODUCT_TRACE archive-restart-owner '+restartOwner+'\nBRANDED_PRODUCT_TRACE archive-restart-observation '+lastRestartObservation+'\nBRANDED_PRODUCT_TRACE archive-restart-controls '+restartUi:'';await invoke('top_fixture_report',{passed:false,message:'FAIL actual branded paired '+(provider?'provider':'receiver')+' stage='+stage+': '+String(error?.message||error).slice(0,180)+diagnostic});}
 })();
