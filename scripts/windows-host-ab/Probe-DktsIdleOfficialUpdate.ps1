@@ -178,12 +178,18 @@ try{
  [PairedProductDialogProof]::Click([uint32]$ownPid,'更新 DKTS 插件',$modal,$r.Left,$r.Top,$r.Width,$r.Height)
  $seen=@();$end=[DateTime]::UtcNow.AddSeconds(90)
  do{
-   try{$seen=@((Trace $trace) -split '?
-'|Where-Object{$_ -match '^official-hot-(?:staged|deferred-[a-z-]+|reason-[a-z-]+|restart-requested|applying|applied|native-[a-z-]+)	'})}catch [IO.IOException]{}
+   try{$seen=@((Trace $trace) -split '\r?\n'|Where-Object{$_ -match '^official-hot-(?:staged|deferred-[a-z-]+|reason-[a-z-]+|restart-requested|applying|applied|native-[a-z-]+)\t'})}catch [IO.IOException]{}
    if(@($seen|Where-Object {$_ -match '^official-hot-reason-unknown-resource-scope	'}).Count -and @($seen|Where-Object{$_ -match '^official-hot-restart-requested	'}).Count){break}
    Start-Sleep -Milliseconds 200
  }while([DateTime]::UtcNow -lt $end)
  $seen|Write-Host
+ $all=@((Trace $trace) -split '\r?\n'|Where-Object{$_ -match '^[a-z0-9-]+\t[0-9]+\t[0-9]+$'}|ForEach-Object {($_ -split '\t')[0]})
+ Write-Host ('SIGNED HOT TRACE STAGES: '+($all -join ','))
+ $child.Refresh();Write-Host ('OLD SIGNED PROCESS EXITED: '+$child.HasExited)
+ if(!$child.HasExited){
+   $relevant=@(Rows $child|Where-Object {$_.Current.Name -match '插件更新|安装更新|热更新|重启|更新失败|等待|0\.8\.285'}|ForEach-Object{$_.Current.Name}|Select-Object -Unique)
+   Write-Host ('HOT STATUS UI WITNESS: '+($relevant|ConvertTo-Json -AsArray -Compress))
+ }
  $unknown=@($seen|Where-Object {$_ -match '^official-hot-reason-unknown-resource-scope	'}).Count -gt 0
  $restart=@($seen|Where-Object {$_ -match '^official-hot-restart-requested	'}).Count -gt 0
  $applied=@($seen|Where-Object {$_ -match '^official-hot-applied	'}).Count -gt 0
