@@ -151,9 +151,13 @@ impl ProductRunSource{
     }
     pub(crate) async fn current(&self)->bool{
         let (live,retiring)={let s=self.state.lock().await;(s.live.clone(),s.retiring||s.finished)};
-        if retiring||!self.document_current()||!live.as_ref().is_none_or(|f|f()){return false}
-        if !self.owner.current_tracked(Some(self.activity.clone())).await||!self.document_current(){return false}
-        let s=self.state.lock().await;!s.retiring&&!s.finished&&live.as_ref().is_none_or(|f|f())
+        if retiring{proof_trace("owner-retiring");return false}
+        if !self.document_current(){proof_trace("owner-document-not-current");return false}
+        if !live.as_ref().is_none_or(|f|f()){proof_trace("owner-purpose-not-live");return false}
+        if !self.owner.current_tracked(Some(self.activity.clone())).await{proof_trace("owner-com-scope-not-current");return false}
+        if !self.document_current(){proof_trace("owner-document-after-com-not-current");return false}
+        let s=self.state.lock().await;let ok=!s.retiring&&!s.finished&&live.as_ref().is_none_or(|f|f());
+        if !ok{proof_trace("owner-final-not-current");}ok
     }
     fn signal(&self,kind:&str,session:&str)->Result<()>{
         if !self.owner.run_product_document_current(){return fail()}
@@ -181,12 +185,12 @@ impl ProductRunSource{
             let seen={
                 let mut s=self.state.lock().await;
                 let slot=s.waiting.get_mut(&ticket.ticket).ok_or_else(reject)?;
-                if let Some((ok,value))=slot.value.take(){s.waiting.remove(&ticket.ticket);if opening{proof_trace(if ok{"open-completion-ok"}else{"open-completion-refused"});}return if ok{Ok(value)}else{fail()}}
+                if let Some((ok,value))=slot.value.take(){s.waiting.remove(&ticket.ticket);if opening{proof_trace(if ok{"open-completion-ok"}else{"open-completion-refused"});}else{proof_trace(if ok{"controller-completion-ok"}else{"controller-completion-refused"});}return if ok{Ok(value)}else{fail()}}
                 s.open_seen
             };
             // Bound a missing WebView handshake or an individual RPC, never
             // a local explicit consent dialog/physical test duration.
-            if (!opening||!seen)&&Instant::now()>=until{if opening{proof_trace("pending-open-timeout-no-mailbox");}return Err(io::Error::new(io::ErrorKind::TimedOut,"Paired mailbox unavailable").into())}
+            if (!opening||!seen)&&Instant::now()>=until{if opening{proof_trace("pending-open-timeout-no-mailbox");}else{proof_trace("controller-mailbox-timeout");}return Err(io::Error::new(io::ErrorKind::TimedOut,"Paired mailbox unavailable").into())}
             if opening&&!self.current().await{proof_trace("pending-open-owner-or-lease-changed");return fail()}
             tokio::select!{_=notice=>{},_=tokio::time::sleep(Duration::from_millis(50))=>{}};
         }
@@ -221,7 +225,8 @@ impl ProductRunSource{
         let (receipt,ticket)={
             let mut s=self.state.lock().await;
             if s.retiring||s.finished||!s.live.as_ref().is_some_and(|f|f()){return fail()}
-            let (value,_)=s.actor.action(action,&payload)?;
+            let (value,_)=s.actor.action(action,&payload).map_err(|e|{proof_trace("controller-actor-dispatch-refused");e})?;
+            proof_trace(if value["packet"].is_null(){"controller-actor-replay"}else{"controller-actor-issued"});
             let receipt=value["receipt"].clone();
             let ticket=if value["packet"].is_null(){None}else{Self::queue(&mut s,value["packet"].clone(),true)?};
             (receipt,ticket)
@@ -232,8 +237,8 @@ impl ProductRunSource{
             // Read the native ledger after its durably accepted callbacks.
             let status=if action=="controllerStart"{json!({"startRequestId":payload["requestId"]})}else{json!({"runToken":payload["runToken"]})};
             let mut state=self.state.lock().await;
-            let (value,_)=state.actor.action("controllerStatus",&status)?;
-            Ok(value)
+            let (value,_)=state.actor.action("controllerStatus",&status).map_err(|e|{proof_trace("controller-actor-final-status-refused");e})?;
+            proof_trace("controller-actor-final-status-ok");Ok(value)
         }else{Ok(receipt)}
     }
     pub(crate) async fn selected(&self)->Result<Value>{
@@ -255,13 +260,15 @@ impl ProductRunSource{
     }
     pub(crate) async fn status(&self,payload:Value)->Result<Value>{
         if !self.current().await{return fail()}
-        let mut s=self.state.lock().await;let (value,_)=s.actor.action("controllerStatus",&payload)?;Ok(value)
+        let mut s=self.state.lock().await;let (value,_)=s.actor.action("controllerStatus",&payload).map_err(|e|{proof_trace("controller-status-refused");e})?;Ok(value)
     }
     async fn next(&self)->Result<Value>{
         if !self.document_current(){return fail()}
         let mut s=self.state.lock().await;
         if let Some(packet)=s.queue.pop_front(){
-            if packet["kind"]=="open"{proof_trace("actual-renderer-mailbox-open-read");s.open_seen=true;self.notify.notify_waiters();}
+            let stage=match packet["kind"].as_str(){Some("open")=>"actual-renderer-mailbox-open-read",Some("selected")=>"actual-renderer-mailbox-selected-read",Some("start")=>"actual-renderer-mailbox-start-read",Some("stop")=>"actual-renderer-mailbox-stop-read",Some("revoke")=>"actual-renderer-mailbox-revoke-read",_=>"actual-renderer-mailbox-invalid-read"};
+            proof_trace(stage);
+            if packet["kind"]=="open"{s.open_seen=true;self.notify.notify_waiters();}
             return Ok(json!({"session":actor::th(s.actor.session()),"packet":packet}))
         }
         Ok(Value::Null)
@@ -269,6 +276,12 @@ impl ProductRunSource{
     async fn renderer_action(&self,action:&str,payload:Value)->Result<Value>{
         if !self.document_current(){return fail()}
         if action=="complete"{proof_trace(if payload["ok"]==true{"renderer-complete-reported-ok"}else{"renderer-complete-reported-refused"});}
+        if action=="record"{
+            let state=match payload["receipt"]["state"].as_str(){Some("reserved")=>"reserved",Some("committed")=>"committed",Some("running")=>"running",Some("stopping")=>"stopping",Some("terminal")=>"terminal",Some("rejected")=>"rejected",Some("uncertain")=>"uncertain",_=>"invalid"};
+            let archive=match payload["receipt"]["archive"].as_str(){Some("pending")=>"pending",Some("archived")=>"archived",Some("not-applicable")=>"none",_=>"invalid"};
+            #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_ROUTE_TRACE renderer-record state={state} archive={archive}");}
+            #[cfg(not(feature="paired-run-product-branded-proof"))] let _=(state,archive);
+        }
         // Approval is a native foreground modal for the exact local prepared
         // routine and already paired peer. No listener exists until it succeeds.
         let mut consent=true;
@@ -313,6 +326,10 @@ impl ProductRunSource{
             s.local_reads.remove(&t);completion=Some((t,ok,value));Ok(json!(true))
         }else{
             let value=s.actor.renderer_action(action,&payload,current);
+            #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){
+                let label=match action{"claimStart"=>"claim-start","claimStop"=>"claim-stop","record"=>"record","complete"=>"complete","approve"=>"approve",_=>"invalid"};
+                println!("BRANDED_ROUTE_TRACE native-actor {label} ok={} current={}",value.is_ok(),current.is_some());
+            }
             if let Ok(ref accepted)=value{
                 if action=="approve"{
                     s.lease_token=Some(valid_token(&accepted["leaseToken"]).ok_or_else(reject)?.to_owned());
@@ -330,7 +347,7 @@ impl ProductRunSource{
             }
             value
         };
-        if let Some(packet)=s.actor.take_pending_revoke(){Self::queue(&mut s,packet,false)?;s.retiring=true;}
+        if let Some(packet)=s.actor.take_pending_revoke(){proof_trace("native-actor-enqueued-revoke");Self::queue(&mut s,packet,false)?;s.retiring=true;}
         // Do not retire actor callbacks when the Rust command merely returns.
         // The actual WebView2 Promise resolves before the fixed delivered ACK.
         s.delivery=Some(Delivery{token:delivery_token.clone(),complete:completion});
@@ -342,7 +359,7 @@ impl ProductRunSource{
         let token=valid_token(&payload["deliveryToken"]).ok_or_else(reject)?;
         let mut s=self.state.lock().await;
         if !s.delivery.as_ref().is_some_and(|d|d.token==token){return fail()}
-        s.actor.after_delivery()?;
+        s.actor.after_delivery().map_err(|e|{proof_trace("native-delivery-retire-refused");e})?;
         let delivery=s.delivery.take().ok_or_else(reject)?;
         if let Some((ticket,ok,value))=delivery.complete{
             if let Some(slot)=s.waiting.get_mut(&ticket){slot.value=Some((ok,value));}

@@ -180,6 +180,16 @@ fn synthetic_run_codec_listing_fits_transport(){
 }
 const MAX_STREAMS:usize=4;
 const CHECK:Duration=Duration::from_millis(400);
+// Exact hosted brand proof only. No request arguments, peer/identity,
+// addresses, credentials, data or error text ever enters the trace.
+fn brand_route(stage:&'static str,v:Option<&Value>){
+    #[cfg(feature="paired-run-product-branded-proof")]
+    if crate::lan_project_native::paired_run_branded_fixture_selected(){
+        let id=v.and_then(|x|x["id"].as_u64()).filter(|x|*x<=1000).unwrap_or(0);
+        println!("BRANDED_ROUTE_TRACE {stage} id={id}");
+    }
+    #[cfg(not(feature="paired-run-product-branded-proof"))]let _=(stage,v);
+}
 
 pub(crate) struct PeerPlan {
     scope:Scope,key:Arc<DeviceKey>,identity:Identity,card:Card,revision:u64,fingerprint:[u8;32],
@@ -255,7 +265,7 @@ impl PurposeLease {
     }
 }
 async fn serve_one(tcp:TcpStream,addr:SocketAddrV4,lease:PurposeLease,data:Data)->Result<()>{
-    if !lease.live()||!lease.provider_socket(&tcp,addr)||!data.current().await||!lease.live(){return Err(reject().into())}
+    if !lease.live()||!lease.provider_socket(&tcp,addr)||!data.current().await||!lease.live(){brand_route("provider-initial-current-refused",None);return Err(reject().into())}
     let end=Instant::now()+DEADLINE;
     let mut stream=timeout_at(end,TlsAcceptor::from(lease.plan.tls_server(lease.purpose)?).accept(tcp)).await??;
     let current=|s:&tokio_rustls::server::TlsStream<TcpStream>|{
@@ -265,14 +275,20 @@ async fn serve_one(tcp:TcpStream,addr:SocketAddrV4,lease:PurposeLease,data:Data)
     let raw=read_frame(&mut stream,end).await?;
     if !current(&stream){return Err(reject().into())}
     let v=lease.purpose.decode(&raw)?;
-    if !data.current().await||!current(&stream){return Err(reject().into())}
-    let r=timeout_at(end,data.response(&v,&lease)).await??;
-    if !data.current().await||!current(&stream){return Err(reject().into())}
+    brand_route("provider-request",Some(&v));
+    if !data.current().await||!current(&stream){brand_route("provider-before-dispatch-current-refused",Some(&v));return Err(reject().into())}
+    let r=match timeout_at(end,data.response(&v,&lease)).await{
+        Ok(Ok(r))=>r,Ok(Err(e))=>{brand_route("provider-response-refused",Some(&v));return Err(e)},
+        Err(e)=>{brand_route("provider-response-timeout",Some(&v));return Err(e.into())}
+    };
+    if !data.current().await||!current(&stream){brand_route("provider-after-dispatch-current-refused",Some(&v));return Err(reject().into())}
+    brand_route("provider-response-ready",Some(&v));
     let bytes=serde_json::to_vec(&r)?;
     // Explicit revocation wins over an outstanding write. A frame already
     // delivered while authorized cannot be recalled; no new frame should
     // start or continue if cancellation is already observable here.
-    tokio::select!{biased;_=lease.cancelled()=>Err(reject().into()),sent=write_frame(&mut stream,end,&bytes)=>sent}
+    let result=tokio::select!{biased;_=lease.cancelled()=>Err(reject().into()),sent=write_frame(&mut stream,end,&bytes)=>sent};
+    brand_route(if result.is_ok(){"provider-reply-sent"}else{"provider-reply-not-sent"},Some(&v));result
 }
 
 pub(crate) struct Provider{
@@ -307,11 +323,11 @@ impl Provider{
             let mut streams=JoinSet::new();let slots=Arc::new(Semaphore::new(MAX_STREAMS));
             let mut tick=tokio::time::interval(data.check_interval());tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                if !l.live()||!data.immediate(){break}
+                if !l.live()||!data.immediate(){brand_route("provider-monitor-immediate-refused",None);break}
                 tokio::select! {
                     biased;
-                    _=l.cancelled()=>break,
-                    _=tick.tick()=>{if !data.current().await||!l.live(){break}},
+                    _=l.cancelled()=>{brand_route("provider-monitor-cancelled",None);break},
+                    _=tick.tick()=>{if !data.current().await||!l.live(){brand_route("provider-monitor-owner-refused",None);break}},
                     next=listener.accept()=>{let Ok((tcp,remote))=next else{break};if !l.plan.scope.admits(addr,remote){continue}
                         let Ok(slot)=slots.clone().try_acquire_owned()else{continue};
                         let lease=l.clone();let data=data.clone();
@@ -332,7 +348,8 @@ impl Provider{
 impl Drop for Provider{fn drop(&mut self){self.lease.invalidate();self.task.take();}}
 
 async fn request(lease:&PurposeLease,addr:SocketAddrV4,v:&Value)->Result<Value>{
-    if !lease.live()||!lease.plan.route_valid(addr.port(),Some(addr)){return Err(reject().into())}
+    brand_route("receiver-native-request",Some(v));
+    if !lease.live()||!lease.plan.route_valid(addr.port(),Some(addr)){brand_route("receiver-route-not-live",Some(v));return Err(reject().into())}
     let end=Instant::now()+DEADLINE;
     let socket=TcpSocket::new_v4()?;socket.bind(SocketAddrV4::new(lease.plan.scope.ip(),0).into())?;
     let tcp=timeout_at(end,socket.connect(addr.into())).await??;
@@ -342,9 +359,11 @@ async fn request(lease:&PurposeLease,addr:SocketAddrV4,v:&Value)->Result<Value>{
         let(t,c)=s.get_ref();lease.live()&&lease.client_socket(t,addr)&&c.alpn_protocol()==Some(lease.purpose.alpn())&&peer_cert(c.peer_certificates(),lease.plan.card.public_key)};
     if !current(&stream){return Err(reject().into())}
     write_frame(&mut stream,end,&serde_json::to_vec(v)?).await?;
-    let r=lease.purpose.decode(&read_frame(&mut stream,end).await?)?;
-    if !current(&stream){return Err(reject().into())}
-    lease.purpose.validate(v,&r)?;Ok(r)
+    let raw=read_frame(&mut stream,end).await.map_err(|e|{brand_route("receiver-read-failed",Some(v));e})?;
+    let r=lease.purpose.decode(&raw).map_err(|e|{brand_route("receiver-decode-failed",Some(v));e})?;
+    if !current(&stream){brand_route("receiver-after-frame-not-current",Some(v));return Err(reject().into())}
+    lease.purpose.validate(v,&r).map_err(|e|{brand_route("receiver-validation-refused",Some(v));e})?;
+    brand_route("receiver-validated-reply",Some(v));Ok(r)
 }
 pub(crate) struct Receiver{
     target:SocketAddrV4,addr:SocketAddr,token:Arc<str>,lease:PurposeLease,task:Option<JoinHandle<()>>,

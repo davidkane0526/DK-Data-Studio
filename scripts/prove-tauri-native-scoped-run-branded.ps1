@@ -383,7 +383,23 @@ try {
   $headers=@{'x-dkds-token'=$config.headers.'x-dkds-token';'mcp-protocol-version'='2025-06-18';Accept='application/json, text/event-stream'}
   function Rpc($id,[string]$method,$params){
    $body=@{jsonrpc='2.0';id=$id;method=$method;params=$params}|ConvertTo-Json -Compress -Depth 6
-   Invoke-RestMethod -NoProxy -TimeoutSec 30 -Method Post -Uri $config.url -Headers $headers -ContentType 'application/json' -Body $body
+   $operation=if($method -ceq 'tools/call'){$params.name}else{$method}
+   # Only the fixed fixture operation and numeric ID, never request params,
+   # headers, tokens, raw tables, path, or user/instrument identity.
+   Write-Host ("BRANDED_RPC_BEGIN id="+$id+" operation="+$operation)
+   try{
+    $reply=Invoke-RestMethod -NoProxy -TimeoutSec 30 -Method Post -Uri $config.url -Headers $headers -ContentType 'application/json' -Body $body
+    $row=$reply.result.structuredContent
+    if($reply.error){Write-Host ("BRANDED_RPC_END id="+$id+" refused="+$reply.error.code)}
+    elseif($row -and $row.state){Write-Host ("BRANDED_RPC_END id="+$id+" state="+$row.state+" shutdown="+$row.shutdown+" archive="+$row.archive+" rows="+$row.rows)}
+    elseif($row -and $null -ne $row.canStart){Write-Host ("BRANDED_RPC_END id="+$id+" ready="+$row.canStart+" blocker="+$row.blocker)}
+    else{Write-Host ("BRANDED_RPC_END id="+$id+" ok")}
+    return $reply
+   }catch{
+    $status=if($_.Exception.Response){[int]$_.Exception.Response.StatusCode}else{0}
+    Write-Host ("BRANDED_RPC_ERROR id="+$id+" operation="+$operation+" http="+$status)
+    throw
+   }
   }
   $init=Rpc 1 'initialize' @{protocolVersion='2025-06-18';capabilities=@{};clientInfo=@{name='Synthetic routine fixture';version='1'}}
   if(!$init.result.capabilities.tools -or $init.result.capabilities.resources){throw 'MCP negotiation escaped its approved tool purpose'}
@@ -507,7 +523,7 @@ try {
   Write-Host ('BRANDED_PRODUCT_SUMMARY '+($local|ConvertTo-Json -Compress))
   Write-Host 'PAIRED BRANDED PRODUCT PASS: actual temporary signed DKTS selector, actual independent identity and purpose consent, stable owned run and replay, native loopback finite KXCI, original project durable archive and both ports closed.'
 }catch{
- foreach($app in @($provider,$receiver)){if($app){foreach($log in @($app.Out,$app.Err)){if(Test-Path -LiteralPath $log){foreach($line in (@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -First 12)+@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -Last 40)+@(Get-Content -LiteralPath $log -Tail 30|Where-Object{$_ -notmatch '^RUN_RENDERER_BRIDGE_TRACE '}))){if($line -match '^(FAIL|PASS native paired run-renderer|DKDS_PAIRED_PROOF|RUN_RENDERER_(NATIVE|LOCAL)_SUMMARY|BRANDED_PRODUCT_SUMMARY|BRANDED_PRODUCT_TRACE|RUN_RENDERER_BRIDGE_TRACE|PASS native paired branded)'){$safe=($line -replace '[0-9a-f]{32,}','<redacted>' -replace '[\x00-\x1F]','');Write-Host ($safe.Substring(0,[Math]::Min(240,$safe.Length)))}}}}}}
+ foreach($app in @($provider,$receiver)){if($app){foreach($log in @($app.Out,$app.Err)){if(Test-Path -LiteralPath $log){foreach($line in (@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -First 12)+@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -Last 40)+@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^BRANDED_(PRODUCT|ROUTE)_TRACE '}|Select-Object -Last 120)+@(Get-Content -LiteralPath $log -Tail 30|Where-Object{$_ -notmatch '^RUN_RENDERER_BRIDGE_TRACE |^BRANDED_(PRODUCT|ROUTE)_TRACE '}))){if($line -match '^(FAIL|PASS native paired run-renderer|DKDS_PAIRED_PROOF|RUN_RENDERER_(NATIVE|LOCAL)_SUMMARY|BRANDED_PRODUCT_SUMMARY|BRANDED_PRODUCT_TRACE|BRANDED_ROUTE_TRACE|RUN_RENDERER_BRIDGE_TRACE|PASS native paired branded)'){$safe=($line -replace '[0-9a-f]{32,}','<redacted>' -replace '[\x00-\x1F]','');Write-Host ($safe.Substring(0,[Math]::Min(240,$safe.Length)))}}}}}}
  throw
 }finally{
  Set-Clipboard -Value 'empty synthetic clipboard'
