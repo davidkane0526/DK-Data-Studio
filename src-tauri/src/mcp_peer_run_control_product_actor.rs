@@ -316,6 +316,47 @@ impl ProductActor{
         let packet=self.controller_revoke(&json!({}))?;
         self.pending_revoke=Some(packet);Ok(())
     }
+    // A read-only progress observation never writes the journal, creates a
+    // permission, acknowledges stop or advances terminal/archive state.
+    // Only the exact native bound start in this still-live scope can be read.
+    fn status_receipt(&self,p:&Value)->Result<l::Receipt>{
+        let o=self.obs()?;
+        if exact(p,&["startRequestId"]).is_ok(){b(self.br()?.status_by_start_remote(&o.scope,tok(&p["startRequestId"])?))}
+        else{exact(p,&["runToken"])?;b(self.br()?.status_by_run_remote(&o.scope,tok(&p["runToken"])?))}
+    }
+    pub(crate) fn progress_target(&self,p:&Value)->Result<Option<(String,String)>>{
+        if self.revoked{return fail()}
+        let r=self.status_receipt(p)?;
+        if !matches!(r.stage,l::Stage::Running|l::Stage::Stopping){return Ok(None)}
+        let e=self.entries.get(&r.request).ok_or_else(reject)?;
+        let run=r.run.ok_or_else(reject)?;
+        if e.kind!=Kind::Start||e.run!=Some(run)||e.fingerprint.is_none(){return fail()}
+        Ok(Some((th(r.request),th(run))))
+    }
+    pub(crate) fn observe_progress(&mut self,start:&str,run:&str,value:&Value,current:Option<NativeAttestation>)->Result<()>{
+        if self.revoked||self.attestation!=current||current.is_none(){return Ok(())}
+        let id=tok(&json!(start))?;let token=tok(&json!(run))?;
+        exact(value,&["state","outcome","runToken","rows","points","shutdown","archive","stopPending","stopRequested"])?;
+        let sample:codec::Receipt=serde_json::from_value(value.clone())?;
+        if !sample.checked()||sample.run_token.as_deref()!=Some(run){return fail()}
+        let r=self.br()?.ledger().local_receipt(id).map_err(|_|reject())?;
+        if r.run!=Some(token){return fail()}
+        // Terminal callbacks may win while a read is in flight. Ignore its
+        // stale count, even when it is well-formed and newer than our cache.
+        if !matches!(r.stage,l::Stage::Running|l::Stage::Stopping)||
+            !matches!(sample.state,codec::ReceiptState::Running|codec::ReceiptState::Stopping){return Ok(())}
+        let e=self.entries.get_mut(&id).ok_or_else(reject)?;
+        if e.kind!=Kind::Start||e.run!=Some(token)||e.fingerprint.is_none(){return fail()}
+        let old=e.latest.as_mut().ok_or_else(reject)?;
+        // Both counts are bounded by codec; the planned total is fixed for
+        // this exact saved DC run. Never fabricate/roll back observations.
+        if old.points.is_some()&&sample.points.is_some()&&sample.points!=old.points{return fail()}
+        if old.rows.zip(sample.rows).is_some_and(|(prior,next)|next<prior){return Ok(())}
+        if sample.rows.zip(sample.points.or(old.points)).is_some_and(|(rows,points)|rows>points){return fail()}
+        if let Some(rows)=sample.rows{old.rows=Some(rows)}
+        if old.points.is_none(){old.points=sample.points}
+        Ok(())
+    }
     fn controller_revoke(&mut self,p:&Value)->Result<Value>{
         exact(p,&[])?;if self.revoked||self.revoke_ticket.is_some(){return fail()}
         self.revoked=true;let rev=b(self.bm()?.revoke_local())?;
@@ -378,9 +419,7 @@ impl ProductActor{
             "approve"=>self.approve(p)?,"controllerStart"=>self.controller_start(p)?,"controllerStop"=>self.controller_stop(p)?,
             "claimStart"=>self.claim_start(p)?,"claimStop"=>self.claim_stop(p)?,"record"=>self.record(p)?,"complete"=>self.complete(p)?,
             "controllerStatus"=>{
-                let o=self.obs()?;
-                let r=if exact(p,&["startRequestId"]).is_ok(){b(self.br()?.status_by_start_remote(&o.scope,tok(&p["startRequestId"])?))?}
-                else{exact(p,&["runToken"])?;b(self.br()?.status_by_run_remote(&o.scope,tok(&p["runToken"])?))?};
+                let r=self.status_receipt(p)?;
                 self.output(r)?
             }
             "controllerRevoke"=>self.controller_revoke(p)?,
@@ -467,6 +506,68 @@ mod tests{
     }
     fn record_bound(f:&mut ProductActor,a:NativeAttestation,lease:&str,id:&str,ticket:&Value,run:&str)->Result<Value>{
         f.renderer_action("record",&json!({"session":th(f.session()),"ticket":ticket,"leaseToken":lease,"requestId":id,"receipt":receipt("running",Some(run),Some(0),Some(90),"pending","pending",false,None),"runFingerprint":"55".repeat(32),"archiveFingerprint":null}),Some(a))
+    }
+    #[test]fn exact_bound_progress_updates_both_lookups_without_journal_write(){
+        let(_profile,mut f,a,lease,selection)=open();
+        let(id,ticket,run)=bound(&mut f,a,&lease,&selection);
+        let by_id=json!({"startRequestId":id});let by_run=json!({"runToken":run});
+        assert!(f.progress_target(&by_id).unwrap().is_none());
+        record_bound(&mut f,a,&lease,&id,&ticket,&run).unwrap();
+        assert_eq!(f.progress_target(&by_id).unwrap(),Some((id.clone(),run.clone())));
+        assert_eq!(f.progress_target(&by_run).unwrap(),Some((id.clone(),run.clone())));
+        let journal=f.br().unwrap().journal().events().to_vec();
+        for rows in [1,7,42,89]{
+            let r=receipt("running",Some(&run),Some(rows),Some(90),"pending","pending",false,None);
+            f.observe_progress(&id,&run,&r,Some(a)).unwrap();
+            assert_eq!(f.action("controllerStatus",&by_id).unwrap().0["rows"],rows);
+            assert_eq!(f.action("controllerStatus",&by_run).unwrap().0["rows"],rows);
+        }
+        let stale=receipt("running",Some(&run),Some(2),Some(90),"pending","pending",false,None);
+        f.observe_progress(&id,&run,&stale,Some(a)).unwrap();
+        assert_eq!(f.action("controllerStatus",&by_id).unwrap().0["rows"],89);
+        assert_eq!(f.br().unwrap().journal().events(),journal);
+    }
+    #[test]fn progress_rejects_foreign_or_bad_counts_and_does_not_fake_terminal_or_stop(){
+        let(_profile,mut f,a,lease,selection)=open();
+        let(id,ticket,run)=bound(&mut f,a,&lease,&selection);record_bound(&mut f,a,&lease,&id,&ticket,&run).unwrap();
+        let p=json!({"startRequestId":id});let journal=f.br().unwrap().journal().events().to_vec();
+        let foreign="99".repeat(16);
+        assert!(f.progress_target(&json!({"runToken":foreign})).is_err());
+        let wrong=receipt("running",Some(&foreign),Some(4),Some(90),"pending","pending",false,None);
+        assert!(f.observe_progress(&id,&run,&wrong,Some(a)).is_err());
+        for (rows,points) in [(91,90),(5,89),(9_007_199_254_740_992,90)]{
+            assert!(f.observe_progress(&id,&run,&receipt("running",Some(&run),Some(rows),Some(points),"pending","pending",false,None),Some(a)).is_err());
+        }
+        let mut extra=receipt("running",Some(&run),Some(3),Some(90),"pending","pending",false,None);extra["raw"]=json!([42]);
+        assert!(f.observe_progress(&id,&run,&extra,Some(a)).is_err());
+        let good=receipt("stopping",Some(&run),Some(3),Some(90),"pending","pending",true,None);
+        let mut changed=a;changed.owner=[8;32];
+        f.observe_progress(&id,&run,&good,None).unwrap();f.observe_progress(&id,&run,&good,Some(changed)).unwrap();
+        assert_eq!(f.action("controllerStatus",&p).unwrap().0["rows"],0);
+        f.observe_progress(&id,&run,&good,Some(a)).unwrap();
+        let fake=receipt("terminal",Some(&run),Some(90),Some(90),"confirmed","archived",true,Some("completed"));
+        f.observe_progress(&id,&run,&fake,Some(a)).unwrap();
+        assert_eq!(f.action("controllerStatus",&p).unwrap().0,receipt("running",Some(&run),Some(3),Some(90),"pending","pending",false,None));
+        assert_eq!(f.br().unwrap().journal().events(),journal);assert!(f.br().unwrap().hot_busy());
+    }
+    #[test]fn real_terminal_and_revoke_win_racing_observation(){
+        let(_profile,mut f,a,lease,selection)=open();
+        let(id,ticket,run)=bound(&mut f,a,&lease,&selection);record_bound(&mut f,a,&lease,&id,&ticket,&run).unwrap();
+        let sample=receipt("running",Some(&run),Some(4),Some(90),"pending","pending",false,None);
+        f.observe_progress(&id,&run,&sample,Some(a)).unwrap();
+        let terminal=receipt("terminal",Some(&run),Some(5),Some(90),"commands-sent","pending",false,Some("completed"));
+        let packet=json!({"session":th(f.session()),"ticket":ticket,"leaseToken":lease,"requestId":id,"receipt":terminal,"runFingerprint":"55".repeat(32),"archiveFingerprint":null});
+        f.renderer_action("record",&packet,Some(a)).unwrap();f.after_delivery().unwrap();
+        let p=json!({"runToken":run});
+        assert!(f.progress_target(&p).unwrap().is_none());
+        f.observe_progress(&id,&run,&receipt("running",Some(&run),Some(90),Some(90),"pending","pending",false,None),Some(a)).unwrap();
+        assert_eq!(f.action("controllerStatus",&p).unwrap().0,terminal);
+        let journal=f.br().unwrap().journal().events().to_vec();
+        f.observe_current_attestation(None).unwrap();
+        f.observe_progress(&id,&run,&sample,Some(a)).unwrap();
+        assert!(f.progress_target(&p).is_err());
+        assert!(f.action("controllerStatus",&p).is_err());
+        assert_eq!(&f.br().unwrap().journal().events()[..journal.len()],journal);
     }
     #[test]fn uncertain_known_bound_preserves_exact_revoke_and_stop_ack(){
         let(_profile,mut f,a,lease,selection)=open();let(id,ticket,run)=bound(&mut f,a,&lease,&selection);record_bound(&mut f,a,&lease,&id,&ticket,&run).unwrap();

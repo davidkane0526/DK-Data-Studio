@@ -430,15 +430,26 @@ try {
     }
     if($reply.result -or !$reply.error -or [int]$reply.error.code -ge 0){throw 'Expected scoped refusal without a success result'}
   }
-  function Wait-Terminal([string]$runToken,[string]$outcome,[int]$id){
+  function Wait-Terminal([string]$runToken,[string]$outcome,[int]$id,[int]$priorLiveRows=0){
     $deadline=[DateTime]::UtcNow.AddSeconds(45)
+    $previous=$priorLiveRows;$partialSamples=0
+    if($priorLiveRows -gt 0){$partialSamples=1}
     do{
       $last=Receipt (Tool $id 'dkts_run_status' @{runToken=$runToken})
       if($last.runToken -cne $runToken){throw 'Cross-run status response'}
+      if($outcome -ceq 'completed' -and $last.state -ceq 'running' -and $null -ne $last.rows){
+        if($last.rows -lt $previous -or $last.rows -gt $last.points){throw 'Regressing or invalid native live row observation'}
+        $previous=$last.rows
+        if($last.rows -gt 0 -and $last.rows -lt $last.points){$partialSamples++}
+      }
       if($last.state -ceq 'terminal' -and $last.archive -ceq 'archived'){
         $allowedShutdown=if($outcome -ceq 'completed'){@('commands-sent')}else{@('commands-sent','not-started')}
         if($last.outcome -cne $outcome -or $last.shutdown -cnotin $allowedShutdown -or $null -eq $last.points -or $last.points -le 0 -or $null -eq $last.rows -or $last.rows -lt 0 -or $last.rows -gt $last.points){throw 'Wrong actual renderer terminal receipt'}
         if($outcome -ceq 'completed' -and $last.rows -ne $last.points){throw 'Natural synthetic completion lacks all points'}
+        if($outcome -ceq 'completed'){
+          if($partialSamples -lt 1){throw 'No actual intermediate raw row count before terminal'}
+          Write-Host ('BRANDED_LIVE_ROWS_PROOF '+(@{partialSamples=$partialSamples;lastObservedRows=$previous;terminalRows=$last.rows;plannedPoints=$last.points}|ConvertTo-Json -Compress))
+        }
         return $last
       }
       Start-Sleep -Milliseconds 100
@@ -485,7 +496,9 @@ try {
   $byRequest=Receipt (Tool 12 'dkts_run_status' @{startRequestId=$startId})
   Wait-File $provider.Process (Join-Path $provider.Root 'brand-busy-2-finished') 5
   if($byRequest.runToken -cne $run1){throw 'Busy refusal/rendering stall disturbed the original owner'}
-  $completed=Wait-Terminal $run1 'completed' 13
+  $priorLiveRows=0
+  if($byRequest.state -ceq 'running' -and $byRequest.rows -gt 0 -and $byRequest.rows -lt $byRequest.points){$priorLiveRows=$byRequest.rows}
+  $completed=Wait-Terminal $run1 'completed' 13 $priorLiveRows
   $replay=Receipt (Tool 14 'dkts_start_selected_routine' $startArgs)
   if($replay.runToken -cne $run1 -or $replay.state -cne 'terminal' -or $replay.archive -cne 'archived'){throw 'Archived request replay was not inert'}
   Wait-Ready $selection 15

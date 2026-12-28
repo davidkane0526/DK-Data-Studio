@@ -20,6 +20,8 @@ fn fail<T>()->Result<T>{Err(reject().into())}
 #[path="mcp_peer_run_control_ticket_broker.rs"]mod broker;
 #[path="mcp_peer_run_control_product_actor.rs"]mod actor;
 use actor::{ProductActor,NativeAttestation};
+#[path="mcp_peer_run_product_progress.rs"]mod progress_poll;
+use progress_poll::{ProgressRead,ProgressPoll};
 type Live=Arc<dyn Fn()->bool+Send+Sync>;
 const WAIT:Duration=Duration::from_secs(10);
 const STARTUP_WAIT:Duration=Duration::from_secs(10);
@@ -72,7 +74,7 @@ fn valid_token(v:&Value)->Option<&str>{
 struct Delivery{token:String,complete:Option<(String,bool,Value)>}
 struct State{
     actor:ProductActor,queue:VecDeque<Value>,waiting:BTreeMap<String,WaitEntry>,
-    local_reads:BTreeMap<String,String>,delivery:Option<Delivery>,lease_token:Option<String>,selected:Option<codec::SelectedRoutine>,
+    local_reads:BTreeMap<String,String>,progress:ProgressPoll,delivery:Option<Delivery>,lease_token:Option<String>,selected:Option<codec::SelectedRoutine>,
     live:Option<Live>,retiring:bool,finished:bool,open_seen:bool,confirming:bool,drain_started:bool,
 }
 #[derive(Default)]
@@ -141,7 +143,7 @@ impl ProductRunSource{
         })?;
         trace("profile-manager-ready");
         Ok(Self{app:app.clone(),owner,attestation,state:Arc::new(tokio::sync::Mutex::new(State{
-            actor,queue:VecDeque::new(),waiting:BTreeMap::new(),local_reads:BTreeMap::new(),delivery:None,
+            actor,queue:VecDeque::new(),waiting:BTreeMap::new(),local_reads:BTreeMap::new(),progress:ProgressPoll::default(),delivery:None,
             lease_token:None,selected:None,live:None,retiring:false,finished:false,open_seen:false,confirming:false,drain_started:false,
         })),notify:Arc::new(Notify::new()),activity,identity,prompt})
     }
@@ -170,6 +172,7 @@ impl ProductRunSource{
     fn queue(state:&mut State,packet:Value,wait:bool)->Result<Option<WaitTicket>>{
         let ticket=valid_token(&packet["ticket"]).ok_or_else(reject)?.to_owned();
         Self::prune_waiting(state);
+        if matches!(packet["kind"].as_str(),Some("stop"|"revoke")){state.progress.remove_unsent(&mut state.queue);}
         if state.queue.len()>=8||wait&&state.waiting.len()>=8{return fail()}
         let handle=if wait{
             let live=Arc::new(AtomicBool::new(true));
@@ -260,13 +263,27 @@ impl ProductRunSource{
     }
     pub(crate) async fn status(&self,payload:Value)->Result<Value>{
         if !self.current().await{return fail()}
-        let mut s=self.state.lock().await;let (value,_)=s.actor.action("controllerStatus",&payload).map_err(|e|{proof_trace("controller-status-refused");e})?;Ok(value)
+        let mut s=self.state.lock().await;
+        let (value,_)=s.actor.action("controllerStatus",&payload).map_err(|e|{proof_trace("controller-status-refused");e})?;
+        let now=Instant::now();
+        // A query schedules a bounded refresh only when the command mailbox
+        // is empty. Return the native authoritative receipt immediately.
+        // Frequent polling cannot grow the queue. Unsent observations
+        // are removed before the original exact Stop or revoke is queued.
+        if !s.retiring&&!s.finished&&!s.confirming&&s.delivery.is_none()&&s.queue.is_empty()&&s.progress.due(now){
+            if let Some((start,run))=s.actor.progress_target(&payload)?{
+                let read=ProgressRead{ticket:token()?,lease:s.lease_token.clone().ok_or_else(reject)?,start,run};
+                Self::queue(&mut s,json!({"kind":"status","ticket":read.ticket,"leaseToken":read.lease,"startRequestId":read.start}),false)?;
+                s.progress.issue(read,now);
+            }
+        }
+        Ok(value)
     }
     async fn next(&self)->Result<Value>{
         if !self.document_current(){return fail()}
         let mut s=self.state.lock().await;
         if let Some(packet)=s.queue.pop_front(){
-            let stage=match packet["kind"].as_str(){Some("open")=>"actual-renderer-mailbox-open-read",Some("selected")=>"actual-renderer-mailbox-selected-read",Some("start")=>"actual-renderer-mailbox-start-read",Some("stop")=>"actual-renderer-mailbox-stop-read",Some("revoke")=>"actual-renderer-mailbox-revoke-read",_=>"actual-renderer-mailbox-invalid-read"};
+            let stage=match packet["kind"].as_str(){Some("open")=>"actual-renderer-mailbox-open-read",Some("selected")=>"actual-renderer-mailbox-selected-read",Some("start")=>"actual-renderer-mailbox-start-read",Some("stop")=>"actual-renderer-mailbox-stop-read",Some("revoke")=>"actual-renderer-mailbox-revoke-read",Some("status")=>"actual-renderer-mailbox-status-read",_=>"actual-renderer-mailbox-invalid-read"};
             proof_trace(stage);
             if packet["kind"]=="open"{s.open_seen=true;self.notify.notify_waiters();}
             return Ok(json!({"session":actor::th(s.actor.session()),"packet":packet}))
@@ -307,7 +324,18 @@ impl ProductRunSource{
         let delivery_token=token()?;
         let mut completion=None;
         let local_read=action=="complete"&&valid_token(&payload["ticket"]).is_some_and(|t|s.local_reads.contains_key(t));
-        let result=if action=="approve"&&!consent{fail()}else if action=="retire"{
+        let progress_read=action=="complete"&&valid_token(&payload["ticket"]).is_some_and(|t|s.progress.pending.as_ref().is_some_and(|read|read.ticket==t));
+        let result=if action=="approve"&&!consent{fail()}else if progress_read{
+            // Even a refused sample is a delivered, retired read. Never
+            // route its completion into the durable execution actor.
+            actor::exact(&payload,&["session","ticket","ok","value"])?;
+            if payload["session"]!=actor::th(s.actor.session()){return fail()}
+            let read=s.progress.take(valid_token(&payload["ticket"]).ok_or_else(reject)?).ok_or_else(reject)?;
+            let ok=payload["ok"].as_bool().ok_or_else(reject)?;
+            if !ok&&!payload["value"].is_null(){fail()}
+            else if !ok||s.retiring||s.lease_token.as_deref()!=Some(read.lease.as_str()){Ok(json!(true))}
+            else{s.actor.observe_progress(&read.start,&read.run,&payload["value"],current).map(|_|json!(true))}
+        }else if action=="retire"{
             actor::exact(&payload,&["session","leaseToken"])?;
             if payload["session"]!=actor::th(s.actor.session())||valid_token(&payload["leaseToken"])!=s.lease_token.as_deref(){return fail()}
             if !s.retiring{if let Some(packet)=s.actor.observe_current_attestation(None)?{Self::queue(&mut s,packet,false)?;}s.retiring=true;}
@@ -377,6 +405,9 @@ impl ProductRunSource{
                 if let Some(packet)=s.actor.observe_current_attestation(None)?{Self::queue(&mut s,packet,false)?;}
                 s.retiring=true;
             }
+            // An unsent observation has no launch/stop/archival side
+            // effect, and must not postpone the original revoke.
+            let state=&mut *s;state.progress.remove_unsent(&mut state.queue);
             s.drain_started=true;
         }
         let source=self.clone();
