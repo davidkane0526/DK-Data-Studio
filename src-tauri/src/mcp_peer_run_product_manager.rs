@@ -380,6 +380,14 @@ impl ManagedHistory{
 mod tests{
     use super::*;
     use super::super::run_control_ledger::{Ledger,Completion,Outcome,Shutdown};
+    // libtest names omit the crate prefix but retain the actual module path.
+    // The small Rust harness mounts manager directly; the normal Tauri app
+    // mounts it under mcp_peer_run_product. Never select zero tests by using
+    // a hard-coded path from the other build.
+    fn child_test_path(leaf:&str)->String{
+        let (_,module)=module_path!().split_once("::").expect("manager tests must have a module path");
+        format!("{module}::{leaf}")
+    }
     fn t(v:u8)->Token{Token::from_bytes([v;16]).unwrap()}
     fn scope(e:u64)->Scope{Scope{peer:[1;32],owner:[2;32],recipe:[3;32],binding:[4;32],epoch:e,selection:t(9)}}
     fn profile()->tempfile::TempDir{tempfile::Builder::new().prefix("synthetic-app-profile-").tempdir().unwrap()}
@@ -514,7 +522,8 @@ mod tests{
     #[test]fn claim_v2_actual_child_kill_after_claim_before_bind(){
         use std::{process::Command,time::{Duration,Instant}};
         let outer=profile();let p=outer.path().join("profile");fs::create_dir(&p).unwrap();let marker=outer.path().join("claimed");
-        let mut child=Command::new(std::env::current_exe().unwrap()).args(["--exact","manager::tests::claim_v2_crash_child","--nocapture"])
+        let child_path=child_test_path("claim_v2_crash_child");
+        let mut child=Command::new(std::env::current_exe().unwrap()).args(["--exact",child_path.as_str(),"--nocapture"])
             .env("DKDS_SYNTHETIC_CLAIM_V2_CHILD",&p).spawn().unwrap();
         let end=Instant::now()+Duration::from_secs(15);while !marker.exists()&&Instant::now()<end{if child.try_wait().unwrap().is_some(){panic!("child retired before claim marker")};std::thread::sleep(Duration::from_millis(10));}
         if !marker.exists(){let _=child.kill();let _=child.wait();panic!("child claim marker timed out")}
@@ -700,7 +709,8 @@ mod tests{
     #[test]fn actual_child_killed_after_reserve_can_retire_only_exact_owner(){
         use std::{process::Command,time::{Duration,Instant}};
         let outer=profile();let p=outer.path().join("profile");fs::create_dir(&p).unwrap();let marker=outer.path().join("reserved");
-        let mut child=Command::new(std::env::current_exe().unwrap()).args(["--exact","manager::tests::reserved_crash_child","--nocapture"]).env("DKDS_SYNTHETIC_RESERVED_CHILD",&p).spawn().unwrap();
+        let child_path=child_test_path("reserved_crash_child");
+        let mut child=Command::new(std::env::current_exe().unwrap()).args(["--exact",child_path.as_str(),"--nocapture"]).env("DKDS_SYNTHETIC_RESERVED_CHILD",&p).spawn().unwrap();
         let end=Instant::now()+Duration::from_secs(15);while !marker.exists()&&Instant::now()<end{if child.try_wait().unwrap().is_some(){panic!("child retired before reserve marker")};std::thread::sleep(Duration::from_millis(10));}
         if !marker.exists(){let _=child.kill();let _=child.wait();panic!("child reserve marker timed out")}
         assert!(ProfileJournalManager::open_profile(&p).is_err());child.kill().unwrap();assert!(!child.wait().unwrap().success());
@@ -777,7 +787,8 @@ mod tests{
     #[test]fn recovered_archive_actual_child_kill_after_terminal_before_ack(){
         use std::{process::Command,time::{Duration,Instant}};
         let outer=profile();let p=outer.path().join("profile");fs::create_dir(&p).unwrap();let marker=outer.path().join("terminal");
-        let mut child=Command::new(std::env::current_exe().unwrap()).args(["--exact","manager::tests::recovered_archive_crash_child","--nocapture"]).env("DKDS_SYNTHETIC_ARCHIVE_CHILD",&p).spawn().unwrap();
+        let child_path=child_test_path("recovered_archive_crash_child");
+        let mut child=Command::new(std::env::current_exe().unwrap()).args(["--exact",child_path.as_str(),"--nocapture"]).env("DKDS_SYNTHETIC_ARCHIVE_CHILD",&p).spawn().unwrap();
         let end=Instant::now()+Duration::from_secs(15);while !marker.exists()&&Instant::now()<end{if child.try_wait().unwrap().is_some(){panic!("child retired before terminal marker")};std::thread::sleep(Duration::from_millis(10));}
         if !marker.exists(){let _=child.kill();let _=child.wait();panic!("child terminal marker timed out")}
         assert!(ProfileJournalManager::inspect_recoverable_existing(&p,[7;32]).is_err());child.kill().unwrap();assert!(!child.wait().unwrap().success());
