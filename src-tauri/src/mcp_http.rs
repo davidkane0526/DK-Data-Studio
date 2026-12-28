@@ -37,8 +37,17 @@ pub struct Parcel {
     protocol_version: String,
 }
 
+#[cfg(feature="paired-status-mcp-candidate")]
+impl Parcel {
+    pub(crate) fn scoped_status_request(&self)->(&str,&str){(&self.body,&self.protocol_version)}
+}
+
 #[cfg(test)]
 impl Parcel {
+    pub(crate) fn paired_fixture_request(&self) -> (&str, &str) {
+        (&self.body, &self.protocol_version)
+    }
+
     pub(crate) fn test_request() -> Self {
         Self {
             body: r#"{"jsonrpc":"2.0","method":"ping","id":42}"#.into(),
@@ -87,10 +96,30 @@ pub async fn serve<F, Fut>(
     F: Fn(Parcel) -> Fut + Send + Sync + Clone + 'static,
     Fut: Future<Output = Result<Value, String>> + Send + 'static,
 {
+    serve_until(listener,address,token,remote,dispatch,std::future::pending::<()>()).await
+}
+
+/// Explicitly scoped owner shutdown. Existing serve keeps its old lifetime.
+pub(crate) async fn serve_until<F, Fut, Stop>(
+    listener: TcpListener,
+    address: SocketAddr,
+    token: Arc<str>,
+    remote: Option<Arc<str>>,
+    dispatch: F,
+    stop: Stop,
+) where
+    F: Fn(Parcel) -> Fut + Send + Sync + Clone + 'static,
+    Fut: Future<Output = Result<Value, String>> + Send + 'static,
+    Stop: Future<Output=()> + Send,
+{
+    tokio::pin!(stop);
     let mut tasks = JoinSet::new();
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
         tokio::select! {
+            biased;
+            _ = &mut stop => break,
+            _ = tasks.join_next(), if !tasks.is_empty() => {},
             result = listener.accept() => {
                 let Ok((socket, peer)) = result else {
                     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -114,9 +143,11 @@ pub async fn serve<F, Fut>(
                         .serve_connection(TokioIo::new(socket), service).await;
                 });
             }
-            _ = tasks.join_next(), if !tasks.is_empty() => {}
         }
     }
+    drop(listener);
+    tasks.abort_all();
+    while tasks.join_next().await.is_some() {}
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

@@ -1,6 +1,10 @@
 use serde::Deserialize;use serde_json::{json,Value};use tauri::{AppHandle,State,WebviewWindow};
 #[derive(Deserialize)]#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
-pub(crate) enum Request{Status,Initialize,Pair{card:String},Revoke{peer:String,fingerprint:String,revision:u64},Start{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},Stop,Query{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16}}
+pub(crate) enum Request{Status,Initialize,Pair{card:String},Revoke{peer:String,fingerprint:String,revision:u64},Start{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},Stop,Query{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16},
+McpStatus,McpStart{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},
+McpConnect{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16},
+McpStop,McpDisconnect,McpCopy}
+impl Request{pub(crate) fn scoped_mcp(&self)->bool{matches!(self,Self::McpStatus|Self::McpStart{..}|Self::McpConnect{..}|Self::McpStop|Self::McpDisconnect|Self::McpCopy)}}
 #[cfg(all(windows,feature="paired-peer"))]pub(crate) use crate::mcp_peer_challenge::PairedPeerHost as PeerHost;
 #[cfg(not(all(windows,feature="paired-peer")))]#[derive(Default)]pub(crate) struct PeerHost;
 #[cfg(not(all(windows,feature="paired-peer")))]impl PeerHost{pub(crate) fn invalidate(&self){}}

@@ -1,0 +1,59 @@
+name: Paired private MCP metadata handshake fixture
+on:
+  push:
+    branches: [proof/paired-mcp-status-64]
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-mcp-status-64' && contains(github.event.head_commit.message, '[paired-mcp-status-64-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/mcp-paired-peer-settings.test.cjs tests/tauri-paired-peer-ui.test.cjs tests/tauri-mcp-host.test.cjs
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Test mutually pinned loopback peers, status transport and DPAPI trust regressions
+        shell: pwsh
+        run: |
+          $flags='paired-status-mcp-candidate,preview-updater,official-hot-main,native-project-sharing,top-ci'
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags mcp_peer_challenge -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Paired protocol or regression failed'}
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags connectivity_hot_idle -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Native hot idle witness failed'}
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags mcp_http -- --nocapture
+          if($LASTEXITCODE -ne 0){throw 'Existing MCP HTTP regression failed'}
+          # A normal signed feature set must still build by default with no
+          # paired status-only adapter capability. No product signing here.
+          cargo +stable check --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer,official-hot-main
+          if($LASTEXITCODE -ne 0){throw 'Default feature-off release host failed to compile'}
+  actual-two-apps:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-mcp-status-64' && (contains(github.event.head_commit.message, '[paired-mcp-status-64-proof]') || contains(github.event.head_commit.message, '[paired-mcp-status-64-ui]'))
+    runs-on: windows-latest
+    timeout-minutes: 38
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Build non-distributable candidate and prove both native consent windows and standard localhost MCP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,paired-status-mcp-candidate,preview-updater,official-hot-main,native-project-sharing
+          if($LASTEXITCODE -ne 0){throw 'Candidate compile failed'}
+          ./scripts/prove-tauri-native-scoped-mcp.ps1

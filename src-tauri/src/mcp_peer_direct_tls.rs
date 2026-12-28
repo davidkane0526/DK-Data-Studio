@@ -632,3 +632,13 @@ mod tests {
 
 #[path = "mcp_peer_endpoint.rs"]
 pub(super) mod endpoint;
+
+#[cfg(test)]
+#[path = "mcp_peer_handshake_fixture.rs"]
+mod paired_handshake_fixture;
+
+// Codec is compiled for isolated tests or explicit opt-in scope only. It
+// does not register any transport or permission by itself.
+#[cfg(any(test, feature = "paired-status-mcp-candidate"))]
+#[path = "mcp_peer_scoped_status_codec.rs"]
+mod scoped_status_codec;
