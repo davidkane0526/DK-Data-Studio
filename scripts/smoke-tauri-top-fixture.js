@@ -683,6 +683,60 @@
         window.DKDSTauriActivityHost?.experimentalEnabled &&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id===activity));
       const phase=globalThis.__dkdsNativeZipQaPhase;
+      if(phase==='mcp-peer-scope-provider'||phase==='mcp-peer-scope-receiver'){
+        const provider=phase.endsWith('provider'),cmd=request=>invoke('paired_peer',{request}),probe=name=>invoke('mcp_fixture_probe',{probe:name});
+        let connected=false;
+        pairedFixtureStage='scoped-readiness';
+        let initial=null;
+        for(let i=0;i<50;i++){try{initial=await cmd({action:'status'});break;}catch(e){if(String(e?.message||e)!=='正在处理配对设置。')throw e;await pause(100);}}
+        if(!initial?.supported||initial.initialized||initial.running||initial.peers.length)throw Error('Expected fresh independent hosted peer');
+        const mcp=await cmd({action:'mcp_status'});
+        if(!mcp.supported||mcp.serving||mcp.client||(await window.DKDSConnectivity.mcp.status()).running)throw Error('Candidate unexpectedly active');
+        const cap=window.DKDSCapabilities,id='dkts.paired-status';
+        if(cap.get(id))throw Error('Real instrument provider unexpected');
+        cap.register('com.dkts.keithley-4200',id,{version:'0.0.1',remote:false,methods:{snapshot:()=>({connected})}});
+        try{
+          pairedFixtureStage='scoped-own-card';const own=await cmd({action:'initialize'});if(!own.initialized||!own.ownCard)throw Error('No synthetic public card');
+          await probe('peer-scope-own-card');
+          // The harness writes only the OTHER synthetic card while this exact
+          // window is focused. Actual native Pair approval remains mandatory.
+          let remote=null;
+          const until=Date.now()+120000;
+          while(Date.now()<until){remote=await probe('peer-scope-other-card');if(remote)break;await pause(150);}
+          if(!remote||remote.peer===own.peers?.[0]?.id||remote.card===own.ownCard)throw Error('Different fixture identity required');
+          pairedFixtureStage='scoped-pair';const paired=await cmd({action:'pair',card:remote.card});
+          if(paired.peers.length!==1||paired.peers[0].id!==remote.peer||paired.peers[0].fingerprint!==remote.fingerprint)throw Error('Real local Pair was not approved');
+          if((await cmd({action:'mcp_status'})).client||(await cmd({action:'mcp_status'})).serving)throw Error('Pair auto-granted scope');
+          pairedFixtureStage='scoped-open-ui';
+          // Open only the application's Settings page; no endpoint or consent
+          // button is simulated by JS. Native harness will physically click.
+          const menu=document.getElementById('manageMenu');
+          const leaf=await waitFor('MCP settings command',()=>[...menu.querySelectorAll('button')].find(b=>b.textContent.trim()==='AI Agent / MCP…'));
+          document.getElementById('manageMenuBtn').click();leaf.click();
+          const start=await waitFor('paired MCP controls',()=>{
+            const b=document.getElementById(provider?'dkaiPeerMcpStart':'dkaiPeerMcpConnect');
+            return document.querySelector('#dkaiPeerMcpPanel:not(.hidden)')&&b;
+          });
+          const get=id=>document.getElementById('dkaiPeer'+id);
+          get('Target').value='127.0.0.1';get('Target').dispatchEvent(new Event('input',{bubbles:true}));
+          get('McpPort').value=String(await probe('peer-scope-port'));get('McpPort').dispatchEvent(new Event('input',{bubbles:true}));
+          // The existing peer and interface selectors auto-select the single
+          // explicit local fixture choices; don't fabricate a selection.
+          await waitFor('specific peer selected',()=>get('Device').value==='0'&&get('Interface').value==='0'&&!start.disabled);
+          start.scrollIntoView({block:'center'});await pause(250);
+          await probe('peer-scope-ready');pairedFixtureStage='scoped-native-ui-and-transport';
+          const finish=Date.now()+180000;
+          let done=false;
+          while(Date.now()<finish){
+            if(provider)connected=await probe('peer-scope-switch');
+            if(await probe('peer-scope-finish')){done=true;break;}
+            await pause(200);
+          }
+          if(!done)throw Error('Hosted UI/transport proof timed out');
+          const stop=await cmd({action:'mcp_status'});if(stop.serving||stop.client)throw Error('Purpose sessions not stopped');
+        }finally{cap.unregister(id);}
+        await invoke('top_fixture_report',{passed:true,message:'PASS native paired scope '+(provider?'provider':'receiver')+': explicit independent purposes, UI controls and stopped fixture.'});return;
+      }
       if(phase==='mcp-peer-product'||phase==='mcp-peer-product-reopen'){
  pairedFixtureStage='mcp-status';const mcp=await window.DKDSConnectivity.mcp.status();if(mcp.running)throw Error('Paired product fixture must not start bearer listener');
  const cmd=request=>invoke('paired_peer',{request}),probe=name=>invoke('mcp_fixture_probe',{probe:name});
@@ -1097,7 +1151,7 @@
     }
   }catch(error){
     if(main)await invoke('top_fixture_report',{passed:false,message:globalThis.__dkdsNativeZipQaPhase==='top-presentation'?
-      'DKDS_PRESENTATION_FAILED '+presentationFixtureStage: /^mcp-peer-product(?:-reopen)?$/.test(globalThis.__dkdsNativeZipQaPhase||'')?'DKDS_PAIRED_PROOF failed '+pairedFixtureStage+' '+String(error?.message||error).replace(/(?:[a-f0-9]{32,}|[A-Za-z0-9+/=]{64,})/g,'<redacted>').replace(/[\r\n]/g,' ').slice(0,160):String(error?.message||error).slice(0,1000)});
+      'DKDS_PRESENTATION_FAILED '+presentationFixtureStage: /^mcp-peer-(?:product(?:-reopen)?|scope-(?:provider|receiver))$/.test(globalThis.__dkdsNativeZipQaPhase||'')?'DKDS_PAIRED_PROOF failed '+pairedFixtureStage+' '+String(error?.message||error).replace(/(?:[a-f0-9]{32,}|[A-Za-z0-9+/=]{64,})/g,'<redacted>').replace(/[\r\n]/g,' ').slice(0,160):String(error?.message||error).slice(0,1000)});
     else channel.postMessage({type:'failed',message:String(error?.message||error).slice(0,1000)});
   }
 })();

@@ -31,7 +31,17 @@
     const invoke=connectivity.mcp.pairedPeer;
     if(!connectivity.mcp.nativeCredentials||typeof invoke!=='function')return async()=>{};
     const get=id=>$('#dkaiPeer'+id);
-    let panel=null,state={},mcpState={},pending=false,unsupported=false,mcpUnsupported=false;
+    let panel=null,state={},mcpState={},pending=false,unsupported=false,mcpUnsupported=false,mcpPoll=null,mcpEpoch=0;
+    function watchScopedMcp(){
+      if(mcpPoll!==null||!panel?.isConnected||!(mcpState.serving||mcpState.client))return;
+      mcpPoll=setTimeout(async()=>{
+        mcpPoll=null;
+        const overlay=panel.closest?.('.dksvc-overlay');
+        if(!panel.isConnected||!overlay||overlay.classList.contains('hidden'))return;
+        if(!pending){await refreshScopedMcp();mcpPaint();}
+        watchScopedMcp();
+      },1500);
+    }
     const selected=(id,rows)=>get(id).value===''?null:rows?.[Number(get(id).value)];
     function mcpPort(){
       const n=Number(get('McpPort').value);
@@ -59,11 +69,14 @@
     }
     async function refreshScopedMcp(){
       if(mcpUnsupported)return;
+      const epoch=++mcpEpoch;
       try{
         const result=await invoke({action:'mcp_status'});
+        if(epoch!==mcpEpoch)return;
         if(result?.supported===false)mcpUnsupported=true;
         mcpState=result?.supported===true?result:{};
-      }catch{mcpState={};}
+      }catch{if(epoch===mcpEpoch)mcpState={};}
+      watchScopedMcp();
     }
     function options(el,rows,label){
       el.replaceChildren(...[label,...rows].map((text,index)=>{
@@ -96,7 +109,7 @@
       const controls={mcp_start:'Start',mcp_stop:'Stop',mcp_connect:'Connect',mcp_disconnect:'Disconnect',mcp_copy:'Copy'};
       if(!controls[action])return;
       mcpPaint();if(get('Mcp'+controls[action]).disabled)return;
-      pending=true;paint();
+      pending=true;mcpEpoch++;paint();
       try{
         await runHot(async()=>{
           const request={action};

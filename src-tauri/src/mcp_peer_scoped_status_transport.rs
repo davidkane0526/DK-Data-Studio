@@ -209,8 +209,10 @@ mod tests {
         (status,serde_json::from_slice(&out[h+4..]).unwrap())
     }
     async fn refused(addr:SocketAddr){
-        let end=Instant::now()+Duration::from_secs(6);
-        loop{let result=tokio::time::timeout(Duration::from_millis(800),TcpStream::connect(addr)).await;
+        let end=Instant::now()+Duration::from_secs(10);
+        // Windows loopback commonly returns WSAECONNREFUSED after 2s.
+        // Do not mistake a short *client timeout* for an observed refusal.
+        loop{let result=tokio::time::timeout(Duration::from_secs(3),TcpStream::connect(addr)).await;
             if let Ok(Err(e))=result{if e.kind()==std::io::ErrorKind::ConnectionRefused{return}}
             assert!(Instant::now()<end,"fixture port did not close");tokio::time::sleep(Duration::from_millis(50)).await;}
     }
@@ -221,7 +223,7 @@ mod tests {
         let pa=plan(&ba.lock().unwrap(),a.clone(),bid.clone());let pb=plan(&bb.lock().unwrap(),b.clone(),aid.clone());
         // Before an explicit purpose lease neither side can connect. A
         // denied native grant must fail before any resource acquisition.
-        refused(remote.into()).await;
+        refused(remote.into()).await;println!("PAIRED MCP PRODUCT stage: pregrant closed");
         assert!(PurposeLease::grant(plan(&ba.lock().unwrap(),a.clone(),bid.clone()),Arc::new(|_|false)).is_err());
         let cache=Arc::new(StatusCache::new(51,[0,8,284]));cache.publish(51,false).unwrap();
         let provider=Provider::open(lease(ba.clone(),pa),remote.port(),51,cache.clone()).await.unwrap();
@@ -240,9 +242,9 @@ mod tests {
         let local=receiver.addr;
         // Actual provider stop withdraws network service. Receiver must stop
         // reporting connected and close its own local URI automatically.
-        provider.stop().await;refused(remote.into()).await;
+        provider.stop().await;refused(remote.into()).await;println!("PAIRED MCP PRODUCT stage: provider stopped");
         let end=Instant::now()+Duration::from_secs(8);while receiver.active(){assert!(Instant::now()<end,"receiver did not notice remote stop");tokio::time::sleep(Duration::from_millis(80)).await;}
-        refused(local).await;assert!(receiver.copy().is_err());
+        refused(local).await;println!("PAIRED MCP PRODUCT stage: local adapter closed");assert!(receiver.copy().is_err());
         receiver.stop().await;
         println!("PAIRED MCP PRODUCT TRANSPORT: exactBoundSyntheticEndpoints=true standardLocalHTTP=true toolListCount=1 remoteStopClosesAdapter=true");
     }

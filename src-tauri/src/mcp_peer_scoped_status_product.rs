@@ -140,3 +140,48 @@ impl Slots{
         self.state_json(app)
     }
 }
+
+// Only the exact hosted later stage enabled by proof_root may exchange public
+// synthetic cards through its own fixed, bounded scratch files. No arbitrary
+// paths, write payload, token, real data or grant are accepted by this helper.
+#[cfg(feature="top-ci")]
+pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path,action:&str)->Result<Value,String>{
+    use std::io::Write;
+    generation(app,window)?;
+    if proof_root(app)?.as_deref()!=Some(root){return Err(deny())}
+    if !matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("mcp-peer-scope-provider"|"mcp-peer-scope-receiver")){return Err(deny())}
+    fn existing(path:&Path,cap:u64)->Result<Option<Vec<u8>>,String>{
+        let m=match fs::symlink_metadata(path){Ok(m)=>m,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(_)=>return Err(deny())};
+        use std::os::windows::fs::MetadataExt;
+        if !m.file_type().is_file()||m.file_attributes()&0x400!=0||m.len()>cap{return Err(deny())}
+        let bytes=fs::read(path).map_err(|_|deny())?;if bytes.len() as u64>cap{return Err(deny())}Ok(Some(bytes))
+    }
+    fn new_file(path:&Path,bytes:&[u8])->Result<(),String>{
+        let parent=path.parent().ok_or_else(deny)?;
+        let mut file=tempfile::NamedTempFile::new_in(parent).map_err(|_|deny())?;
+        file.write_all(bytes).and_then(|_|file.as_file().sync_all()).map_err(|_|deny())?;
+        file.persist_noclobber(path).map_err(|_|deny())?;Ok(())
+    }
+    match action{
+        "peer-scope-own-card"=>{
+            let rows=host.rows(app)?;
+            if rows["initialized"]!=true||rows["running"]==true{return Err(deny())}
+            let card=rows["ownCard"].as_str().ok_or_else(deny)?;let parsed=Card::parse(card.as_bytes()).map_err(|_|deny())?;
+            let body=serde_json::to_vec(&json!({"card":card,"fingerprint":hex(parsed.fingerprint().map_err(|_|deny())?),"peer":parsed.stable_peer})).map_err(|_|deny())?;
+            if body.len()>4096{return Err(deny())}new_file(&root.join("scoped-own-card.json"),&body)?;Ok(json!(true))
+        }
+        "peer-scope-other-card"=>{
+            let Some(card)=existing(&root.join("scoped-other-card.json"),2048)?else{return Ok(Value::Null)};
+            let parsed=Card::parse(&card).map_err(|_|deny())?;
+            Ok(json!({"card":String::from_utf8(card).map_err(|_|deny())?,"fingerprint":hex(parsed.fingerprint().map_err(|_|deny())?),"peer":parsed.stable_peer}))
+        }
+        "peer-scope-port"=>{
+            let p=std::env::var("DKDS_PAIRED_SCOPE_PROOF_PORT").map_err(|_|deny())?.parse::<u16>().map_err(|_|deny())?;
+            if p<1024||matches!(p,8766|8767|8768){return Err(deny())}Ok(json!(p))
+        }
+        "peer-scope-ready"=>{new_file(&root.join("scoped-ui-ready"),b"ready")?;Ok(json!(true))}
+        "peer-scope-switch"=>Ok(json!(existing(&root.join("scoped-connected"),5)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-scope-finish"=>Ok(json!(existing(&root.join("scoped-finish"),4)?.as_deref()==Some(b"done".as_slice()))),
+        _=>Err(deny()),
+    }
+}

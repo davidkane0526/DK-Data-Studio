@@ -26,3 +26,25 @@ jobs:
         run: |
           cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features paired-status-mcp-candidate,preview-updater mcp_peer_challenge -- --nocapture
           if($LASTEXITCODE -ne 0){throw 'Paired protocol or regression failed'}
+  actual-two-apps:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-mcp-handshake-61' && contains(github.event.head_commit.message, '[paired-handshake-fixture]')
+    runs-on: windows-latest
+    timeout-minutes: 38
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Build non-distributable candidate and prove both native consent windows and standard localhost MCP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,paired-status-mcp-candidate
+          if($LASTEXITCODE -ne 0){throw 'Candidate compile failed'}
+          ./scripts/prove-tauri-native-scoped-mcp.ps1
