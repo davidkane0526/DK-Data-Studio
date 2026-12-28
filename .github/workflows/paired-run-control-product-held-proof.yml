@@ -9,6 +9,8 @@ jobs:
     if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-run-product-65' && contains(github.event.head_commit.message, '[paired-run-product-65-proof]')
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      DKDS_TAURI_OFFICIAL_HOT_MAIN: '1'
     steps:
       - uses: actions/checkout@v4
         with:

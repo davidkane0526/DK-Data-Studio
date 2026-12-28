@@ -107,6 +107,14 @@
       "path": "src/app/modules/dedicated-plugin-windows.js"
     },
     {
+      "id": "app/paired-routine-control",
+      "path": "src/app/modules/paired-routine-control.js"
+    },
+    {
+      "id": "app/paired-routine-native-host",
+      "path": "src/app/modules/paired-routine-native-host.js"
+    },
+    {
       "id": "app/window-chrome",
       "path": "src/app/modules/window-chrome.js"
     },
