@@ -406,7 +406,7 @@
     const current=()=>generation===state.resourceGeneration&&managerVisible();
     const refresh=async()=>{
       if(!current()||reading)return;
-      clearTimeout(state.resourceTimer);state.resourceTimer=null;
+      if(state.resourceTimer!==null)clearTimeout(state.resourceTimer);state.resourceTimer=null;
       reading=true;
       const completed=Array.from(state.resourceRetryCompleted);
       let delay=initialDelay();
@@ -440,7 +440,7 @@
 
   function renderList(options={}) {
     const resourceGeneration=++state.resourceGeneration;
-    clearTimeout(state.resourceTimer);state.resourceTimer=null;state.resourceRefresh=null;
+    if(state.resourceTimer!==null)clearTimeout(state.resourceTimer);state.resourceTimer=null;state.resourceRefresh=null;
     if(options.scroll==='top')state.pendingTop=true;
     if(!managerVisible()){state.dirty=true;return;}
     const list=$('#pluginManagerList');
