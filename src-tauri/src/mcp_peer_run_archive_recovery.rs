@@ -46,13 +46,38 @@ impl ArchiveProbe{
     }
     async fn begin(&self,app:&AppHandle,operation:&Operation)->Result<Value>{
         let current=self.observed(app).await;
-        let mut s=self.state.lock().map_err(|_|reject())?;
-        if !operation.gate.pending()||s.begun||s.reply.is_none(){return fail()}
-        if current!=Some(self.expected){
-            s.challenge.cancel();if let Some(tx)=s.reply.take(){let _=tx.send(Ok(None));}
-            return fail()
+        {
+            let mut s=self.state.lock().map_err(|_|reject())?;
+            if !operation.gate.pending()||s.begun||s.reply.is_none(){return fail()}
+            if current!=Some(self.expected){
+                s.challenge.cancel();if let Some(tx)=s.reply.take(){let _=tx.send(Ok(None));}
+                return fail()
+            }
+            s.begun=true;
         }
-        s.begun=true;Ok(json!(true))
+        // Test-only fixed transport-delay window: exercise actual local UI
+        // cancel while this exact native challenge has begun. No fake
+        // proof, no raw read substitution, no production time limit.
+        #[cfg(feature="paired-run-product-branded-proof")]
+        if std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("mcp-peer-product-branded-recovery-resume"){
+            if let Some(root)=crate::lan_project_native::paired_run_branded_fixture_root(app){
+                let request=root.join("brand-recovery-cancel-read-request");let started=root.join("brand-recovery-read-started");
+                if std::fs::symlink_metadata(&request).is_ok_and(|m|m.file_type().is_file()&&m.len()==4)&&
+                    std::fs::read(&request).ok().as_deref()==Some(b"true".as_slice())&&!started.exists(){
+                    use std::io::Write;
+                    let mut marker=std::fs::OpenOptions::new().create_new(true).write(true).open(started)?;
+                    marker.write_all(b"true")?;marker.sync_all()?;
+                    let deadline=Instant::now()+Duration::from_secs(8);
+                    while operation.gate.pending()&&Instant::now()<deadline{tokio::time::sleep(Duration::from_millis(50)).await}
+                    if !operation.gate.pending(){
+                        let mut marker=std::fs::OpenOptions::new().create_new(true).write(true).open(root.join("brand-recovery-cancel-read-drained"))?;
+                        marker.write_all(b"done")?;marker.sync_all()?;
+                        return fail()
+                    }
+                }
+            }
+        }
+        Ok(json!(true))
     }
     async fn complete(&self,app:&AppHandle,operation:&Operation,projection:Value)->Result<Value>{
         let current=self.observed(app).await;

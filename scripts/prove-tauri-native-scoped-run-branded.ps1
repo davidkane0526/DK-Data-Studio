@@ -553,6 +553,23 @@ try {
   Wait-Gone $provider.Process '核实原档案并结束恢复' $cancel.Handle
   $null=Button $provider '恢复诊断' $true
   if((Byte-Hash ([IO.File]::ReadAllBytes($logFile))) -cne (Byte-Hash $beforeLog) -or (Byte-Hash ([IO.File]::ReadAllBytes($anchorFile))) -cne (Byte-Hash $beforeAnchor)){throw 'Cancel unexpectedly changed original recovery history'}
+  # Actual in-flight native private challenge cancellation, not just
+  # cancelling the initial consent. The strict hosted proof holds its
+  # first exact begin reply temporarily; original reads and WAL remain inert.
+  Set-Content -LiteralPath (Join-Path $provider.Root 'brand-recovery-cancel-read-request') -NoNewline -Encoding ascii -Value 'true'
+  Hit-Control $provider '恢复诊断'
+  $null=Button $provider '核实原档案并结束恢复' $true
+  Hit-Control $provider '核实原档案并结束恢复'
+  $readConsent=Wait-Prompt $provider.Process '核实原档案并结束恢复' $false
+  Click-Prompt $provider.Process '核实原档案并结束恢复' $readConsent $true
+  Wait-Gone $provider.Process '核实原档案并结束恢复' $readConsent.Handle
+  Wait-File $provider.Process (Join-Path $provider.Root 'brand-recovery-read-started') 8
+  $null=Button $provider '取消核实' $true 4
+  Hit-Control $provider '取消核实'
+  Wait-File $provider.Process (Join-Path $provider.Root 'brand-recovery-cancel-read-drained') 8
+  $null=Button $provider '恢复诊断' $true
+  if((Byte-Hash ([IO.File]::ReadAllBytes($logFile))) -cne (Byte-Hash $beforeLog) -or (Byte-Hash ([IO.File]::ReadAllBytes($anchorFile))) -cne (Byte-Hash $beforeAnchor)){throw 'Cancel of an actual begun private challenge modified original WAL'}
+  Start-Sleep -Milliseconds 300
   Hit-Control $provider '恢复诊断'
   $null=Button $provider '核实原档案并结束恢复' $true
   Hit-Control $provider '核实原档案并结束恢复'
@@ -571,7 +588,7 @@ try {
   $summary=($proofLine[0] -replace '^BRANDED_ARCHIVE_RECOVERY_PROOF ','')|ConvertFrom-Json
   if(!$summary.sameOriginalRaw -or $summary.records -ne 2 -or $summary.rows -ne 16 -or !$summary.deviceFixtureDenied -or $summary.newMeasurement -or !$summary.remoteClosed){throw 'Recovered original raw data or no-launch assertion failed'}
   Write-Host ('BRANDED_ARCHIVE_RECOVERY_PROOF '+($summary|ConvertTo-Json -Compress))
-  Write-Host 'PAIR RECOVERY REAL PASS: actual signed original archive; owned process kill before native ACK; restart same project; local cancel and accept; one canonical recovered archive appended; preexisting native history and all 16 raw rows unchanged; no new run or remote.'
+  Write-Host 'PAIR RECOVERY REAL PASS: actual signed original archive; owned process kill before native ACK; restart same project; local modal cancel, begun private read cancel, and accept; one canonical recovered archive appended; preexisting native history and all 16 raw rows unchanged; no new run or remote.'
 
 }catch{
  foreach($app in @($provider,$receiver,$crashedProvider)){if($app){foreach($log in @($app.Out,$app.Err)){if(Test-Path -LiteralPath $log){foreach($line in (@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -First 12)+@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^RUN_RENDERER_BRIDGE_TRACE '}|Select-Object -Last 40)+@(Get-Content -LiteralPath $log|Where-Object{$_ -match '^BRANDED_(PRODUCT|ROUTE)_TRACE '}|Select-Object -Last 120)+@(Get-Content -LiteralPath $log -Tail 30|Where-Object{$_ -notmatch '^RUN_RENDERER_BRIDGE_TRACE |^BRANDED_(PRODUCT|ROUTE)_TRACE '}))){if($line -match '^(FAIL|PASS native paired run-renderer|DKDS_PAIRED_PROOF|RUN_RENDERER_(NATIVE|LOCAL)_SUMMARY|BRANDED_PRODUCT_SUMMARY|BRANDED_ARCHIVE_RECOVERY_PROOF|BRANDED_PRODUCT_TRACE|BRANDED_ROUTE_TRACE|RUN_RENDERER_BRIDGE_TRACE|PASS native paired branded)'){$safe=($line -replace '[0-9a-f]{32,}','<redacted>' -replace '[\x00-\x1F]','');Write-Host ($safe.Substring(0,[Math]::Min(240,$safe.Length)))}}}}}}
