@@ -1,0 +1,23 @@
+name: Exact public Tauri paired entrances DKDS and DKTS
+on:
+  push:
+    branches: [proof/paired-entry-61]
+permissions:
+  contents: read
+jobs:
+  entries:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-entry-61' && contains(github.event.head_commit.message, '[paired-entry-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./scripts/windows-host-ab/Inspect-PairedEntrances.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: signed-paired-entry-evidence
+          path: ${{ runner.temp }}/paired-entrances.json
+          if-no-files-found: warn
