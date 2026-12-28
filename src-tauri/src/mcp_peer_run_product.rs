@@ -89,14 +89,24 @@ pub(crate) struct ProductRunSource{
 }
 impl ProductRunSource{
     pub(crate) async fn capture(app:&AppHandle,peer:[u8;32],epoch:u64,revision:u64,activity:Arc<()>,prompt:Prompt)->Result<Self>{
-        if !provider_ready(app)||app.state::<ProductRunHost>().current()?.is_some(){return fail()}
-        let owner=Arc::new(crate::lan_project_native::ReceiverScope::capture_tracked(app,Some(activity.clone())).await.ok_or_else(reject)?);
-        let (owner_hash,document_hash)=owner.run_product_hashes().ok_or_else(reject)?;
+        // Fixed stage labels ONLY in the exact isolated hosted build.
+        let trace=|stage:&str|{
+            #[cfg(feature="paired-run-product-branded-proof")]
+            if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE capture-{stage}");}
+            #[cfg(not(feature="paired-run-product-branded-proof"))]
+            let _=stage;
+        };
+        if !provider_ready(app)||app.state::<ProductRunHost>().current()?.is_some(){trace("provider-or-old-scope-refused");return fail()}
+        trace("provider-ready");
+        let owner=Arc::new(crate::lan_project_native::ReceiverScope::capture_tracked(app,Some(activity.clone())).await.ok_or_else(||{trace("native-owner-unavailable");reject()})?);
+        trace("native-owner-attested");
+        let (owner_hash,document_hash)=owner.run_product_hashes().ok_or_else(||{trace("native-owner-hash-refused");reject()})?;
         let attestation=NativeAttestation{peer,owner:owner_hash,epoch,revision};
-        let (version,digest)=crate::official_dkts_plugin::current_signed_run_identity(app).map_err(|_|reject())?;
+        let (version,digest)=crate::official_dkts_plugin::current_signed_run_identity(app).map_err(|_|{trace("signed-plugin-identity-refused");reject()})?;
         let identity=MountIdentity{plugin_id:"com.dkts.keithley-4200".into(),version,digest,document_token:hex(&document_hash),owner_token:hex(&owner_hash)};
-        if !identity.checked(){return fail()}
-        let root=app.path().app_local_data_dir().map_err(|_|reject())?;
+        if !identity.checked(){trace("mount-identity-refused");return fail()}
+        trace("mount-identity-attested");
+        let root=app.path().app_local_data_dir().map_err(|_|{trace("native-profile-path-refused");reject()})?;
         #[cfg(feature="paired-run-product-branded-proof")]
         let root=if crate::lan_project_native::paired_run_branded_fixture_selected(){
             let r=crate::lan_project_native::paired_run_branded_fixture_root(app).ok_or_else(reject)?.join("product-native-private-profile");
@@ -106,7 +116,23 @@ impl ProductRunSource{
         }else{root};
         // Manager retains its private exclusive profile lock and refuses
         // unresolved previous scopes before preflight/consent.
-        let actor=ProductActor::new_product(attestation,&root)?;
+        trace("profile-path-resolved");
+        let actor=ProductActor::new_product(attestation,&root).map_err(|error|{
+            #[cfg(feature="paired-run-product-branded-proof")]
+            if crate::lan_project_native::paired_run_branded_fixture_selected(){
+                let reason=error.to_string();
+                let kind=if reason=="trusted profile base grants unrelated mutation rights"{"profile-dacl-unrelated-mutation"}
+                    else if reason=="trusted profile base owner not user or recognized token-default-owner"{"profile-owner-refused"}
+                    else if reason.contains("unresolved prior"){"profile-unresolved-history"}
+                    else if reason.contains("profile journal manager owns"){"profile-concurrent-owner"}
+                    else if reason.contains("ACL")||reason.contains("DACL")||reason.contains("owner"){"profile-other-rights-refused"}
+                    else if error.downcast_ref::<io::Error>().is_some_and(|e|e.kind()==io::ErrorKind::PermissionDenied){"profile-other-permission-refused"}
+                    else{"product-actor-initialization-refused"};
+                trace(kind);
+            }
+            error
+        })?;
+        trace("profile-manager-ready");
         Ok(Self{app:app.clone(),owner,attestation,state:Arc::new(tokio::sync::Mutex::new(State{
             actor,queue:VecDeque::new(),waiting:BTreeMap::new(),local_reads:BTreeMap::new(),delivery:None,
             lease_token:None,selected:None,live:None,retiring:false,finished:false,open_seen:false,confirming:false,drain_started:false,

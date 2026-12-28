@@ -26,7 +26,7 @@
     await until('Actual owner ready',()=>window.DKDSKernel&&window.DKDSData&&tabs()&&owner()?.mount>0);
     if(provider){
       assert(window.DKDSProduct?.appId==='studio.dk.test'&&window.DKDSProduct?.protectExistingData===true,'actual DKTS brand/protected data identity');
-      await until('Signed workspace activated',()=>document.querySelector('#dktsKeithley4200Page [data-dkts-nav]')&&window.DKDSCapabilities?.get?.('dkts.paired-test-context'));
+      await until('Actual selected signed renderer capability .9000',()=>document.querySelector('#dktsKeithley4200Page [data-dkts-nav]')&&window.DKDSCapabilities?.get?.('dkts.paired-test-context')?.version==='0.8.9000');
       // Native identity must report the actual selected .9000, not the .289
       // baseline or a fallback. Actual production route binds this digest.
       const signed=await invoke('official_dkts_plugin',{request:{operation:'list'}});

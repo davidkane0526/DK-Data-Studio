@@ -258,6 +258,41 @@ function Start-Role([string]$role){
  if($role -ceq 'provider'){
    Copy-Item -LiteralPath (Join-Path $SignedFixtureRoot 'fixture-product.pub') -Destination (Join-Path $qa 'fixture-product.pub')
    Copy-Item -Recurse -LiteralPath (Join-Path $SignedFixtureRoot 'product-signed-plugin-profile') -Destination (Join-Path $qa 'product-signed-plugin-profile')
+   # The runner's shared build-temp ACL is not the normal app-private
+   # LocalAppData. Compare the precise actual newly created base DACL
+   # against the production read-only-trust rule before isolating it.
+   $privateRoot=Join-Path $qa 'product-native-private-profile'
+   if(Test-Path -LiteralPath $privateRoot){throw 'Expected fresh private fixture base'}
+   New-Item -ItemType Directory -Path $privateRoot|Out-Null
+   $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+   $system=[Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+   $admins=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+   $trusted=@($user.Value,$system.Value,$admins.Value)
+   $inherited=Get-Acl -LiteralPath $privateRoot
+   $unrelatedWrites=0
+   foreach($entry in $inherited.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+     if($entry.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or ($entry.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)){continue}
+     # The exact production base allow mask is READ+EXECUTE+SYNCHRONIZE.
+     $mask=[uint64]([int64][int]$entry.FileSystemRights -band 0xffffffffL)
+     if($entry.IdentityReference.Value -notin $trusted -and ($mask -band 0x5fedff56L)){$unrelatedWrites++}
+   }
+   $priorOwner=$inherited.GetOwner([Security.Principal.SecurityIdentifier])
+   Write-Host ('BRANDED_PRODUCT_TRACE original-inherited-profile ownerCurrent='+($priorOwner.Value -ceq $user.Value)+' ownerAdmin='+($priorOwner.Value -ceq $admins.Value)+' unrelatedMutationAceCount='+$unrelatedWrites)
+   # This is a fresh test folder only, not a production ACL modification.
+   # The real native product check still runs on the exact directory.
+   $acl=[Security.AccessControl.DirectorySecurity]::new()
+   $acl.SetOwner($user);$acl.SetAccessRuleProtection($true,$false)
+   foreach($sid in @($user,$system)){
+     $rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,[Security.AccessControl.FileSystemRights]::FullControl,
+       ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit),
+       [Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow)
+     $acl.AddAccessRule($rule)
+   }
+   Set-Acl -LiteralPath $privateRoot -AclObject $acl
+   $verified=Get-Acl -LiteralPath $privateRoot
+   $trustees=@($verified.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|ForEach-Object {$_.IdentityReference.Value}|Sort-Object -Unique)
+   if(!$verified.AreAccessRulesProtected -or $verified.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $user.Value -or $trustees.Count -ne 2 -or $user.Value -notin $trustees -or $system.Value -notin $trustees){throw 'Fresh fixture native profile ACL mismatch'}
+   Write-Host 'BRANDED_PRODUCT_TRACE actual fixture profile current-user/SYSTEM only and protected'
  }
  try{$proc=Start-Process -FilePath $exe -ArgumentList @('--paired-peer-product-proof','--paired-run-product-branded-proof') -PassThru -RedirectStandardOutput $out -RedirectStandardError $err}
  finally{foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k],'Process')}}

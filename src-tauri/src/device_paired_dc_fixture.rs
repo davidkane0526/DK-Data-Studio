@@ -31,6 +31,10 @@ impl Exchange {
                 _=>return None,
             }},
             b":ERROR:LAST:GET"=>(b"No error (0)\0",0),
+            // A busy system sweep optionally probes the next timestamp.
+            // Exact selected two-point fixture has not produced a live row;
+            // 0 is the runner's documented ambiguous/unavailable preview.
+            b"RD 'CH1T',1" if self.system_busy>0=>(b"0\0",20),
             b"SP"=>{match self.system_busy{
                 0=>(b"0\0",0),
                 1=>{self.system_busy=0;(b"1\0",60)},
@@ -72,7 +76,8 @@ mod tests{
  #[test]fn natural_system_completion_returns_two_fixed_samples(){
   let st=Stats::default();let mut e=Exchange::default();
   e.reply(b"*IDN?",&st).unwrap();e.reply(b"ME1",&st).unwrap();
-  for _ in 0..13{assert_eq!(e.reply(b"SP",&st).unwrap().bytes,b"16\0")}
+  for _ in 0..13{assert_eq!(e.reply(b"SP",&st).unwrap().bytes,b"16\0");assert_eq!(e.reply(b"RD 'CH1T',1",&st).unwrap().bytes,b"0\0")}
+  assert!(e.reply(b"RD 'I1',1",&st).is_none()); // no fabricated live sample
   assert_eq!(e.reply(b"SP",&st).unwrap().bytes,b"1\0");assert_eq!(e.reply(b"DO 'I1'",&st).unwrap().bytes,b"N1E-9,N2E-9\0");assert_eq!(e.reply(b"DO 'CH1T'",&st).unwrap().bytes,b"0,0.12\0");
  }
 }

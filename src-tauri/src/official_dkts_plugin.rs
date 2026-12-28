@@ -888,6 +888,10 @@ mod signed {
     include!("official_dkts_external.rs");
 
     pub async fn dispatch(app:AppHandle,window:WebviewWindow,request:Request)->Result<Value,String>{
+        #[cfg(feature="paired-run-product-branded-proof")]
+        if crate::lan_project_native::paired_run_branded_fixture_selected()&&!matches!(&request,Request::List){
+            return Err("Hosted branded selector proof has no external update operations".into())
+        }
         let request=match request {
             Request::ExternalCheck{script_base,loaded_version,document_token}=>return external_check(app,window,script_base,loaded_version,document_token).await,
             Request::ExternalInstall{script_base,loaded_version,document_token,version,sha256}=>return external_install(app,window,script_base,loaded_version,document_token,version,sha256).await,
