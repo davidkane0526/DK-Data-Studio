@@ -14,7 +14,7 @@ fn parse_fp(s:&str)->Result<[u8;32],String>{if s.len()!=64||!s.bytes().all(|b|b.
 fn selected(book:&Book,revision:u64,peer:&str,fp:&str)->Result<Identity,String>{if revision!=book.revision{return Err(deny());}let digest=parse_fp(fp)?;let c=&book.peers.iter().find(|r|r.card.stable_peer==peer).ok_or_else(deny)?.card;if c.fingerprint().map_err(|_|deny())?!=digest||lan_id(c.public_key).stable_peer!=c.stable_peer||c.user!=1{return Err(deny());}Ok(lan_id(c.public_key))}
 fn address(s:&str)->Result<Ipv4Addr,String>{let a:Ipv4Addr=s.parse().map_err(|_|deny())?;if a.to_string()!=s{return Err(deny());}Ok(a)}
 fn generation(app:&AppHandle,window:&WebviewWindow)->Result<u64,String>{crate::local_main(window)?;app.state::<crate::mcp_host::McpHost>().pairing_generation().ok_or_else(deny)}
-async fn witness(app:&AppHandle,window:&WebviewWindow,owner:u64,expected:[u16;3])->Result<bool,String>{
+async fn witness(app:&AppHandle,window:&WebviewWindow,owner:u64,expected:[u16;3],activity:Arc<()>)->Result<bool,String>{
  if generation(app,window)?!=owner{return Err(deny());}
  let expected_url=window.url().map_err(|_|deny())?.to_string();
  let expected_version=format!("{}.{}.{}",expected[0],expected[1],expected[2]);
@@ -23,6 +23,7 @@ async fn witness(app:&AppHandle,window:&WebviewWindow,owner:u64,expected:[u16;3]
    let mut raw=PWSTR::null();
    if unsafe{core.Source(&mut raw)}.is_err()||CoTaskMemPWSTR::from(raw).to_string()!=expected_url{return;}
    let done=ExecuteScriptCompletedHandler::create(Box::new(move|status,json|{
+     let _activity=&activity;
      let value=if status.is_ok()&&json.len()<=128{serde_json::from_str::<RuntimeStatus>(&json).ok().filter(|row|row.version==expected_version).map(|row|row.connected)}else{None};
      let _=tx.send(value);Ok(())
    }));let script=CoTaskMemPWSTR::from(SCRIPT);unsafe{let _=core.ExecuteScript(*script.as_ref().as_pcwstr(),&done);}
@@ -66,12 +67,30 @@ async fn prove_fixture_port_closed(port:u16)->Result<(),String>{
  }
 }
 struct Active{peer:Identity,choice:EnabledChoice,endpoint:Option<Endpoint>,cache:Arc<StatusCache>,poll:JoinHandle<()>}
-impl Active{async fn stop(mut self){self.cache.invalidate();self.poll.abort();if let Some(e)=self.endpoint.take(){e.stop().await;}}}
+impl Active{async fn stop(mut self){self.cache.invalidate();self.poll.abort();if let Some(e)=self.endpoint.take(){e.stop().await;}let _=(&mut self.poll).await;}}
 impl Drop for Active{fn drop(&mut self){self.cache.invalidate();self.poll.abort();self.endpoint.take();}}
 #[derive(Default)]struct State{store:Option<(PathBuf,File)>,active:Option<Active>,approval:Option<EnabledChoice>}
-pub(crate) struct Host{state:Mutex<State>,serial:tokio::sync::Mutex<()>,epoch:watch::Sender<u64>,project:project::ProjectSlots,#[cfg(feature="top-ci")] fixture_ports:Mutex<Option<[u16;2]>>}
-impl Default for Host{fn default()->Self{let(epoch,_)=watch::channel(1);Self{state:Mutex::new(State::default()),serial:tokio::sync::Mutex::new(()),epoch,project:Default::default(),#[cfg(feature="top-ci")] fixture_ports:Mutex::new(None)}}}
+pub(crate) struct Host{state:Mutex<State>,serial:tokio::sync::Mutex<()>,epoch:watch::Sender<u64>,project:project::ProjectSlots,activity:Mutex<Vec<std::sync::Weak<()>>>,#[cfg(feature="top-ci")] fixture_ports:Mutex<Option<[u16;2]>>}
+impl Default for Host{fn default()->Self{let(epoch,_)=watch::channel(1);Self{state:Mutex::new(State::default()),serial:tokio::sync::Mutex::new(()),epoch,project:Default::default(),activity:Default::default(),#[cfg(feature="top-ci")] fixture_ports:Mutex::new(None)}}}
 impl Host{
+ // Weak receipts outlive slot removal until native task/child/receiver
+ // ownership is actually dropped. Admission serializes new IPC with hot hold.
+ pub(crate) fn activity(&self)->Result<Arc<()>,String>{
+  let mut ledger=self.activity.lock().map_err(|_|deny())?;
+  ledger.retain(|weak|weak.strong_count()!=0);
+  let token=Arc::new(());ledger.push(Arc::downgrade(&token));Ok(token)
+ }
+ pub(crate) fn hot_zero_other(&self)->Result<u32,String>{
+  let _serial=self.serial.try_lock().map_err(|_|"Native paired settings transition not idle")?;
+  let state=self.state.try_lock().map_err(|_|"Native paired status state not idle")?;
+  let project=self.project.hot_zero_other()?;
+  let mut ledger=self.activity.try_lock().map_err(|_|"Native paired cleanup inventory not idle")?;
+  ledger.retain(|weak|weak.strong_count()!=0);
+  let receipts=u32::try_from(ledger.len()).map_err(|_|"Native paired activity overflow")?;
+  // A stale/expired but retained owner slot is still a live ownership row.
+  // Only an actual stop/invalidation may remove it, never a renderer boolean.
+  receipts.checked_add(u32::from(state.active.is_some())).and_then(|n|n.checked_add(project)).ok_or_else(||"Native paired activity overflow".into())
+ }
  #[cfg(feature="top-ci")]
  pub(crate) fn fixture_selected(app:&AppHandle)->Result<bool,String>{Ok(proof_root(app)?.is_some())}
  fn epoch(&self)->u64{*self.epoch.borrow()}
@@ -132,10 +151,10 @@ pub(crate) async fn product_fixture(&self,app:&AppHandle,window:&WebviewWindow,a
     let id=selected(&book,revision,&peer,&fingerprint)?;let scope=scope_for(app,index,address(&ip)?)?;
     let choice=EnabledChoice{scope,port,peer:id.clone(),fingerprint:parse_fp(&fingerprint)?,owner};
     let(running,same,reuse)={let s=self.state.lock().map_err(|_|deny())?;let a=s.active.as_ref().filter(|a|a.endpoint.as_ref().is_some_and(|e|e.running()));(a.is_some(),a.is_some_and(|a|a.choice==choice),s.approval.as_ref()==Some(&choice))};if running{return if same{self.rows(app)}else{Err("请停止当前配对连接后再修改设置。".into())};}
-    let version=active_version(app)?.ok_or("官方 DKTS 状态源未就绪。")?;let cache=Arc::new(StatusCache::new(owner,version));cache.publish(owner,witness(app,window,owner,version).await?).map_err(|_|deny())?;let plan=EnablePlan::new(scope,port,&book,&key,id.clone(),&cache).map_err(|_|deny())?;let yes=if reuse{true}else{confirm(window,"启用配对连接",plan.message().map_err(|_|deny())?).await?};self.check(app,window,owner,epoch)?;if !yes{return self.rows(app);}
-    if active_version(app)?!=Some(version){return Err(deny());}cache.publish(owner,witness(app,window,owner,version).await?).map_err(|_|deny())?;if active_version(app)?!=Some(version){return Err(deny());}
-    let current=dpapi::load(&root,key.public_key())?;let endpoint=plan.activate(&current,key,cache.clone()).await.map_err(|_|deny())?;if self.check(app,window,owner,epoch).is_err()||active_version(app)?!=Some(version){endpoint.stop().await;return Err(deny());}
-    let task_cache=cache.clone();let a=app.clone();let w=window.clone();let mut change=self.epoch.subscribe();let poll=tokio::spawn(async move{loop{tokio::select!{biased;_=change.changed()=>break,_=tokio::time::sleep(Duration::from_secs(2))=>{}}if *change.borrow()!=epoch||!task_cache.current(owner)||active_version(&a).ok().flatten()!=Some(version){break;}match witness(&a,&w,owner,version).await{Ok(value)=>if task_cache.publish(owner,value).is_err(){break},Err(_)=>break}}task_cache.invalidate();});
+    let version=active_version(app)?.ok_or("官方 DKTS 状态源未就绪。")?;let cache=Arc::new(StatusCache::new(owner,version));let activity=self.activity()?;cache.publish(owner,witness(app,window,owner,version,activity.clone()).await?).map_err(|_|deny())?;let plan=EnablePlan::new(scope,port,&book,&key,id.clone(),&cache).map_err(|_|deny())?;let yes=if reuse{true}else{confirm(window,"启用配对连接",plan.message().map_err(|_|deny())?).await?};self.check(app,window,owner,epoch)?;if !yes{return self.rows(app);}
+    if active_version(app)?!=Some(version){return Err(deny());}cache.publish(owner,witness(app,window,owner,version,activity.clone()).await?).map_err(|_|deny())?;if active_version(app)?!=Some(version){return Err(deny());}
+    let current=dpapi::load(&root,key.public_key())?;let endpoint=plan.activate_tracked(&current,key,cache.clone(),activity.clone()).await.map_err(|_|deny())?;if self.check(app,window,owner,epoch).is_err()||active_version(app)?!=Some(version){endpoint.stop().await;return Err(deny());}
+    let task_cache=cache.clone();let a=app.clone();let w=window.clone();let mut change=self.epoch.subscribe();let poll=tokio::spawn(async move{let _activity=activity;loop{tokio::select!{biased;_=change.changed()=>break,_=tokio::time::sleep(Duration::from_secs(2))=>{}}if *change.borrow()!=epoch||!task_cache.current(owner)||active_version(&a).ok().flatten()!=Some(version){break;}match witness(&a,&w,owner,version,_activity.clone()).await{Ok(value)=>if task_cache.publish(owner,value).is_err(){break},Err(_)=>break}}task_cache.invalidate();});
     let mut active=Some(Active{peer:id,choice:choice.clone(),endpoint:Some(endpoint),cache,poll});{let mut state=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{state.approval=Some(choice);state.active=active.take();}}
     if let Some(a)=active{a.stop().await;return Err(deny());}self.rows(app)
    }
@@ -153,6 +172,17 @@ mod tests{
   assert_eq!(prove_fixture_port_closed(port).await.unwrap_err(),"Fixture closed probe connected to a listener.");
   drop(listener);
   prove_fixture_port_closed(port).await.expect("exact loopback TCP closure must be explicit refusal");
+ }
+ #[test]
+ fn idle_witness_counts_receipts_until_actual_owner_release_and_refuses_contention(){
+  let h=Host::default();assert_eq!(h.hot_zero_other().unwrap(),0);
+  let receipt=h.activity().unwrap();let pending=receipt.clone();assert_eq!(h.hot_zero_other().unwrap(),1);
+  h.invalidate();drop(receipt);assert_eq!(h.hot_zero_other().unwrap(),1);
+  drop(pending);assert_eq!(h.hot_zero_other().unwrap(),0);
+  let guard=h.serial.try_lock().unwrap();assert!(h.hot_zero_other().is_err());drop(guard);
+  let guard=h.state.lock().unwrap();assert!(h.hot_zero_other().is_err());drop(guard);
+  let guard=h.activity.lock().unwrap();assert!(h.hot_zero_other().is_err());drop(guard);
+  assert_eq!(h.hot_zero_other().unwrap(),0);
  }
  #[test]fn default_host_no_listener_or_store(){let h=Host::default();let s=h.state.lock().unwrap();assert!(s.active.is_none()&&s.store.is_none()&&s.approval.is_none());}
  #[test]fn exact_choice_reuses_only_same_peer_key_route_port_owner(){let base=EnabledChoice{scope:NetScope::Loopback,port:8767,peer:lan_id([7;32]),fingerprint:[8;32],owner:9};let mut next=base.clone();assert!(base==next);next.port=8768;assert!(base!=next);next=base.clone();next.fingerprint=[9;32];assert!(base!=next);next=base.clone();next.owner=10;assert!(base!=next);let h=Host::default();h.state.lock().unwrap().approval=Some(base);h.take_active();assert!(h.state.lock().unwrap().approval.is_some());h.invalidate();assert!(h.state.lock().unwrap().approval.is_none());}

@@ -170,6 +170,11 @@ impl EnablePlan {
         local: Arc<DeviceKey>,
         source: Arc<StatusCache>,
     ) -> Result<Endpoint> {
+        self.activate_tracked(book,local,source,Arc::new(())).await
+    }
+    pub(crate) async fn activate_tracked(
+        self, book:&Book, local:Arc<DeviceKey>, source:Arc<StatusCache>, activity:Arc<()>,
+    )->Result<Endpoint>{
         if !self.scope.current()
             || !self.scope.allows_port(self.port)
             || self.revision != book.revision
@@ -217,6 +222,7 @@ impl EnablePlan {
         }
         let (stop, _) = watch::channel(false);
         let control = Arc::new(Control {
+            _activity:activity,
             route: self.scope,
             addr,
             source,
@@ -235,6 +241,7 @@ impl EnablePlan {
     }
 }
 struct Control {
+    _activity:Arc<()>,
     route: Scope,
     addr: SocketAddrV4,
     source: Arc<StatusCache>,
@@ -319,9 +326,10 @@ impl Endpoint {
 impl Drop for Endpoint {
     fn drop(&mut self) {
         self.control.stop_now();
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
+        // stop_now already revoked the route. Let the actor drop its listener
+        // and join canceled children; it retains the owner receipt until then.
+        // Aborting here could discard that receipt before child cleanup.
+        self.task.take();
     }
 }
 pub(crate) async fn query_on_scope(
@@ -450,9 +458,10 @@ mod tests {
         let kb = key();
         let sb = book(&ka, &b, &kb);
         let source = cache();
+        let receipt=Arc::new(());let witness=Arc::downgrade(&receipt);
         let endpoint = EnablePlan::new(Scope::Loopback, 0, &sb, &ka, b, &source)
             .unwrap()
-            .activate(&sb, ka, source.clone())
+            .activate_tracked(&sb, ka, source.clone(),receipt)
             .await
             .unwrap();
         let addr = endpoint.addr();
@@ -473,8 +482,10 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(result, Ok(0) | Err(_)));
+        assert_eq!(witness.strong_count(),1);
         source.invalidate();
         endpoint.stop().await;
+        assert_eq!(witness.strong_count(),0,"listener and pending children must all retire");
         for mut socket in open {
             let result = time::timeout(Duration::from_secs(2), socket.read(&mut byte))
                 .await

@@ -157,9 +157,6 @@ pub fn hosted_admit(window:&tauri::WebviewWindow,operation:Operation)->Result<Op
 #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="preview-updater"))))]
 pub fn hosted_snapshot(app:&tauri::AppHandle)->Result<Counts,String>{
  use tauri::Manager;
- // Optional network transports have not supplied a complete idle witness
- // yet. Never equate absence of a bookkeeping row to device quiescence.
- if cfg!(feature="paired-peer"){return Err("Optional native connectivity scope not known idle".into());}
  #[cfg(not(feature="official-hot-main"))]
  if crate::lan_project_native::selected(){return Err("Optional native sharing scope not known idle".into());}
  let tcp_sessions=app.state::<crate::tcp_runtime::TcpRuntime>().hot_zero_sessions()?;
@@ -167,6 +164,8 @@ pub fn hosted_snapshot(app:&tauri::AppHandle)->Result<Counts,String>{
  let ai_requests=app.state::<crate::agent_transport::AgentTransport>().hot_zero_requests()?;
  let smb_operations=app.state::<crate::smb_files_ipc::SmbFiles>().hot_zero_operations();
  let other=app.state::<crate::lan_web_ipc::LanWeb>().hot_zero_other()?;
+ #[cfg(feature="paired-peer")]
+ let other=other.checked_add(app.state::<crate::mcp_peer_ipc::PeerHost>().hot_zero_other()?).ok_or("Native paired inventory overflow")?;
  #[cfg(feature="official-hot-main")]
  let other=other.checked_add(if crate::lan_project_native::selected(){crate::lan_project_native::hot_zero_other(app)?}else{0}).ok_or("Native sharing inventory overflow")?;
  Ok(Counts{tcp_sessions,smb_operations,mcp_servers,mcp_requests,ai_requests,other,..Counts::default()})
@@ -178,6 +177,22 @@ mod tests{
  fn provider()->Provider{Provider{plugin_id:"builtin.connectivity-center".into(),version:"1.2.12".into()}}
  fn empty()->Result<Counts,String>{Ok(Counts::default())}
  fn held(g:&Gate,o:&MainOwner,p:&Provider)->Witness{match g.reserve(o,p,empty).unwrap(){Reservation::Ready(w)=>w,_=>panic!("unexpected busy")}}
+ #[cfg(all(windows,feature="paired-peer"))]
+ #[test]
+ fn actual_paired_inventory_and_atomic_admission_allow_only_idle(){
+  let g=Gate::default();let o=owner('a',"1.0.0");let p=provider();
+  let host=crate::mcp_peer_ipc::PeerHost::default();
+  let probe=||host.hot_zero_other().map(|other|Counts{other,..Counts::default()});
+  let operation=g.admit(Operation::Other).unwrap();assert_eq!(g.reserve(&o,&p,probe).unwrap(),Reservation::Deferred);
+  let live_receipt=host.activity().unwrap();drop(operation);
+  assert_eq!(g.reserve(&o,&p,probe).unwrap(),Reservation::Deferred);
+  host.invalidate();
+  assert_eq!(g.reserve(&o,&p,probe).unwrap(),Reservation::Deferred);
+  drop(live_receipt);
+  let w=match g.reserve(&o,&p,probe).unwrap(){Reservation::Ready(w)=>w,_=>panic!("retired paired inventory must become idle")};
+  assert!(g.admit(Operation::McpClient).is_err());assert!(g.admit(Operation::Other).is_err());
+  assert!(g.verify_idle(&w,probe));g.abort(&w).unwrap();assert!(g.admit(Operation::Other).is_ok());
+ }
  #[test]
  fn a_busy_or_unknown_resource_defers_untouched(){
   let g=Gate::default();let o=owner('a',"1.0.0");let p=provider();

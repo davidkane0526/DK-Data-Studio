@@ -29,6 +29,8 @@ pub(crate) enum ProjectRequest {
 }
 #[tauri::command]
 pub async fn paired_project(app:AppHandle,window:WebviewWindow,host:State<'_,PeerHost>,request:ProjectRequest)->Result<Value,String>{
+    #[cfg(all(windows,any(feature="top-ci",all(target_arch="x86_64",feature="official-hot-main"))))]
+    let _connectivity_admission=crate::connectivity_hot_idle::hosted_admit(&window,crate::connectivity_hot_idle::Operation::Other)?;
     crate::local_main(&window)?;
     #[cfg(all(windows,feature="paired-peer"))]
     {return host.project_command(&app,&window,request).await;}
