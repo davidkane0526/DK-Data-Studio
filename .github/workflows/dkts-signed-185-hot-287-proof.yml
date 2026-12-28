@@ -1,0 +1,17 @@
+name: Signed DKTS 0.3.185 hot official 0.8.287 update and resource card
+on:
+  push:
+    branches: [proof/dkts-185-signed-hot-287]
+permissions:
+  contents: read
+jobs:
+  signed-hot:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/dkts-185-signed-hot-287' && contains(github.event.head_commit.message, '[signed-185-hot-287-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./scripts/windows-host-ab/Probe-Dkts185SignedHot287.ps1
