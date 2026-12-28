@@ -512,15 +512,18 @@ mod tests{
         let mut new=old;new[0]=12;new[33..49].fill(3);assert_eq!(encode_event(&v2).unwrap(),new);assert_eq!(decode_event(new).unwrap(),v2);
         let mut malformed=new;malformed[49]=1;assert!(decode_event(malformed).is_err());
         let r=root();let s=scope();let mut j=DurableJournal::create(r.path(),s.clone()).unwrap();reserve(&mut j);j.append(&s,v2).unwrap();
-        let original=fs::read(r.path().join(LOG)).unwrap();assert!(j.append(&s,Event::Bind{request:t(1),permit:t(2),run:t(4)}).is_err());assert!(j.is_sticky());drop(j);
+        #[cfg(windows)] assert_eq!(fs::read(r.path().join(LOG)).unwrap_err().raw_os_error(),Some(32));
+        let pos=j.log.stream_position().unwrap();j.log.seek(SeekFrom::Start(0)).unwrap();let mut original=Vec::new();j.log.read_to_end(&mut original).unwrap();j.log.seek(SeekFrom::Start(pos)).unwrap();
+        assert!(j.append(&s,Event::Bind{request:t(1),permit:t(2),run:t(4)}).is_err());assert!(j.is_sticky());drop(j);
         let j=DurableJournal::reopen_for_inspection(r.path(),s).unwrap();assert_eq!(j.recovery_state(),RecoveryState::CommittedUncertain);
-        assert_eq!(j.recovery_run(),Some(t(3)));assert_eq!(j.unbound_claim(),Some(UnboundClaim{request:t(1),permit:t(2),reserved_run:Some(t(3))}));assert_eq!(fs::read(r.path().join(LOG)).unwrap(),original);
+        assert_eq!(j.recovery_run(),Some(t(3)));assert_eq!(j.unbound_claim(),Some(UnboundClaim{request:t(1),permit:t(2),reserved_run:Some(t(3))}));drop(j);assert_eq!(fs::read(r.path().join(LOG)).unwrap(),original);
     }
     #[test]fn old_unbound_claim_never_inferred_no_launch(){
         let r=root();committed(r.path());let old=fs::read(r.path().join(LOG)).unwrap();let s=scope();
         let mut j=DurableJournal::reopen_for_inspection(r.path(),s.clone()).unwrap();assert_eq!(j.recovery_state(),RecoveryState::CommittedUncertain);
         assert_eq!(j.recovery_run(),None);assert_eq!(j.unbound_claim(),Some(UnboundClaim{request:t(1),permit:t(2),reserved_run:None}));
-        assert!(j.append(&s,Event::NoLaunch{request:t(1),permit:t(2)}).is_err());assert_eq!(fs::read(r.path().join(LOG)).unwrap(),old);
+        #[cfg(windows)] assert_eq!(fs::read(r.path().join(LOG)).unwrap_err().raw_os_error(),Some(32));
+        assert!(j.append(&s,Event::NoLaunch{request:t(1),permit:t(2)}).is_err());drop(j);assert_eq!(fs::read(r.path().join(LOG)).unwrap(),old);
     }
 
     #[test]fn synthetic_journal_explicitly_rejects_recovery_tag13(){

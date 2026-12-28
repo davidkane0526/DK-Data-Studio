@@ -112,7 +112,15 @@ impl ProfileJournalManager{
         let manager=if newly_created{profile.create_private_child(MANAGER)?}else{profile.open_private_child(MANAGER)?};
         // Existing manager missing its original lock means an incomplete
         // initialization, not permission to silently start a blank history.
-        let lock=private_fs::open_private_file(&manager,"manager.lock",newly_created,false)?;
+        let lock=match private_fs::open_private_file(&manager,"manager.lock",newly_created,false){
+            Ok(lock)=>lock,
+            // Windows exclusive share_mode(0) rejects a second open before
+            // try_lock. Report the actual manager-lock contention as Busy;
+            // no ACL/open/lock permission is changed or bypassed.
+            #[cfg(windows)]
+            Err(e) if !newly_created&&e.raw_os_error()==Some(32)=>return Err(io::Error::new(io::ErrorKind::WouldBlock,"another profile journal manager owns the native lock")),
+            Err(e)=>return Err(e),
+        };
         match lock.try_lock(){
             Ok(())=>(),
             Err(fs::TryLockError::WouldBlock)=>return Err(io::Error::new(io::ErrorKind::WouldBlock,"another profile journal manager owns the native lock")),
@@ -493,7 +501,8 @@ mod tests{
         let p=profile();let s=scope(1);let m=ProfileJournalManager::open_profile(p.path()).unwrap();let j=m.create_scope(s.clone()).unwrap();let id=j.id();
         let mut l=start(j,&s);finish(&mut l,Shutdown::CommandsSent);
         let path=p.path().join(MANAGER).join(id.name()).join("paired-run-control-v1.log");
-        let before=fs::read(&path).unwrap();assert!(matches!(l.journal().events()[1],Event::Claim{..}));
+        #[cfg(windows)] assert_eq!(fs::read(&path).unwrap_err().raw_os_error(),Some(32));
+        let before=l.journal_mut().journal.proof_owned_log_snapshot().unwrap();assert!(matches!(l.journal().events()[1],Event::Claim{..}));
         l.reserve(&s,t(5),s.selection).unwrap();l.claim_v2(&s,t(5),t(6),t(7)).unwrap();drop(l);drop(m);
         let after=fs::read(&path).unwrap();assert_eq!(&after[..before.len()],&before[..]);
         let m=ProfileJournalManager::open_profile(p.path()).unwrap();assert!(m.ensure_ready().is_err());

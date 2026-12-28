@@ -365,6 +365,14 @@ impl DurableJournal{
         Ok(Self{_lock:lock,log,anchor:anchor_file,root:root.to_path_buf(),scope,history,events,log_tail,anchor_tail,count,sticky:false,reopened:true})
     }
     pub fn events(&self)->&[Event]{&self.events}
+    // Test-only byte witness through the already-owned exclusive handle.
+    // Windows intentionally rejects opening the same path while held.
+    #[cfg(test)]
+    pub(super) fn proof_owned_log_snapshot(&mut self)->io::Result<Vec<u8>>{
+        let pos=self.log.stream_position()?;self.log.seek(SeekFrom::Start(0))?;
+        let mut bytes=Vec::new();let read=self.log.read_to_end(&mut bytes);
+        self.log.seek(SeekFrom::Start(pos))?;read?;Ok(bytes)
+    }
     pub fn recovery_state(&self)->RecoveryState{self.history.state()}
     pub fn unbound_claim(&self)->Option<UnboundClaim>{self.history.unbound_claim()}
     /// Native only: exact bound or durably reserved token, not evidence
