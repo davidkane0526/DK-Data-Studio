@@ -35,38 +35,60 @@
   if(v&&typeof v==='object')return ['object',Object.keys(v).sort().map(k=>[k,canonical(v[k])])];
   return ['undefined'];
  };
- async function originalArchiveDigest(){
+ // Read-only diagnostics, no raw values, IDs, project names or capability
+ // secrets in CI logs. A missing AI slice is distinguished from lost raw
+ // tables, mismatched original owner, invalid metadata and changed digest.
+ let lastRestartObservation='',restartOwner='';
+ function restartTrace(row){
+   if(!resume)return;
+   const line=JSON.stringify(row);if(line===lastRestartObservation)return;
+   lastRestartObservation=line;console.log('BRANDED_PRODUCT_TRACE archive-restart-observation '+line);
+ }
+ async function originalArchiveDigest(expectedDigest=null){
    const context=await ask('context'),rows=context.runs.filter(x=>/^dkts-routine-paired-[a-f0-9]{32}$/.test(x.id));
-   if(rows.length!==2)return null;
+   const observation={aiRuns:rows.length,aiValid:0,rawTables:0,rawRows:0,digestMatch:false};
+   if(resume){
+    const descriptors=await kernel('data.artifacts.list',{kind:'data.table'});
+    const tables=descriptors.filter(t=>typeof t.id==='string'&&/^dkts:kxci:dkts-routine-paired-[a-f0-9]{32}(?:-|$)/.test(t.id));
+    observation.rawTables=tables.length;
+    observation.rawRows=tables.reduce((n,t)=>n+(Number.isSafeInteger(t.rowCount)?t.rowCount:0),0);
+   }
+   const invalid=()=>{restartTrace(observation);return null;};
+   if(rows.length!==2)return invalid();
    const records=await Promise.all(rows.map(row=>ask('run_record',{runId:row.id})));
-   if(records.some(x=>x.publicationDeferred||x.source!=='paired-selected-routine'||x.state!=='completed'||x.rows!==8||x.shutdown!=='commands-sent'||!x.artifactIds?.length))return null;
+   const valid=x=>!x.publicationDeferred&&x.source==='paired-selected-routine'&&x.state==='completed'&&x.rows===8&&x.shutdown==='commands-sent'&&x.artifactIds?.length;
+   observation.aiValid=records.filter(valid).length;
+   if(observation.aiValid!==2)return invalid();
    const witnesses=[];
    for(const row of records.sort((a,b)=>a.id.localeCompare(b.id,'en'))){
     const tables=[];
     for(const id of row.artifactIds){
-     const table=await raw(id);if(!table||table.kind!=='data.table'||table.metadata?.rawInstrumentResponse!==true)return null;
+     const table=await raw(id);if(!table||table.kind!=='data.table'||table.metadata?.rawInstrumentResponse!==true)return invalid();
      const {createdAt,updatedAt,...exact}=table;tables.push(exact);
     }
     witnesses.push({id:row.id,state:row.state,shutdown:row.shutdown,rows:row.rows,artifactIds:row.artifactIds,tables});
    }
    const bytes=new TextEncoder().encode(JSON.stringify(canonical({projectId:owner()?.projectId,witnesses})));
-   return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
+   const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
+   observation.digestMatch=expectedDigest!==null&&digest===expectedDigest;restartTrace(observation);return digest;
  }
  try{
     await until('Actual owner ready',()=>window.DKDSKernel&&window.DKDSData&&tabs()&&owner()?.mount>0);
     if(provider){
       assert(window.DKDSProduct?.appId==='studio.dk.test'&&window.DKDSProduct?.protectExistingData===true,'actual DKTS brand/protected data identity');
-      await until('Actual selected signed renderer capability .9001',()=>document.querySelector('#dktsKeithley4200Page [data-dkts-nav]')&&window.DKDSCapabilities?.get?.('dkts.paired-test-context')?.version==='0.8.9001');
-      // Native identity must report the actual selected .9001, not the .290
+      await until('Actual selected signed renderer capability .9002',()=>document.querySelector('#dktsKeithley4200Page [data-dkts-nav]')&&window.DKDSCapabilities?.get?.('dkts.paired-test-context')?.version==='0.8.9002');
+      // Native identity must report the actual selected .9002, not the .290
       // baseline or a fallback. Actual production route binds this digest.
       const signed=await invoke('official_dkts_plugin',{request:{operation:'list'}});
-      assert(signed?.fallback==null&&signed?.trialIds?.length===0&&signed?.packages?.length===1&&signed.packages[0].manifest?.version==='0.8.9001','actual signed selected fixture version');
+      assert(signed?.fallback==null&&signed?.trialIds?.length===0&&signed?.packages?.length===1&&signed.packages[0].manifest?.version==='0.8.9002','actual signed selected fixture version');
       await until('Full recovery initialized',async()=>{const s=await ask('status');return s.workspaceEditBlocker===null});
       if(resume){
         stage='restart-exact-original-archive';
         const expectedDigest=await probe('peer-brand-recovery-witness-read');
         assert(typeof expectedDigest==='string'&&/^[a-f0-9]{64}$/.test(expectedDigest),'bounded original archive witness');
-        await until('actual old project and measurement archive restored',async()=>await originalArchiveDigest()===expectedDigest,90000);
+        const initialDiagnosis=await cmd({action:'mcp_run_recovery'});
+        restartOwner=JSON.stringify({state:initialDiagnosis.state,stage:initialDiagnosis.stage,currentProjectMatch:initialDiagnosis.currentProjectMatch===true,runLinked:initialDiagnosis.runLinked===true,archiveRecoveryEligible:initialDiagnosis.archiveRecoveryEligible===true});
+        await until('actual old project and measurement archive restored',async()=>await originalArchiveDigest(expectedDigest)===expectedDigest,90000);
         const idle=await ask('status');
         assert(!idle.run?.running,'no actual run after recovery restart');
         const unsupportedDevice=await queryDevice('identityStats').then(()=>false,()=>true);
@@ -260,5 +282,5 @@
     }
     await until('native client detached',()=>probe('peer-scope-idle'),30000);
     await invoke('top_fixture_report',{passed:true,message:'PASS native paired branded receiver: explicit independent purposes'});
- }catch(error){await invoke('top_fixture_report',{passed:false,message:'FAIL actual branded paired '+(provider?'provider':'receiver')+' stage='+stage+': '+String(error?.message||error).slice(0,180)});}
+ }catch(error){const diagnostic=resume?'\nBRANDED_PRODUCT_TRACE archive-restart-owner '+restartOwner+'\nBRANDED_PRODUCT_TRACE archive-restart-observation '+lastRestartObservation:'';await invoke('top_fixture_report',{passed:false,message:'FAIL actual branded paired '+(provider?'provider':'receiver')+' stage='+stage+': '+String(error?.message||error).slice(0,180)+diagnostic});}
 })();
