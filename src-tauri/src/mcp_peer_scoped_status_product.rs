@@ -179,6 +179,8 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
             let p=std::env::var("DKDS_PAIRED_SCOPE_PROOF_PORT").map_err(|_|deny())?.parse::<u16>().map_err(|_|deny())?;
             if p<1024||matches!(p,8766|8767|8768){return Err(deny())}Ok(json!(p))
         }
+        "peer-scope-pair-ready"=>{new_file(&root.join("scoped-pair-ready"),b"ready")?;Ok(json!(true))}
+        "peer-scope-pair-finished"=>Ok(json!(existing(&root.join("scoped-pair-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
         "peer-scope-ready"=>{new_file(&root.join("scoped-ui-ready"),b"ready")?;Ok(json!(true))}
         "peer-scope-switch"=>Ok(json!(existing(&root.join("scoped-connected"),5)?.as_deref()==Some(b"true".as_slice()))),
         "peer-scope-finish"=>Ok(json!(existing(&root.join("scoped-finish"),4)?.as_deref()==Some(b"done".as_slice()))),

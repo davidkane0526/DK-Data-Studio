@@ -228,10 +228,13 @@ function Approve-Card($app,$other){
  $pending=Join-Path $app.Root "scoped-other-card.tmp";$destination=Join-Path $app.Root "scoped-other-card.json"
  Set-Content -LiteralPath $pending -NoNewline -Encoding UTF8 -Value $other.card
  Move-Item -LiteralPath $pending -Destination $destination
+ Wait-File $app.Process (Join-Path $app.Root 'scoped-pair-ready') 30
+ Hit-Control $app '配对'
  $row=Wait-Prompt $app.Process '确认设备配对' $true
  if($row.Fingerprint -cne $other.fingerprint -or $row.Device -cne $other.peer){throw 'Pair prompt did not identify the counterpart'}
  Click-Prompt $app.Process '确认设备配对' $row $true
  Wait-Gone $app.Process '确认设备配对' $row.Handle
+ Set-Content -LiteralPath (Join-Path $app.Root 'scoped-pair-finished') -NoNewline -Encoding ascii -Value 'done'
  Wait-File $app.Process (Join-Path $app.Root 'scoped-ui-ready')
  Write-Host ('PRESENT PAIRED SCOPE UI: '+$app.Role)
 }

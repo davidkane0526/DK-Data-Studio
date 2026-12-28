@@ -697,19 +697,10 @@
         cap.register('com.dkts.keithley-4200',id,{version:'0.0.1',remote:false,methods:{snapshot:()=>({connected})}});
         try{
           pairedFixtureStage='scoped-own-card';const own=await cmd({action:'initialize'});if(!own.initialized||!own.ownCard)throw Error('No synthetic public card');
-          await probe('peer-scope-own-card');
-          // The harness writes only the OTHER synthetic card while this exact
-          // window is focused. Actual native Pair approval remains mandatory.
-          let remote=null;
-          const until=Date.now()+120000;
-          while(Date.now()<until){remote=await probe('peer-scope-other-card');if(remote)break;await pause(150);}
-          if(!remote||remote.peer===own.peers?.[0]?.id||remote.card===own.ownCard)throw Error('Different fixture identity required');
-          pairedFixtureStage='scoped-pair';const paired=await cmd({action:'pair',card:remote.card});
-          if(paired.peers.length!==1||paired.peers[0].id!==remote.peer||paired.peers[0].fingerprint!==remote.fingerprint)throw Error('Real local Pair was not approved');
-          if((await cmd({action:'mcp_status'})).client||(await cmd({action:'mcp_status'})).serving)throw Error('Pair auto-granted scope');
+          // Open the ordinary settings page before exchange. The fixture only
+          // provides public synthetic card text; the actual Pair button and
+          // each native consent are exercised with real owned-window input.
           pairedFixtureStage='scoped-open-ui';
-          // Open only the application's Settings page; no endpoint or consent
-          // button is simulated by JS. Native harness will physically click.
           const menu=document.getElementById('manageMenu');
           const leaf=await waitFor('MCP settings command',()=>[...menu.querySelectorAll('button')].find(b=>b.textContent.trim()==='AI Agent / MCP…'));
           document.getElementById('manageMenuBtn').click();leaf.click();
@@ -718,6 +709,27 @@
             return document.querySelector('#dkaiPeerMcpPanel:not(.hidden)')&&b;
           });
           const get=id=>document.getElementById('dkaiPeer'+id);
+          await waitFor('real Pair control',()=>get('Pair')&&!get('Pair').disabled);
+          await probe('peer-scope-own-card');
+          let remote=null;
+          const until=Date.now()+120000;
+          while(Date.now()<until){remote=await probe('peer-scope-other-card');if(remote)break;await pause(150);}
+          if(!remote||remote.peer===own.peers?.[0]?.id||remote.card===own.ownCard)throw Error('Different fixture identity required');
+          pairedFixtureStage='scoped-pair-ui';get('Card').value=remote.card;get('Card').dispatchEvent(new Event('input',{bubbles:true}));
+          await probe('peer-scope-pair-ready');
+          // Do not contend for the native pairing lock while a real modal
+          // owns it. A fixture timing marker never grants or infers approval.
+          const dialogUntil=Date.now()+90000;let ended=false;
+          while(Date.now()<dialogUntil){if(await probe('peer-scope-pair-finished')){ended=true;break;}await pause(150);}
+          if(!ended)throw Error('Native Pair dialog did not finish');
+          let paired=null;const pairUntil=Date.now()+10000;
+          while(Date.now()<pairUntil){
+            try{const current=await cmd({action:'status'});if(current.peers.length) {paired=current;break;}}
+            catch(e){if(String(e?.message||e)!=='正在处理配对设置。')throw e;}
+            await pause(200);
+          }
+          if(!paired||paired.peers.length!==1||paired.peers[0].id!==remote.peer||paired.peers[0].fingerprint!==remote.fingerprint)throw Error('Real Pair button and native identity approval were not completed');
+          if((await cmd({action:'mcp_status'})).client||(await cmd({action:'mcp_status'})).serving)throw Error('Pair auto-granted scope');
           get('Target').value='127.0.0.1';get('Target').dispatchEvent(new Event('input',{bubbles:true}));
           get('McpPort').value=String(await probe('peer-scope-port'));get('McpPort').dispatchEvent(new Event('input',{bubbles:true}));
           // The existing peer and interface selectors auto-select the single

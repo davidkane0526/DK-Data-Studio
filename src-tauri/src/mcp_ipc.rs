@@ -125,7 +125,7 @@ pub async fn mcp_fixture_probe(
         return Err("Native test fixture disabled.".into());
     }
     #[cfg(all(windows,feature="top-ci",feature="paired-peer"))]
-    if matches!(probe.as_str(),"peer-product-card"|"peer-product-read"|"peer-product-closed"|"peer-scope-own-card"|"peer-scope-other-card"|"peer-scope-port"|"peer-scope-ready"|"peer-scope-switch"|"peer-scope-finish"){return crate::mcp_peer_ipc::product_fixture(&app,&window,&probe).await;}
+    if matches!(probe.as_str(),"peer-product-card"|"peer-product-read"|"peer-product-closed"|"peer-scope-own-card"|"peer-scope-other-card"|"peer-scope-port"|"peer-scope-pair-ready"|"peer-scope-pair-finished"|"peer-scope-ready"|"peer-scope-switch"|"peer-scope-finish"){return crate::mcp_peer_ipc::product_fixture(&app,&window,&probe).await;}
     let status = host.status(&path, None)?;
     if !status.running {
         return Err("Native MCP fixture not running.".into());
