@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Overlay, [string]$UiBaselineSnapshot, [string]$PythonResourceRoot, [switch]$OfficialHotMain, [switch]$PairedStatusMcp, [switch]$PairedTestContextMcp)
+param([Parameter(Mandatory=$true)][string]$Overlay, [string]$UiBaselineSnapshot, [string]$PythonResourceRoot, [switch]$OfficialHotMain, [switch]$PairedStatusMcp, [switch]$PairedTestContextMcp, [switch]$PairedSelectedRoutineMcp)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) { throw 'Hosted CI preview build only.' }
 $overlayPath = (Resolve-Path -LiteralPath $Overlay).Path
@@ -44,6 +44,7 @@ try {
   # set. Only an explicitly reviewed release_request bool passes this switch.
   # Compilation grants no identity, purpose, session or network permission.
   if ($PairedTestContextMcp -and !$PairedStatusMcp) { throw 'Current-test MCP requires an explicit paired-status opt-in.' }
+  if ($PairedSelectedRoutineMcp -and (!$PairedStatusMcp -or !$PairedTestContextMcp)) { throw 'Selected-routine MCP requires both explicit read-only paired MCP opt-ins.' }
   if ($PairedStatusMcp) {
     if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Opt-in paired status MCP release requires an isolated hosted runner.' }
     $product = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
@@ -60,7 +61,19 @@ try {
       }
       $features += ',paired-test-context-candidate'
     }
+    if ($PairedSelectedRoutineMcp) {
+      # Only the actual normal native product feature. The generic DKDS host
+      # is a receiver, not a branded signed 4200A provider. Branded builds
+      # must include the official hot host and the canonical bridge package.
+      if ($env:DKDS_PAIRED_PROOF -or $env:DKDS_PAIRED_SCOPE_PROOF_PORT -or $env:DKTS_PAIRED_RENDERER_SOURCE -or $env:DKDS_DC_TOP_TRACE) { throw 'Selected-routine product must not contain an active proof fixture.' }
+      if ($exactDKTS) {
+        if (!$OfficialHotMain) { throw 'Selected-routine provider requires the official branded main host.' }
+        if ($manifest.id -cne 'com.dkts.keithley-4200' -or [version]$manifest.version -lt [version]'0.8.290' -or $manifest.scripts -cnotcontains 'paired-routine-bridge.js' -or !(Test-Path -LiteralPath src/plugins/dkts-4200a/paired-routine-bridge.js -PathType Leaf)) { throw 'The canonical DKTS plugin with the selected-routine bridge (0.8.290 or later) is required.' }
+      }
+      $features += ',paired-run-product-candidate'
+    }
   }
+  if ($features.Split(',') | Where-Object { $_ -cin @('top-ci','dkts-shadow-ci','paired-run-control-candidate','paired-run-renderer-candidate','paired-run-product-branded-proof','official-hot-main-proof') }) { throw 'Proof-only features are forbidden in a signed release.' }
   node scripts/prepare-tauri-desktop.cjs
   if ($LASTEXITCODE -ne 0) { throw 'Preview renderer staging failed.' }
   if ($OfficialHotMain) {

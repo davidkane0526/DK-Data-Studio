@@ -126,6 +126,12 @@ pub async fn mcp_fixture_probe(
     }
     #[cfg(all(windows,feature="top-ci",feature="paired-peer"))]
     if matches!(probe.as_str(),"peer-product-card"|"peer-product-read"|"peer-product-closed"|"peer-scope-own-card"|"peer-scope-other-card"|"peer-scope-port"|"peer-scope-pair-ready"|"peer-scope-pair-finished"|"peer-scope-ready"|"peer-scope-switch"|"peer-scope-project-switch"|"peer-scope-project-switched"|"peer-scope-finish"){return crate::mcp_peer_ipc::product_fixture(&app,&window,&probe).await;}
+    // This additional zero-activity observation belongs only to the strict
+    // hosted selected-routine proof. It is not an ordinary MCP command.
+    #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+    if probe=="peer-scope-idle"&&crate::lan_project_native::paired_run_fixture_selected(){
+        return crate::mcp_peer_ipc::product_fixture(&app,&window,&probe).await;
+    }
     let status = host.status(&path, None)?;
     if !status.running {
         return Err("Native MCP fixture not running.".into());

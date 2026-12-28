@@ -37,7 +37,7 @@ async fn confirm(window:&WebviewWindow,title:&str,message:String)->Result<bool,S
 fn proof_root(app:&AppHandle)->Result<Option<PathBuf>,String>{
  if !std::env::args().any(|a|a=="--paired-peer-product-proof"){return Ok(None);}
  let phase=std::env::var("DKDS_TOP_QA_PHASE").map_err(|_|deny())?;
- if app.config().identifier!="com.dk.datastudio.tauripreview"||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||!(matches!(phase.as_str(),"mcp-peer-product"|"mcp-peer-product-reopen")||(cfg!(feature="paired-status-mcp-candidate")&&matches!(phase.as_str(),"mcp-peer-scope-provider"|"mcp-peer-scope-receiver"))||crate::lan_project_native::paired_context_fixture_selected()){return Err(deny());}
+ if app.config().identifier!="com.dk.datastudio.tauripreview"||std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||!(matches!(phase.as_str(),"mcp-peer-product"|"mcp-peer-product-reopen")||(cfg!(feature="paired-status-mcp-candidate")&&matches!(phase.as_str(),"mcp-peer-scope-provider"|"mcp-peer-scope-receiver"))||crate::lan_project_native::paired_context_fixture_selected()||crate::lan_project_native::paired_run_fixture_selected()){return Err(deny());}
  let tmp=fs::canonicalize(std::env::var_os("RUNNER_TEMP").ok_or_else(deny)?).map_err(|_|deny())?;
  let root=fs::canonicalize(std::env::var_os("DKDS_TOP_QA_DIR").ok_or_else(deny)?).map_err(|_|deny())?;
  let parent=root.parent().ok_or_else(deny)?;let name=parent.file_name().and_then(|x|x.to_str()).ok_or_else(deny)?;let prefix="dkds-peer-product-";
@@ -111,7 +111,7 @@ impl Host{
 pub(crate) async fn product_fixture(&self,app:&AppHandle,window:&WebviewWindow,action:&str)->Result<Value,String>{
  let fixture=proof_root(app)?.ok_or_else(deny)?;let owner=generation(app,window)?;
  #[cfg(feature="paired-status-mcp-candidate")]
- if matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("mcp-peer-scope-provider"|"mcp-peer-scope-receiver"))||crate::lan_project_native::paired_context_fixture_selected(){
+ if matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("mcp-peer-scope-provider"|"mcp-peer-scope-receiver"))||crate::lan_project_native::paired_context_fixture_selected()||crate::lan_project_native::paired_run_fixture_selected(){
    return scoped_mcp::fixture(self,app,window,&fixture,action);
  }
  if std::env::var("DKDS_TOP_QA_PHASE").as_deref()!=Ok("mcp-peer-product"){return Err(deny());}

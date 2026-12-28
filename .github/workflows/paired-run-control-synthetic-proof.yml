@@ -1,0 +1,58 @@
+name: Paired selected routine synthetic proof
+on:
+  push:
+    branches: [proof/paired-run-control-synthetic-65]
+permissions:
+  contents: read
+jobs:
+  native-contract:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-run-control-synthetic-65' && contains(github.event.head_commit.message, '[paired-run-synthetic-65-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 38
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/mcp-paired-peer-settings.test.cjs tests/tauri-paired-peer-ui.test.cjs tests/tauri-mcp-host.test.cjs
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Verify ledger, codec, synthetic actor, status, context and owner lifetime
+        shell: pwsh
+        run: |
+          $flags='paired-run-control-candidate,preview-updater,official-hot-main,native-project-sharing,top-ci'
+          foreach($name in @('mcp_peer_challenge','mcp_peer_ipc','connectivity_hot_idle','lan_project_native','mcp_http')){
+            cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags $name -- --nocapture
+            if($LASTEXITCODE -ne 0){throw "Native $name regression failed"}
+          }
+          $ordinary='custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-test-context-candidate,official-hot-main'
+          cargo +stable check --locked --release --manifest-path src-tauri/Cargo.toml --features "$ordinary,paired-run-control-candidate"
+          if($LASTEXITCODE -ne 0){throw 'Host without proof-only top-ci failed to compile'}
+  actual-two-apps:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-run-control-synthetic-65' && contains(github.event.head_commit.message, '[paired-run-synthetic-65-ui]')
+    runs-on: windows-latest
+    timeout-minutes: 38
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Build non-distributable synthetic-only candidate
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,paired-run-control-candidate,preview-updater,official-hot-main,native-project-sharing
+          if($LASTEXITCODE -ne 0){throw 'Synthetic candidate compile failed'}
+      - name: Verify real two-app pairing, bounded synthetic run ownership and retirement
+        shell: pwsh
+        run: |
+          ./scripts/prove-tauri-native-scoped-run.ps1

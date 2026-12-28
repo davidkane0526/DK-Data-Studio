@@ -35,6 +35,38 @@ disconnect or revoke pairing when finished. The current-test scope also
 ends when the original active project/tab changes; no new project is silently
 shared. Restart does not reconnect this paired route automatically.
 
+## Selected saved routine control (DKDS Tauri 0.1.66)
+
+A third, separate purpose is available on Windows Tauri. It is not a
+permission upgrade of either read-only purpose. DKDS is a receiving MCP
+client adapter; an official DKTS Tauri host with the signed 0.8.290 (or
+later compatible) 4200A bridge is required to provide this scope. No
+Electron/web/Android host exposes this new private native capability.
+
+Use the same mutual pairing and dedicated port procedure above, but select
+**选定流程控制** on both computers. In DKTS, first open and save the exact DC
+routine you intend to allow (currently DC system/point-by-point scan stages).
+Click **开放选定流程 MCP** and verify the actual paired identity and displayed
+saved stages and loop count. In the receiver, click **连接选定流程 MCP**, confirm
+the separate purpose, then **复制 MCP 配置**. Both applications require their
+own explicit native consent. Installing or restarting either host neither
+opens this port nor authorizes any routine.
+
+The four MCP tools are `dkts_selected_routine`,
+`dkts_start_selected_routine`, `dkts_run_status`, and `dkts_stop_owned_run`.
+Read the authorized selection first; use its exact selection token and a
+stable request ID for a start. Query the resulting bounded receipt by run
+token or original start request ID. Stop accepts only a run owned by that
+scope. A stop receipt does not guarantee physical shutdown; an unknown
+shutdown remains explicitly unknown. The scope cannot change the routine,
+parameters, terminals, devices or previous measurement records, and it
+cannot read raw scientific data. New actual measurements use append-only
+publication with exact scientific-identity checks in the new host. Older
+host versions retain ordinary plugin behavior but cannot expose this new
+native control scope. Revoking, modifying the authorized routine, changing
+project/tab, or losing exact ownership ends the scope; no auto-retry of an
+uncertain run or automatic reauthorization is implied.
+
 ## Ordinary Studio MCP via Tailscale Serve (unchanged)
 
 The ordinary Studio MCP listener does not bind to the LAN or internet. To reach it from another

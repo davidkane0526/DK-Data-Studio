@@ -14,7 +14,9 @@ function pairedStatusFeature(request){
   if(!request||(Object.hasOwn(request,'pairedStatusMcp')&&typeof request.pairedStatusMcp!=='boolean'))throw Error('Expected an explicit boolean pairedStatusMcp release feature.');
   if(Object.hasOwn(request,'pairedTestContextMcp')&&typeof request.pairedTestContextMcp!=='boolean')throw Error('Expected an explicit boolean pairedTestContextMcp release feature.');
   if(request.pairedTestContextMcp===true&&request.pairedStatusMcp!==true)throw Error('Current-test MCP requires an explicit paired-status opt-in.');
-  return request.pairedTestContextMcp===true?'paired-test-context-candidate':request.pairedStatusMcp===true?'paired-status-mcp-candidate':'ordinary';
+  if(Object.hasOwn(request,'pairedSelectedRoutineMcp')&&typeof request.pairedSelectedRoutineMcp!=='boolean')throw Error('Expected an explicit boolean pairedSelectedRoutineMcp release feature.');
+  if(request.pairedSelectedRoutineMcp===true&&(request.pairedStatusMcp!==true||request.pairedTestContextMcp!==true))throw Error('Selected-routine MCP requires both explicit read-only paired MCP opt-ins.');
+  return request.pairedSelectedRoutineMcp===true?'paired-run-product-candidate':request.pairedTestContextMcp===true?'paired-test-context-candidate':request.pairedStatusMcp===true?'paired-status-mcp-candidate':'ordinary';
 }
 function validateRequest(request,pubkey,currentVersion){
   channel.validateChannel();

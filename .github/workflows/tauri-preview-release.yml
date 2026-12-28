@@ -47,8 +47,121 @@ jobs:
             cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags $name -- --nocapture
             if ($LASTEXITCODE -ne 0) { throw "Native $name regression failed." }
           }
+  selected-routine-product:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-publish]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      DKDS_TAURI_OFFICIAL_HOT_MAIN: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual native Windows private ACL on hosted runner's default token
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --release --manifest-path scripts/paired-run-product-acl-harness/Cargo.toml -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Held native private ACL default token regression'}
+      - name: Same native ACL tests under a disposable actual standard Windows account
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $name='DkdsAcl'+[Guid]::NewGuid().ToString('N').Substring(0,10)
+          $secret=([Guid]::NewGuid().ToString('N')+'Z!7a')
+          $password=ConvertTo-SecureString $secret -AsPlainText -Force
+          $user=$env:COMPUTERNAME+'\'+$name
+          $prior=$null
+          $proof=Join-Path $env:RUNNER_TEMP ('dkds-standard-acl-'+[Guid]::NewGuid().ToString('N'))
+          try {
+            $null=New-LocalUser -Name $name -Password $password -Description 'Disposable isolated DKDS native ACL test' -AccountNeverExpires
+            New-Item -ItemType Directory -Path $proof | Out-Null
+            $bin=Get-ChildItem -Recurse -File -LiteralPath 'scripts/paired-run-product-acl-harness/target/release' -Filter 'paired_run_product_actor_held-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if(!$bin){throw 'Exact native test executable not found'}
+            Copy-Item -LiteralPath $bin.FullName -Destination (Join-Path $proof 'acl-proof.exe')
+            & icacls $proof /grant ("${user}:(RX)") | Out-Null
+            if($LASTEXITCODE -ne 0){throw 'Could not grant exact test folder traversal'}
+            & icacls (Join-Path $proof 'acl-proof.exe') /grant ("${user}:(RX)") | Out-Null
+            if($LASTEXITCODE -ne 0){throw 'Could not grant exact test binary read/execute'}
+            @'
+          $ErrorActionPreference='Stop'
+          $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Not a standard user token'}
+          Write-Output 'Actual standard user token confirmed (not administrator).'
+          # A shared parent-runner temp would grant mutation to another
+          # user's SID. Use the actual standard token's native profile.
+          # PowerShell's .NET KnownFolder lookup inherited the parent
+          # environment. Ask the actual current token's native profile.
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          using System.ComponentModel;
+          public static class DkdsNativeProfile {
+            [DllImport("userenv.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+            static extern bool GetUserProfileDirectory(IntPtr token,StringBuilder path,ref uint size);
+            public static string Profile(IntPtr token){
+              uint n=0;GetUserProfileDirectory(token,null,ref n);
+              if(n==0||n>32768)throw new Win32Exception(Marshal.GetLastWin32Error());
+              var path=new StringBuilder((int)n);
+              if(!GetUserProfileDirectory(token,path,ref n))throw new Win32Exception(Marshal.GetLastWin32Error());
+              return path.ToString();
+            }
+          }
+          "@
+          $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+          $local=Join-Path ([DkdsNativeProfile]::Profile($identity.AccessToken.DangerousGetHandle())) 'AppData\Local'
+          if(!(Test-Path -LiteralPath $local -PathType Container)){throw 'Actual standard token local profile unavailable'}
+          if((Get-Acl -LiteralPath $local).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value){throw 'Actual standard local profile owner mismatch'}
+          Write-Output 'Native profile resolved with current token and exact owner verified.'
+          $tmp=Join-Path $local ('DKDS-ACL-proof-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $tmp -ErrorAction Stop|Out-Null
+          try {
+            $env:TEMP=$tmp
+            $env:TMP=$tmp
+            Write-Output 'Testing in actual standard local profile, not parent runner shared scratch.'
+            & (Join-Path $PSScriptRoot 'acl-proof.exe') --nocapture --test-threads=1
+            $result=$LASTEXITCODE
+          } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction Stop }
+          exit $result
+          '@ | Set-Content -LiteralPath (Join-Path $proof 'standard.ps1') -Encoding UTF8
+            & icacls (Join-Path $proof 'standard.ps1') /grant ("${user}:(RX)") | Out-Null
+            $credential=[PSCredential]::new($user,$password)
+            $stdout=Join-Path $proof 'standard.stdout'
+            $stderr=Join-Path $proof 'standard.stderr'
+            $ps=Join-Path $PSHOME 'pwsh.exe'
+            $prior=Start-Process -FilePath $ps -Credential $credential -LoadUserProfile -WorkingDirectory $proof -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"'+(Join-Path $proof 'standard.ps1')+'"')) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            if(!$prior.WaitForExit(120000)){ $prior.Kill();throw 'Standard account ACL proof did not exit' }
+            Get-Content -LiteralPath $stdout
+            Get-Content -LiteralPath $stderr
+            if($prior.ExitCode -ne 0){throw 'Actual standard account native ACL regression'}
+          } finally {
+            if($prior -and !$prior.HasExited){$prior.Kill()}
+            Remove-LocalUser -Name $name -ErrorAction SilentlyContinue
+            if(Test-Path -LiteralPath $proof){Remove-Item -LiteralPath $proof -Recurse -Force -ErrorAction SilentlyContinue}
+          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact private platform binding and append-only raw publication
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Private product dependencies failed.' }
+          $env:DKDS_TAURI_OFFICIAL_HOT_MAIN='1'
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Private product renderer staging failed.' }
+          node --test tests/paired-routine-real-tauri-platform.test.cjs tests/mcp-paired-peer-settings.test.cjs tests/artifact-store-module-boundary.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Private platform or append-only publication failed.' }
+      - name: Test actual normal product (no top-ci or synthetic features)
+        shell: pwsh
+        run: |
+          $flags='custom-protocol,paired-run-product-candidate'
+          foreach ($name in @('mcp_peer_run_product::','scope_observation::tests::','ping_activity::tests::')) {
+            cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags $name -- --test-threads=1
+            if ($LASTEXITCODE -ne 0) { throw "Native selected-routine $name regression failed." }
+          }
   package:
-    needs: shared-ui-health
+    needs: [shared-ui-health, selected-routine-product]
     if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-publish]')
     environment: dkds-tauri-preview-release
     runs-on: windows-latest
@@ -94,10 +207,11 @@ jobs:
           # Optional scope is an explicit reviewed request, absent/false leaves
           # the ordinary signed installer unchanged.
           $pairedStatus = node scripts/tauri-preview-release.cjs paired-status-feature
-          if ($LASTEXITCODE -ne 0 -or $pairedStatus -cnotin @('ordinary','paired-status-mcp-candidate','paired-test-context-candidate')) { throw 'Invalid explicit paired status MCP feature request.' }
+          if ($LASTEXITCODE -ne 0 -or $pairedStatus -cnotin @('ordinary','paired-status-mcp-candidate','paired-test-context-candidate','paired-run-product-candidate')) { throw 'Invalid explicit paired status MCP feature request.' }
           $featureArgs = @{}
           if ($pairedStatus -ceq 'paired-status-mcp-candidate') { $featureArgs.PairedStatusMcp = $true }
           if ($pairedStatus -ceq 'paired-test-context-candidate') { $featureArgs.PairedStatusMcp = $true; $featureArgs.PairedTestContextMcp = $true }
+          if ($pairedStatus -ceq 'paired-run-product-candidate') { $featureArgs.PairedStatusMcp = $true; $featureArgs.PairedTestContextMcp = $true; $featureArgs.PairedSelectedRoutineMcp = $true }
           # Tauri config pins the separate product, install identity, endpoint and public key.
           ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json" -UiBaselineSnapshot "$env:RUNNER_TEMP/dkds-staged-ui-baseline" -PythonResourceRoot $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT @featureArgs
           if ($LASTEXITCODE -ne 0) { throw "Signed preview build failed." }

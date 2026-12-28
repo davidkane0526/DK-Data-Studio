@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU64,Ordering};
 use crate::mcp_peer_ipc::McpPurpose;
 #[cfg(feature="paired-test-context-candidate")]
 use super::super::direct_tls::endpoint::scoped_status::{ContextRead,TestContext,TestContextSource};
+#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+use super::super::direct_tls::endpoint::scoped_status::SyntheticRunSource;
 
 #[derive(Clone,PartialEq,Eq)]
 struct Choice{
@@ -84,7 +86,11 @@ impl Slots{
             json!({"peer":s.choice.peer.stable_peer,"address":e.address().to_string(),"purpose":s.choice.purpose.label()})));
         let client=state.client.as_ref().filter(|s|s.active()).and_then(|s|s.endpoint.as_ref().map(|e|
             json!({"peer":s.choice.peer.stable_peer,"target":e.target().to_string(),"address":e.url(),"purpose":s.choice.purpose.label()})));
-        Ok(json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"contextSupported":cfg!(feature="paired-test-context-candidate"),"serving":serving,"client":client}))
+        let fixture=crate::lan_project_native::paired_run_fixture_selected()&&proof_root(app)?.is_some();
+        #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+        let (product,provider)=(crate::mcp_peer_run_product::supported(),crate::mcp_peer_run_product::provider_ready(app));
+        #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))] let (product,provider)=(false,false);
+        Ok(json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"contextSupported":cfg!(feature="paired-test-context-candidate"),"runControlSupported":fixture||product,"runControlProduct":product,"runControlProviderAvailable":fixture||provider,"serving":serving,"client":client}))
     }
     fn still_current(&self,app:&AppHandle,window:&WebviewWindow,owner:u64,epoch:u64)->Result<(),String>{
         if self.epoch()!=epoch||generation(app,window)?!=owner{return Err(deny())}Ok(())
@@ -105,6 +111,17 @@ impl Slots{
                 #[cfg(feature="paired-test-context-candidate")]
                 {PurposeLease::grant_context_tracked(plan,current,activity).map_err(|_|deny())}
                 #[cfg(not(feature="paired-test-context-candidate"))]
+                {Err(deny())}
+            }
+            McpPurpose::SelectedRoutine=>{
+                #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+                if crate::mcp_peer_run_product::supported(){
+                    return PurposeLease::grant_run_product_tracked(plan,current,activity).map_err(|_|deny())
+                }
+                #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+                {if !crate::lan_project_native::paired_run_fixture_selected(){return Err(deny())}
+                    return PurposeLease::grant_run_fixture_tracked(plan,current,activity).map_err(|_|deny())}
+                #[cfg(not(all(windows,feature="top-ci",feature="paired-run-control-candidate")))]
                 {Err(deny())}
             }
         }
@@ -138,6 +155,14 @@ impl Slots{
             _=>return Err(deny()),
         };
         if purpose==McpPurpose::CurrentTest&&!cfg!(feature="paired-test-context-candidate"){return Err(deny())}
+        let selected_run=purpose==McpPurpose::SelectedRoutine;
+        #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+        let product_run=selected_run&&crate::mcp_peer_run_product::supported();
+        #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))] let product_run=false;
+        let run_fixture=selected_run&&!product_run;
+        if run_fixture&&(!crate::lan_project_native::paired_run_fixture_selected()||proof_root(app)?.is_none()){return Err(deny())}
+        #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+        if product_run&&target.is_none()&&!crate::mcp_peer_run_product::provider_ready(app){return Err("请打开已支持选定流程控制的正式 DKTS 4200A 插件。".into())}
         let scope=scope_for(app,index,address(&ip)?)?;
         let root=Host::root(app)?;let key=host.store(&root,false)?.ok_or("请先完成设备配对。")?;
         let book=dpapi::load(&root,key.public_key())?;
@@ -161,15 +186,35 @@ impl Slots{
             context_witness(app,window,owner,expected,activity.clone()).await?;
             if !source.current().await{return Err(deny())}Some(source)
         }else{None};
-        let access=if context{"DKTS current test context only (type, run state and counts; no names, measurement values or commands)."}else{"DKTS connection status only."};
+        #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+        let run_source=if run_fixture&&target.is_none()&&!crate::lan_project_native::paired_run_renderer_fixture_selected(){
+            let source=SyntheticRunSource::capture(app,fp,epoch,activity.clone()).await.map_err(|_|deny())?;
+            if !source.current().await{return Err(deny())}Some(source)
+        }else{None};
+        #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+        let renderer_source=if run_fixture&&target.is_none()&&crate::lan_project_native::paired_run_renderer_fixture_selected(){
+            let source=crate::mcp_peer_run_renderer_fixture::RendererRunSource::capture(app,fp,epoch,revision,activity.clone()).await.map_err(|_|deny())?;
+            if !source.current().await{return Err(deny())}Some(source)
+        }else{None};
+        #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+        let product_source=if product_run&&target.is_none(){
+            let prompt=crate::mcp_peer_run_product::Prompt{peer:id.stable_peer.clone(),fingerprint:hex(fp),address:format!("{}:{}",ip,port)};
+            let source=crate::mcp_peer_run_product::ProductRunSource::capture(app,fp,epoch,revision,activity.clone(),prompt).await
+                .map_err(|_|"选定流程尚不可用。请检查原工程归档、设备连接和上一流程恢复状态。")?;
+            if !source.current().await{return Err(deny())}Some(source)
+        }else{None};
+        let access=if product_run{"DKTS exact selected saved routine; start/status/owned stop only. No settings or existing data changes."}else if run_fixture{"DKTS selected routine control fixture only (synthetic, no instrument)."}else if context{"DKTS current test context only (type, run state and counts; no names, measurement values or commands)."}else{"DKTS connection status only."};
         let message=if let Some(t)=target{
             format!("Device: {}\nFingerprint:\n{}\nPeer: {}\nAccess: {}\nCreate a local-only standard MCP adapter. Does not grant any other tools or project access.",id.stable_peer,hex(fp),t,access)
         }else{
-            let extra=if context{"Share only the fixed resource dkts://paired/current-test, until the current project or tab changes."}else{"Share only the two status fields with this exact paired device."};
+            let extra=if run_fixture{"Two synthetic DC stages, two loops; only exact selected routine and owned-run stop."}else if context{"Share only the fixed resource dkts://paired/current-test, until the current project or tab changes."}else{"Share only the two status fields with this exact paired device."};
             format!("Device: {}\nFingerprint:\n{}\nBind: {}:{}\nAccess: {}\n{}",id.stable_peer,hex(fp),ip,port,access,extra)
         };
-        let title=if target.is_some(){"连接配对只读 MCP"}else{"开放配对只读 MCP"};
-        let approved=confirm(window,title,message).await?;self.still_current(app,window,owner,epoch)?;
+        let title=if product_run{"连接选定流程 MCP"}else if run_fixture{if target.is_some(){"连接合成流程 MCP"}else{"开放合成流程 MCP"}}else if target.is_some(){"连接配对只读 MCP"}else{"开放配对只读 MCP"};
+        // Product provider uses one native approval after actual SDK preflight,
+        // not the earlier generic route modal. Receiver still approves local adapter.
+        let approved=if product_run&&target.is_none(){true}else{confirm(window,title,message).await?};
+        self.still_current(app,window,owner,epoch)?;
         if !approved{return self.state_json(app)}
         // Native consent was for this exact purpose, device, interface and
         // route. Re-read durable trust after the modal; not a renderer bit.
@@ -177,7 +222,11 @@ impl Slots{
         if !plan.matches_book(&current)||!plan.route_valid(port,target){return Err(deny())}
         #[cfg(feature="paired-test-context-candidate")]
         if let Some(source)=&context_source{if !source.current().await{return Err(deny())}}
-        let lease=self.lease(app,window,root,owner,epoch,local_pin,plan,activity.clone(),purpose,if context{provider_version}else{None})?;
+        #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+        if let Some(source)=&run_source{if !source.current().await{return Err(deny())}}
+        #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+        if let Some(source)=&renderer_source{if !source.current().await{return Err(deny())}}
+        let lease=self.lease(app,window,root,owner,epoch,local_pin,plan,activity.clone(),purpose,if context||selected_run{provider_version}else{None})?;
         if let Some(target)=target{
             let endpoint=Receiver::connect(lease,target).await.map_err(|_|"无法与已配对的只读 MCP 端点建立连接。")?;
             if self.still_current(app,window,owner,epoch).is_err(){endpoint.stop().await;return Err(deny())}
@@ -185,6 +234,48 @@ impl Slots{
             {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.client=new.take();}}
             if let Some(c)=new{c.stop().await;return Err(deny())}
         }else{
+            #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+            if let Some(source)=product_source{
+                let lease_check=lease.clone();
+                if source.initialize(Arc::new(move||lease_check.live())).await.is_err(){
+                    lease.invalidate();let _=source.retire().await;return Err("选定流程未授权或本机预检未完成。".into())
+                }
+                let endpoint=match Provider::open_product_run(lease.clone(),port,source.clone()).await{
+                    Ok(e)=>e,Err(_)=>{lease.invalidate();let _=source.retire().await;return Err(deny())}
+                };
+                if !source.current().await||self.still_current(app,window,owner,epoch).is_err(){endpoint.stop().await;return Err(deny())}
+                let mut new=Some(ServeSlot{choice,endpoint:Some(endpoint),cache:None,poll:None});
+                {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.server=new.take();}}
+                if let Some(s)=new{s.stop().await;return Err(deny())}
+                return self.state_json(app)
+            }
+            #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
+            if let Some(source)=renderer_source{
+                let lease_check=lease.clone();
+                if source.initialize(Arc::new(move||lease_check.live())).await.is_err(){
+                    println!("RUN_RENDERER_BRIDGE_TRACE provider-initialize-failed");
+                    lease.invalidate();let _=source.retire().await;return Err(deny())
+                }
+                println!("RUN_RENDERER_BRIDGE_TRACE provider-initialize-ok");
+                let endpoint=match Provider::open_renderer_run_fixture(lease.clone(),port,source.clone()).await{
+                    Ok(e)=>e,Err(_)=>{println!("RUN_RENDERER_BRIDGE_TRACE provider-listen-failed");lease.invalidate();let _=source.retire().await;return Err(deny())}
+                };
+                println!("RUN_RENDERER_BRIDGE_TRACE provider-listen-ok");
+                if !source.current().await||self.still_current(app,window,owner,epoch).is_err(){endpoint.stop().await;return Err(deny())}
+                let mut new=Some(ServeSlot{choice,endpoint:Some(endpoint),cache:None,poll:None});
+                {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.server=new.take();}}
+                if let Some(s)=new{s.stop().await;return Err(deny())}
+                return self.state_json(app)
+            }
+            #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+            if let Some(source)=run_source{
+                let endpoint=Provider::open_run_fixture(lease,port,source.clone()).await.map_err(|_|deny())?;
+                if !source.current().await||self.still_current(app,window,owner,epoch).is_err(){endpoint.stop().await;return Err(deny())}
+                let mut new=Some(ServeSlot{choice,endpoint:Some(endpoint),cache:None,poll:None});
+                {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.server=new.take();}}
+                if let Some(s)=new{s.stop().await;return Err(deny())}
+                return self.state_json(app)
+            }
             #[cfg(feature="paired-test-context-candidate")]
             if let Some(source)=context_source{
                 let endpoint=Provider::open_context(lease,port,source.clone()).await.map_err(|_|"无法开启当前工程只读 MCP 专用端口。")?;
@@ -229,7 +320,9 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
     if proof_root(app)?.as_deref()!=Some(root){return Err(deny())}
     let phase=std::env::var("DKDS_TOP_QA_PHASE").map_err(|_|deny())?;
     let context=cfg!(feature="paired-test-context-candidate")&&matches!(phase.as_str(),"mcp-peer-context-provider"|"mcp-peer-context-receiver")&&std::env::args().any(|a|a=="--paired-current-test-proof");
-    if !matches!(phase.as_str(),"mcp-peer-scope-provider"|"mcp-peer-scope-receiver")&&!context{return Err(deny())}
+    let run=crate::lan_project_native::paired_run_fixture_selected();
+    let project_provider=(context&&phase=="mcp-peer-context-provider")||(run&&matches!(phase.as_str(),"mcp-peer-run-provider"|"mcp-peer-run-renderer-provider"));
+    if !matches!(phase.as_str(),"mcp-peer-scope-provider"|"mcp-peer-scope-receiver")&&!context&&!run{return Err(deny())}
     fn existing(path:&Path,cap:u64)->Result<Option<Vec<u8>>,String>{
         let m=match fs::symlink_metadata(path){Ok(m)=>m,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(_)=>return Err(deny())};
         use std::os::windows::fs::MetadataExt;
@@ -263,8 +356,9 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
         "peer-scope-pair-finished"=>Ok(json!(existing(&root.join("scoped-pair-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
         "peer-scope-ready"=>{new_file(&root.join("scoped-ui-ready"),b"ready")?;Ok(json!(true))}
         "peer-scope-switch"=>Ok(json!(existing(&root.join("scoped-connected"),5)?.as_deref()==Some(b"true".as_slice()))),
-        "peer-scope-project-switch" if context&&phase=="mcp-peer-context-provider"=>Ok(json!(existing(&root.join("scoped-project-switch"),4)?.as_deref()==Some(b"true".as_slice()))),
-        "peer-scope-project-switched" if context&&phase=="mcp-peer-context-provider"=>{new_file(&root.join("scoped-project-switched"),b"done")?;Ok(json!(true))},
+        "peer-scope-project-switch" if project_provider=>Ok(json!(existing(&root.join("scoped-project-switch"),4)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-scope-project-switched" if project_provider=>{new_file(&root.join("scoped-project-switched"),b"done")?;Ok(json!(true))},
+        "peer-scope-idle" if run=>Ok(json!(host.hot_zero_other()==Ok(0))),
         "peer-scope-finish"=>Ok(json!(existing(&root.join("scoped-finish"),4)?.as_deref()==Some(b"done".as_slice()))),
         _=>Err(deny()),
     }

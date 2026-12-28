@@ -89,6 +89,9 @@ async function reportReady(receipt){
  // Fourth exact callback is pure body reveal only; no local hook replay.
  let revealed=false;try{revealed=visibilityCallback()===true;}catch{}
  if(!revealed){published=false;visibilityAuthorized=false;uiFinalized=false;uiRevealed=false;uiDelivered=false;await rpc('ui-reveal-failure',request).catch(()=>{});return false;}
+ // The native publication and final UI delivery are now both complete.
+ // Local-only readiness notification: no scope, device rights or MCP grant.
+ window.dispatchEvent(new Event('dkds:paired-routine-mount-ready'));
  flushStatus();return true;
 }
 function resetSource(){sourceConnection=null;sourceAccepted=null;sourceLeaseId=null;sourceOutcome=null;connectivityWitness=null;connectivityOutcome=null;}

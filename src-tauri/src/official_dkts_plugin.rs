@@ -83,6 +83,8 @@ pub use signed::State;
 pub(crate) use signed::{MainHotPin, pin_main_hot, verify_main_hot_pin, MainHotSelector,SignedMainSelector,MainHotRecoverySelector};
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater"))]
 pub(crate) fn current_signed_main_identity(app:&AppHandle)->Result<(String,String),String>{signed::current_signed_main_identity(app)}
+#[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+pub(crate) fn current_signed_run_identity(app:&AppHandle)->Result<(String,String),String>{signed::current_signed_run_identity(app)}
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
 pub(crate) use signed::stage_disposable_pending;
 #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
@@ -315,6 +317,31 @@ mod signed {
         let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("发行版内置官方插件缺失。")?;
         if zip.manifest["version"].as_str()!=Some(floor.plugin.to_string().as_str()){return Err("发行版内置官方插件身份变化。".into());}
         Ok((floor.plugin.to_string(),format!("{:x}",Sha256::digest(bytes))))
+    }
+    // Product run support exists only in an official verified manifest with
+    // the exact private SDK bridge script. The immutable bundled archive is
+    // parsed/hashed once, not repeatedly on every scoped status or receipt.
+    #[cfg(feature="paired-run-product-candidate")]
+    pub(super) fn current_signed_run_identity(app:&AppHandle)->Result<(String,String),String>{
+        let (_,_,floor)=configured(app)?;
+        let state=app.state::<State>();
+        let live=state.session.lock().map_err(|_|"官方插件当前运行身份不可用。")?;
+        if !live.checked||live.hot_ticket.is_some()||live.fallback.is_some(){return Err("官方插件当前运行身份尚未确认。".into())}
+        let supports=|manifest:&Value|manifest["scripts"].as_array().is_some_and(|scripts|scripts.iter().any(|s|s.as_str()==Some("paired-routine-bridge.js")));
+        if let Some(row)=live.loaded.as_ref(){
+            if row.trial||!hex(&row.digest,64)||!supports(&row.package.manifest){return Err("当前官方插件尚不支持选定流程控制。".into())}
+            let active=row.package.manifest["version"].as_str().and_then(version).ok_or("官方插件当前版本无效。")?;
+            if active<floor.plugin{return Err("官方插件当前版本尚未确认。".into())}
+            return Ok((active.to_string(),row.digest.clone()))
+        }
+        static BUNDLED:std::sync::OnceLock<Result<(String,String),String>>=std::sync::OnceLock::new();
+        let identity=BUNDLED.get_or_init(||{
+            let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("发行版内置官方插件缺失。")?;
+            if !supports(&zip.manifest){return Err("当前官方插件尚不支持选定流程控制。".into())}
+            Ok((zip.manifest["version"].as_str().and_then(version).ok_or("发行版内置官方插件无效。")?.to_string(),format!("{:x}",Sha256::digest(bytes))))
+        }).clone()?;
+        if identity.0!=floor.plugin.to_string(){return Err("发行版内置官方插件身份变化。".into())}
+        Ok(identity)
     }
     fn configured(app:&AppHandle)->Result<(PathBuf,String,HostVersion),String>{
         if app.config().identifier!=APP{return Err("仅 DKTS 官方宿主可更新此插件。".into());}

@@ -62,3 +62,22 @@ test('current-test scope requires both explicit booleans and never changes the o
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','.github/workflows/tauri-preview-release.yml'),'utf8');
  assert.match(source,/paired-test-context-candidate'\) \{ \$featureArgs\.PairedStatusMcp = \$true; \$featureArgs\.PairedTestContextMcp = \$true \}/);
 });
+
+
+test('selected-routine signed product requires all three explicit booleans and excludes proof builds',()=>{
+ const request={version:'1.0.1'},readOnly={...request,pairedStatusMcp:true,pairedTestContextMcp:true};
+ assert.equal(r.pairedStatusFeature({...readOnly,pairedSelectedRoutineMcp:false}),'paired-test-context-candidate');
+ assert.equal(r.pairedStatusFeature({...readOnly,pairedSelectedRoutineMcp:true}),'paired-run-product-candidate');
+ for(const flag of ['true',1,null,{},[]])assert.throws(()=>r.pairedStatusFeature({...readOnly,pairedSelectedRoutineMcp:flag}),/boolean/);
+ for(const x of [request,{...readOnly,pairedStatusMcp:false},{...readOnly,pairedTestContextMcp:false},{...request,pairedStatusMcp:true}])
+   assert.throws(()=>r.pairedStatusFeature({...x,pairedSelectedRoutineMcp:true}),/both explicit|explicit paired-status/);
+ const fs=require('node:fs'),path=require('node:path'),root=path.join(__dirname,'..');
+ const workflow=fs.readFileSync(path.join(root,'.github/workflows/tauri-preview-release.yml'),'utf8');
+ const build=fs.readFileSync(path.join(root,'scripts/build-tauri-preview-release.ps1'),'utf8');
+ assert.match(workflow,/paired-run-product-candidate'\) \{ \$featureArgs\.PairedStatusMcp = \$true; \$featureArgs\.PairedTestContextMcp = \$true; \$featureArgs\.PairedSelectedRoutineMcp = \$true \}/);
+ assert.match(workflow,/needs: \[shared-ui-health, selected-routine-product\]/);
+ assert.match(build,/if \(\$PairedSelectedRoutineMcp\)[\s\S]*?if \(\$exactDKTS\)[\s\S]*?if \(!\$OfficialHotMain\)[\s\S]*?0\.8\.290[\s\S]*?paired-routine-bridge\.js[\s\S]*?\$features \+= ',paired-run-product-candidate'/);
+ assert.doesNotMatch(build,/\$features = '[^']*paired-run-product-candidate'/);
+ assert.match(build,/Proof-only features are forbidden in a signed release/);
+ assert.doesNotMatch(build,/\$features \+= '[^']*(?:top-ci|dkts-shadow-ci|paired-run-control-candidate|paired-run-renderer-candidate|paired-run-product-branded-proof|official-hot-main-proof)/);
+});

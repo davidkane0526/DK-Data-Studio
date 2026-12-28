@@ -1,0 +1,39 @@
+name: Paired selected routine actual synthetic renderer IPC proof
+on:
+  push:
+    branches: [proof/paired-run-control-renderer-65]
+permissions:
+  contents: read
+jobs:
+  actual-windows-renderer:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-run-control-renderer-65' && contains(github.event.head_commit.message, '[paired-run-renderer-65-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+      DKTS_PAIRED_RENDERER_SOURCE: ${{ github.workspace }}/fixture-dkts-source
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: davidkane0526/DK-Test-Studio
+          ref: 1dff1191df4a679bda09e10f120e2785ca8a08e2
+          path: fixture-dkts-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - run: node scripts/stage-tauri-paired-run-renderer-fixture.cjs
+      - name: Build exact non-distributable WebView2 private receipt fixture
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,top-ci,paired-run-renderer-candidate,preview-updater,official-hot-main,native-project-sharing
+          if($LASTEXITCODE -ne 0){throw 'Synthetic renderer candidate compile failed'}
+      - name: Actual native paired MCP to WebView2 fixed receipt bridge and existing DKTS fake-KXCI runner
+        shell: pwsh
+        run: |
+          ./scripts/prove-tauri-native-scoped-run-renderer.ps1
