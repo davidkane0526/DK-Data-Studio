@@ -141,3 +141,17 @@ test('bad download never enters cache; invalid embedded always rejects despite v
   installed=true;embedded=undefined;await r.check();assert.equal(r.status()[0].state,'waiting-idle');assert.equal(gets,3);assert.equal(runs,2);
  }finally{r.stop();fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('resource retry reuses authoritative main document identity and allows only live product modes',()=>{
+ const {EventEmitter}=require('node:events');
+ const {createOwnerIdentity,validateLiveMode}=require('../desktop/main-modules/plugin-hot-runtime');
+ const {pathToFileURL}=require('node:url');const wc=new EventEmitter();
+ wc.isDestroyed=()=>false;wc.mainFrame={url:pathToFileURL(path.join(__dirname,'../src/index.html')).href};
+ let closed=false;const win={webContents:wc,isDestroyed:()=>closed};const identify=createOwnerIdentity({primary:()=>win,revoke:()=>{}});
+ const own={sender:wc,senderFrame:wc.mainFrame};
+ assert(identify(own));assert(!identify({sender:{},senderFrame:wc.mainFrame}));assert(!identify({sender:wc,senderFrame:{url:wc.mainFrame.url}}));
+ wc.mainFrame.url='file:///wrong/src/index.html';assert(!identify(own));wc.mainFrame.url=pathToFileURL(path.join(__dirname,'../src/index.html')).href;
+ closed=true;assert(!identify(own));
+ assert(validateLiveMode(null,own));assert(validateLiveMode({mode:()=> 'ordinary'},own));assert(validateLiveMode({mode:()=> 'live'},own));
+ assert(!validateLiveMode({mode:()=> 'trial'},own));assert(!validateLiveMode({mode:()=>{throw Error('disposed')}},own));
+});

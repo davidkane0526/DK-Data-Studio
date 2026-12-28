@@ -7,7 +7,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP)throw Error('Disposable hosted browser proof only.');
 const root=path.resolve(__dirname,'../..');
 const html=fs.readFileSync(path.join(root,'src/index.html'),'utf8');
-const source=fs.readFileSync(path.join(root,'src/core/plugins/manager-ui.js'),'utf8');
+const source=['manager-resource-cards.js','manager-ui.js'].map(name=>fs.readFileSync(path.join(root,'src/core/plugins',name),'utf8')).join('\n');
 const css=fs.readFileSync(path.join(root,'src/core.css'),'utf8');
 const markup=html.slice(html.indexOf('<section id="pluginManagerPage"'),html.indexOf('</section>',html.indexOf('<section id="pluginManagerPage"'))+'</section>'.length);
 assert(markup.includes('pluginManagerSearch')&&markup.includes('pluginManagerNote')&&markup.includes('pluginManagerList'));

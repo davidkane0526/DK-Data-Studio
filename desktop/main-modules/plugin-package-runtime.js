@@ -13,6 +13,7 @@ const PluginSdkContract=require('../../sdk/contract.json');
 const PlatformPresentation=require('../../sdk/platform-presentation-contract');
 const {MAX_INPUT_BYTES}=require('../../sdk/format2/bounded-input.mjs');
 const {wirePluginResourceRuntime}=require('./plugin-resource-runtime');
+const {resolvePluginWindow,listPluginWindows}=require('../plugin-window-manager');
 
 // Retired host-owned instrument plugin. DK Test Studio now owns this capability
 // under com.dkts.keithley-4200; never revive the old DKDS bundle identity.
@@ -303,11 +304,19 @@ function createPluginPackageRuntime({app,BrowserWindow,ipcMain,acceptResourceRet
     const event={id,name:installed.manifest.name,version:installed.manifest.version,kind,sha256,requiresRestart:true};for(const win of BrowserWindow.getAllWindows())if(!win.isDestroyed())win.webContents.send('plugins:lanUpdate',event);return {installed:true,...event};
   }
 
+  function resolveConfiguredPluginWindow(activityId) {
+    return resolvePluginWindow(app.getAppPath(), activityId, installedExternalPluginPackages(), installedPluginOverridePackages());
+  }
+
+  function listConfiguredPluginWindows() {
+    return listPluginWindows(app.getAppPath(), installedExternalPluginPackages(), installedPluginOverridePackages());
+  }
+
   return Object.freeze({
     PLUGIN_API_VERSION,pendingPluginInstalls,externalPluginDirectory,ensureExternalPluginDirectory,pluginOverrideDirectory,ensurePluginOverrideDirectory,
     readPluginLanState,writePluginLanState,atomicWritePluginPackage,builtinPluginIds,pluginInstallErrorPayload,sweepPendingPluginInstalls,
     readBuiltinPluginManifests,readBuiltinPluginPackage,currentPluginPackage,installedPluginIds,assertPluginDependencies,algorithmPackageCatalog,
-    readInstalledExternalPlugins,installedExternalPluginPackages,readInstalledPluginOverrides,installedPluginOverridePackages,isBundledPluginId,
+    readInstalledExternalPlugins,installedExternalPluginPackages,readInstalledPluginOverrides,installedPluginOverridePackages,isBundledPluginId,resolveConfiguredPluginWindow,listConfiguredPluginWindows,
     normalizeInstallCandidate,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage,installLanPluginPackage,configureOfficialSelection,readOfficialLegacyOverride,configureOfficialExternalSelection,captureOfficialExternalBase
   });
 }

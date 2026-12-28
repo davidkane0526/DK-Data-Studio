@@ -7,7 +7,7 @@ const { LanUpdateClient } = require('./update-client');
 const {installOnlineUpdateIpc,installLanUpdateIpc}=require('./main-modules/online-update-ipc');
 const {decodeTextBuffer}=require('./main-modules/text-buffer-decoder');
 const { ProjectFileSafety } = require('./project-file-safety');
-const { resolvePluginWindow, listPluginWindows } = require('./plugin-window-manager');
+const { listPluginWindows } = require('./plugin-window-manager');
 const fs = require('fs');
 const path = require('path');
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -72,29 +72,17 @@ function getProjectFileSafety(){
 
 const appearanceRuntime=createAppearanceRuntime({app,BrowserWindow,nativeTheme});
 const {readPersistedAppearanceTheme,nativeWindowBackground,applyNativeAppearance}=appearanceRuntime;
-const pluginPackageRuntime=createPluginPackageRuntime({app,BrowserWindow,ipcMain,acceptResourceRetry:event=>{
-  const win=primaryWindow,wc=win?.webContents,frame=event?.senderFrame;
-  if(appQuitting||!wc||win.isDestroyed()||event.sender!==wc||frame!==wc.mainFrame)return false;
-  try{const actual=new URL(frame.url),expected=require('node:url').pathToFileURL(path.join(APP_ROOT,'src','index.html'));return actual.protocol===expected.protocol&&actual.host===expected.host&&actual.pathname===expected.pathname&&(!mainHotProduct||['ordinary','live'].includes(mainHotProduct.mode(event)));}catch{return false;}
-}});
+const pluginPackageRuntime=createPluginPackageRuntime({app,BrowserWindow,ipcMain,acceptResourceRetry:e=>!appQuitting&&identifyPluginDocument(e)&&pluginHotModule.validateLiveMode(mainHotProduct,e)});
 const {
   PLUGIN_API_VERSION,pendingPluginInstalls,
   ensureExternalPluginDirectory,pluginInstallErrorPayload,sweepPendingPluginInstalls,
   algorithmPackageCatalog,readInstalledExternalPlugins,installedExternalPluginPackages,
   readInstalledPluginOverrides,installedPluginOverridePackages,
-  currentPluginPackage,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage,installLanPluginPackage
+  currentPluginPackage,pluginInstallPlan,commitPluginInstall,restoreInstalledPackage,installLanPluginPackage,resolveConfiguredPluginWindow,listConfiguredPluginWindows
 }=pluginPackageRuntime;
 const {enforcePackagedExpiry}=createPackagedExpiryRuntime({app,appRoot:APP_ROOT});
 const {storeAgentSecret,loadAgentSecret,agentHttpJson,agentCancelPdf,agentProviderRequest}=createAgentRuntime({app,safeStorage});
 
-
-function resolveConfiguredPluginWindow(activityId) {
-  return resolvePluginWindow(app.getAppPath(), activityId, installedExternalPluginPackages(), installedPluginOverridePackages());
-}
-
-function listConfiguredPluginWindows() {
-  return listPluginWindows(app.getAppPath(), installedExternalPluginPackages(), installedPluginOverridePackages());
-}
 
 function commonWindowPreferences() {
   return {
@@ -117,7 +105,7 @@ const {
 
 const pluginHotModule=require('./main-modules/plugin-hot-runtime');
 const identifyPluginDocument=pluginHotModule.createOwnerIdentity({
-  primary:()=>primaryWindow,expectedUrl:require('node:url').pathToFileURL(path.join(APP_ROOT,'src','index.html')).href,
+  primary:()=>primaryWindow,
   revoke:wc=>pluginHotRuntime.revoke(wc)
 });
 const pluginHotRuntime=pluginHotModule.create({

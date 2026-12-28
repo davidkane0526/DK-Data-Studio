@@ -17,10 +17,12 @@ function generation(pkg){
 function exposed(pkg){
  return {...pkg,packageGeneration:generation(pkg)};
 }
-function createOwnerIdentity({primary,expectedUrl,revoke,nonce=crypto.randomUUID}){
+function validateLiveMode(product,event){try{return !product||['ordinary','live'].includes(product.mode(event));}catch{return false;}}
+function createOwnerIdentity({primary,expectedUrl=new URL('../../src/index.html',require('node:url').pathToFileURL(__filename)).href,revoke,nonce=crypto.randomUUID}){
  const documents=new WeakMap(),expected=new URL(expectedUrl);
  return event=>{
-  const wc=primary()?.webContents,frame=event?.senderFrame;
+  const win=primary(),wc=win?.webContents,frame=event?.senderFrame;
+  if(win?.isDestroyed?.())return null;
   if(!wc||wc.isDestroyed()||event.sender!==wc||!frame||frame!==wc.mainFrame)return null;
   try{
    const actual=new URL(frame.url);
@@ -94,4 +96,4 @@ function create({identify,lookup,planFor,commit,hasWindow,canonicalize=canonical
  }
  return Object.freeze({stage,begin,finish,revoke,exposed});
 }
-module.exports=Object.freeze({create,createOwnerIdentity,ordinary,requestsStage,algorithmPair,algorithmCommitAuthority,generation,exposed,canonicalizeStoredPackage});
+module.exports=Object.freeze({create,createOwnerIdentity,validateLiveMode,ordinary,requestsStage,algorithmPair,algorithmCommitAuthority,generation,exposed,canonicalizeStoredPackage});
