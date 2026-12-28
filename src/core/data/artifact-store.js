@@ -137,6 +137,23 @@
         emit('upsert',next);
         return stamp;
       }
+      // Append-only publication is scoped opt-in; normal manual editing
+      // remains available. A 32-bit canonical fingerprint cannot prove
+      // scientific identity (NaN/-0 and collisions), and prior values never
+      // get overwritten if a second caller supplies the same artifact ID.
+      function sameAppendArtifact(a,b,root=true){
+        if(Object.is(a,b))return true;
+        if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
+        const seq=v=>Array.isArray(v)||isTypedSequence(v);
+        if(seq(a)||seq(b)){
+          if(!seq(a)||!seq(b)||a.length!==b.length)return false;
+          for(let i=0;i<a.length;i++)if(!sameAppendArtifact(a[i],b[i],false))return false;
+          return true;
+        }
+        const keys=o=>Object.keys(o).filter(k=>!root||!['createdAt','updatedAt'].includes(k)).sort();
+        const ak=keys(a),bk=keys(b);
+        return ak.length===bk.length&&ak.every((key,i)=>key===bk[i]&&sameAppendArtifact(a[key],b[key],false));
+      }
       const api={
         version:STORE_VERSION,
         capturePersistedData(saved=false){return editMemory.capturePersistedData(api,map.values(),revision,saved);},
@@ -148,7 +165,12 @@
           commitArtifact(hydrated,previous,existed?'upsert':'add');return hydrated.id;
         },
         upsert(artifact){const hydrated=rehydrateArtifact(artifact);const v=validateArtifact(hydrated);if(!v.ok)throw new Error(v.errors.join(' '));const previous=map.get(hydrated.id);commitArtifact(hydrated,previous,'upsert');return hydrated.id;},
-        publish(artifact,{dedupe=true}={},origin=null){const hydrated=rehydrateArtifact(artifact);const v=validateArtifact(hydrated);if(!v.ok)throw new Error(v.errors.join(' '));const previous=map.get(hydrated.id);if(dedupe&&previous&&fingerprintArtifact(previous)===fingerprintArtifact(hydrated)){if(protectedAcquisition(hydrated,origin))protectedAcquisitions.add(hydrated.id);return {id:hydrated.id,changed:false,artifact:materializeStoreArtifact(previous)};}commitArtifact(hydrated,previous,previous?'upsert':'add',{published:true},null,origin);return {id:hydrated.id,changed:true,artifact:materializeStoreArtifact(hydrated)};},
+        publish(artifact,{dedupe=true,appendOnly=false}={},origin=null){const hydrated=rehydrateArtifact(artifact);const v=validateArtifact(hydrated);if(!v.ok)throw new Error(v.errors.join(' '));const previous=map.get(hydrated.id);
+          if(appendOnly===true&&previous){
+            if(!sameAppendArtifact(previous,hydrated))throw new Error('Append-only artifact identity conflict: '+hydrated.id);
+            return {id:hydrated.id,changed:false,artifact:materializeStoreArtifact(previous)};
+          }
+          if(dedupe&&previous&&fingerprintArtifact(previous)===fingerprintArtifact(hydrated)){if(protectedAcquisition(hydrated,origin))protectedAcquisitions.add(hydrated.id);return {id:hydrated.id,changed:false,artifact:materializeStoreArtifact(previous)};}commitArtifact(hydrated,previous,previous?'upsert':'add',{published:true},null,origin);return {id:hydrated.id,changed:true,artifact:materializeStoreArtifact(hydrated)};},
         batch(fn){const done=begin();try{return fn?.(api);}finally{done();}},
         get(id){const a=map.get(String(id));return a?materializeStoreArtifact(a):null;},
         has(id){return map.has(String(id));},

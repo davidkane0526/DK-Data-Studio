@@ -140,7 +140,7 @@ mod windows_acl{
     use std::{ffi::{c_void,OsString},mem::{size_of,MaybeUninit},os::windows::{ffi::{OsStrExt,OsStringExt},io::{AsRawHandle,FromRawHandle}},ptr};
     use windows_sys::Win32::{
         Foundation::{CloseHandle,LocalFree,HANDLE,INVALID_HANDLE_VALUE},
-        Security::{GetTokenInformation,TokenUser,TOKEN_QUERY,TOKEN_USER,GetAce,GetSecurityDescriptorControl,IsValidSid,GetLengthSid,
+        Security::{GetTokenInformation,TokenUser,TokenOwner,TOKEN_QUERY,TOKEN_USER,TOKEN_OWNER,GetAce,GetSecurityDescriptorControl,IsValidSid,GetLengthSid,
             ACCESS_ALLOWED_ACE,ACE_HEADER,ACL,OWNER_SECURITY_INFORMATION,DACL_SECURITY_INFORMATION,
             PSECURITY_DESCRIPTOR,PSID,SECURITY_ATTRIBUTES},
         Security::Authorization::{ConvertSidToStringSidW,ConvertStringSecurityDescriptorToSecurityDescriptorW,GetSecurityInfo,SE_FILE_OBJECT},
@@ -162,22 +162,29 @@ mod windows_acl{
         if n==0||n==256{return Err(bad("invalid SID length"))}
         String::from_utf16(unsafe{std::slice::from_raw_parts(out,n)}).map_err(|_|bad("invalid SID string"))
     }
-    fn user_sid()->io::Result<String>{
+    fn token_sid(default_owner:bool)->io::Result<String>{
         let mut token:HANDLE=ptr::null_mut();
         if unsafe{OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&mut token)}==0{return Err(io::Error::last_os_error())}
         let _token=OwnedHandle(token);let mut bytes=0;
-        unsafe{GetTokenInformation(token,TokenUser,ptr::null_mut(),0,&mut bytes);}
-        if bytes<size_of::<TOKEN_USER>() as u32||bytes>65536{return Err(bad("invalid token metadata size"))}
+        let class=if default_owner{TokenOwner}else{TokenUser};
+        let min=if default_owner{size_of::<TOKEN_OWNER>()}else{size_of::<TOKEN_USER>()};
+        unsafe{GetTokenInformation(token,class,ptr::null_mut(),0,&mut bytes);}
+        if bytes<min as u32||bytes>65536{return Err(bad("invalid token metadata size"))}
         let mut buf=vec![0usize;(bytes as usize).div_ceil(size_of::<usize>())];
-        if unsafe{GetTokenInformation(token,TokenUser,buf.as_mut_ptr().cast(),bytes,&mut bytes)}==0{return Err(io::Error::last_os_error())}
-        let user=unsafe{&*(buf.as_ptr().cast::<TOKEN_USER>())};sid_string(user.User.Sid)
+        if unsafe{GetTokenInformation(token,class,buf.as_mut_ptr().cast(),bytes,&mut bytes)}==0{return Err(io::Error::last_os_error())}
+        let sid=if default_owner{unsafe{(*buf.as_ptr().cast::<TOKEN_OWNER>()).Owner}}else{unsafe{(*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid}};
+        sid_string(sid)
     }
+    fn user_sid()->io::Result<String>{token_sid(false)}
     fn wide(path:&Path)->Vec<u16>{path.as_os_str().encode_wide().chain(Some(0)).collect()}
     pub(super) fn create_private_dir(path:&Path)->io::Result<()>{
         let sid=user_sid()?;
         // Protected DACL fixed to the native current-user SID + LocalSystem,
         // inheritable to ordinary future children, no admin/group/everyone ACE.
         let sddl=format!("O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)");
+        create_dir_sddl(path,&sddl)
+    }
+    fn create_dir_sddl(path:&Path,sddl:&str)->io::Result<()>{
         let w=sddl.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
         let mut sd:PSECURITY_DESCRIPTOR=ptr::null_mut();
         if unsafe{ConvertStringSecurityDescriptorToSecurityDescriptorW(w.as_ptr(),1,&mut sd,ptr::null_mut())}==0{return Err(io::Error::last_os_error())}
@@ -218,6 +225,76 @@ mod windows_acl{
         if n==0||n as usize>=buf.len(){return Err(bad("missing final file path"))}
         Ok(PathBuf::from(OsString::from_wide(&buf[..n as usize])))
     }
+    fn privileged_trustee(who:&str,user:&str)->bool {
+        who==user||who=="S-1-5-32-544"||who=="S-1-5-18"
+    }
+    fn profile_owner_allowed(owner:&str,user:&str,default_owner:&str)->bool {
+        owner==user||owner==default_owner&&privileged_trustee(owner,user)
+    }
+    // Conservative effective-write check for standard Windows file ACEs:
+    // reject grants of any mutation/control right to unrelated trustees even
+    // if a deny ACE would cancel it. Inherit-only ACEs do not affect the base.
+    // Unknown/object/callback ACE shapes are refused rather than guessed.
+    fn base_grant_allowed(who:&str,user:&str,mask:u32)->bool {
+        const READ_EXECUTE:u32=0x8000_0000|0x2000_0000|0x0010_0000|0x0002_0000|0x0000_00a9;
+        privileged_trustee(who,user)||mask&!READ_EXECUTE==0
+    }
+    fn verify_base_acl(acl:*mut ACL,user:&str)->io::Result<()> {
+        if acl.is_null(){return Err(bad("trusted profile base null DACL"))}
+        let count=unsafe{(*acl).AceCount};
+        if count==0||count>4096{return Err(bad("trusted profile base unexpected DACL shape"))}
+        for idx in 0..u32::from(count){
+            let mut ace:*mut c_void=ptr::null_mut();
+            if unsafe{GetAce(acl,idx,&mut ace)}==0||ace.is_null(){return Err(bad("trusted profile base missing ACL entry"))}
+            let h=unsafe{&*ace.cast::<ACE_HEADER>()};
+            if h.AceFlags&0x08!=0{continue}
+            if h.AceType==1{continue} // Deny ACE cannot grant access.
+            if h.AceType!=0||(h.AceSize as usize)<16{return Err(bad("trusted profile base unsupported ACL entry"))}
+            let a=unsafe{&*ace.cast::<ACCESS_ALLOWED_ACE>()};
+            let sid=ptr::addr_of!(a.SidStart).cast_mut().cast();
+            if unsafe{IsValidSid(sid)}==0||unsafe{GetLengthSid(sid)}as usize+8>h.AceSize as usize{return Err(bad("trusted profile base invalid SID"))}
+            if !base_grant_allowed(&sid_string(sid)?,user,a.Mask){return Err(bad("trusted profile base grants unrelated mutation rights"))}
+        }
+        Ok(())
+    }
+    #[cfg(test)]
+    #[test]
+    fn windows_trusted_profile_base_owner_policy_only(){
+        let user="S-1-5-21-1-2-3-1000";
+        assert!(profile_owner_allowed(user,user,user));
+        assert!(profile_owner_allowed("S-1-5-32-544",user,"S-1-5-32-544"));
+        assert!(profile_owner_allowed("S-1-5-18",user,"S-1-5-18"));
+        assert!(!profile_owner_allowed("S-1-5-32-544",user,user));
+        for other in ["S-1-5-21-1-2-3-1001","S-1-1-0","S-1-5-32-545","S-1-5-19","S-1-5-20",""]{
+            assert!(!profile_owner_allowed(other,user,other));
+            assert!(base_grant_allowed(other,user,0x8002_0089));
+            for mask in [0x1000_0000,0x4000_0000,0x10000,0x40000,0x80000,2,4,0x10,0x40,0x100]{assert!(!base_grant_allowed(other,user,mask));}
+        }
+    }
+    #[cfg(test)]
+    #[test]
+    fn windows_real_base_dacl_and_private_owner_regression(){
+        let scratch=tempfile::tempdir().unwrap();let user=user_sid().unwrap();
+        // Actual native kernel access checks: an explicitly current-user
+        // owned base with read-only unrelated access and an inherit-only
+        // allow entry may host a newly protected private subtree.
+        let ordinary=scratch.path().join("explicit-user-base");
+        create_dir_sddl(&ordinary,&format!("O:{user}D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;;FR;;;WD)(A;OICIIO;FA;;;WD)")).unwrap();
+        let base=HeldDir::profile(&ordinary).unwrap();
+        let private=base.create_private_child(MANAGER).unwrap();
+        let f=open_private_file(&private,"manager.lock",true,false).unwrap();drop(f);drop(private);drop(base);
+        // An actual unrelated write grant on the base itself is refused.
+        let broad=scratch.path().join("broad-base");
+        create_dir_sddl(&broad,&format!("O:{user}D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;;0x00000040;;;WD)")).unwrap();
+        assert_eq!(HeldDir::profile(&broad).err().unwrap().to_string(),"trusted profile base grants unrelated mutation rights");
+        // A read-only unrelated grant is legal only on the base, never on
+        // a private manager. This verifies no exception descends the tree.
+        let loose=scratch.path().join("loose-private");
+        create_dir_sddl(&loose,&format!("O:{user}D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;OICI;FR;;;WD)")).unwrap();
+        assert!(HeldDir::profile(&loose).is_ok());
+        assert!(HeldDir::private(&loose).is_err());
+        println!("WINDOWS ACTUAL BASE UNRELATED WRITE REFUSED; PRIVATE DACL REMAINS EXCLUSIVE");
+    }
     pub(super) fn verify_handle(file:&File,path:&Path,dir:bool,private:bool)->io::Result<()>{
         let i=info(file)?;
         if i.dwFileAttributes&0x400!=0||!dir&&i.nNumberOfLinks!=1||final_path(file)?!=path{
@@ -228,8 +305,27 @@ mod windows_acl{
         let result=unsafe{GetSecurityInfo(file.as_raw_handle().cast(),SE_FILE_OBJECT,OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,&mut owner,ptr::null_mut(),&mut acl,ptr::null_mut(),&mut sd)};
         let _sd=LocalMem(sd);
         if result!=0{return Err(io::Error::from_raw_os_error(result as i32))}
-        if sid_string(owner)?!=user{return Err(bad("file not current-user owned"))}
-        if !private{return Ok(())}
+        let owner=sid_string(owner)?;
+        // Native app-data base may have been created by an elevated process
+        // whose default owner is BUILTIN\\Administrators, or by LocalSystem.
+        // Only this trusted existing base directory uses the exception. Every
+        // manager/scope directory and every file must still be user-owned and
+        // pass the exact protected-DACL verification below.
+        if !private {
+            let default_owner=token_sid(true)?;
+            #[cfg(test)]{
+                use std::sync::atomic::{AtomicU16,Ordering};
+                static REPORTED:AtomicU16=AtomicU16::new(0);
+                let class=|s:&str|if s==user{0}else if s=="S-1-5-32-544"{1}else if s=="S-1-5-18"{2}else{3};
+                let names=["current-user","builtin-administrators","local-system","other"];
+                let(a,b)=(class(&owner),class(&default_owner));let flag=1u16<<(a*4+b);
+                if REPORTED.fetch_or(flag,Ordering::Relaxed)&flag==0{println!("WINDOWS TRUSTED PROFILE BASE OWNER: {}; TOKEN DEFAULT OWNER: {}",names[a],names[b]);}
+            }
+            if !dir||!profile_owner_allowed(&owner,&user,&default_owner){return Err(bad("trusted profile base owner not user or recognized token-default-owner"))}
+            verify_base_acl(acl,&user)?;
+            return Ok(())
+        }
+        if owner!=user{return Err(bad("private child not current-user owned"))}
         if acl.is_null(){return Err(bad("null DACL"))}
         let mut control=0u16;let mut rev=0;
         if unsafe{GetSecurityDescriptorControl(sd,&mut control,&mut rev)}==0{return Err(io::Error::last_os_error())}

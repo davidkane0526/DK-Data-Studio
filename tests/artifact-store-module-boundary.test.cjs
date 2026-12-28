@@ -72,3 +72,22 @@ test('actual extracted Store preserves detached data, exact owner reads, privacy
   assert.equal(commits[0].reset,false);assert.deepEqual(commits[0].changes.map(row=>row.id),['retained']);
   unsub();assert.deepEqual(plain(row),original);
 });
+
+test('exact append-only native acquisition publication refuses same-ID scientific differences and preserves ordinary editing',async()=>{
+ const D=fixture().DKDSData,store=D.createStore(),id='dkts:kxci:dkts-routine-paired-'+'a'.repeat(32);
+ const raw=D.createTable({id,name:'old acquisition',semanticType:'science.transport.iv',
+  metadata:{instrument:'KI4200A',rawInstrumentResponse:true,acquisition:{provenance:'source',runId:id.slice('dkts:kxci:'.length)},dktsRun:{provenance:'kxci-native-acquisition'}},
+  columns:[{key:'raw',dtype:'float64',values:[7,-0,NaN]}]});
+ assert.equal(store.publish(raw,{appendOnly:true},'dkts-kxci-publish').changed,true);
+ const old=plain(store.get(id)),rev=store.artifactRevision(id);let events=0;store.onChange(()=>events++);
+ assert.equal(store.publish({...raw,createdAt:'retry'},{appendOnly:true,dedupe:false},'dkts-kxci-publish').changed,false);
+ const sameHash=plain(raw);sameHash.columns[0].values[1]=0;
+ assert.equal(D.fingerprintArtifact(raw),D.fingerprintArtifact(sameHash));
+ assert.throws(()=>store.publish(sameHash,{appendOnly:true},'dkts-kxci-publish'),/Append-only artifact identity conflict/);
+ const meta=plain(raw);meta.metadata.extra='different';assert.throws(()=>store.publish(meta,{appendOnly:true}),/Append-only artifact identity conflict/);
+ assert.deepEqual(plain(store.get(id)),old);assert.equal(store.artifactRevision(id),rev);assert.equal(events,0);
+ const next=D.createTable({id:'new-paired-raw',columns:[{key:'x',values:[2]}]});assert.equal(store.publish(next,{appendOnly:true}).changed,true);
+ assert(Object.is(store.get(id).columns[0].values[1],-0));
+ const manual=plain(raw);manual.columns[0].values[0]=42;
+ assert.equal(store.publish(manual).changed,true);assert.equal(store.get(id).columns[0].values[0],42);
+});

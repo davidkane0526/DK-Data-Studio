@@ -15,11 +15,67 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Actual native Windows private ACL on hosted runner's default token
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --release --manifest-path scripts/paired-run-product-acl-harness/Cargo.toml -- --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Held native private ACL default token regression'}
+      - name: Same native ACL tests under a disposable actual standard Windows account
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $name='DkdsAcl'+[Guid]::NewGuid().ToString('N').Substring(0,10)
+          $secret=([Guid]::NewGuid().ToString('N')+'Z!7a')
+          $password=ConvertTo-SecureString $secret -AsPlainText -Force
+          $user=$env:COMPUTERNAME+'\'+$name
+          $prior=$null
+          $proof=Join-Path $env:RUNNER_TEMP ('dkds-standard-acl-'+[Guid]::NewGuid().ToString('N'))
+          try {
+            $null=New-LocalUser -Name $name -Password $password -Description 'Disposable isolated DKDS native ACL test' -AccountNeverExpires
+            New-Item -ItemType Directory -Path $proof | Out-Null
+            $scratch=Join-Path $proof 'scratch'
+            New-Item -ItemType Directory -Path $scratch | Out-Null
+            $bin=Get-ChildItem -LiteralPath 'scripts/paired-run-product-acl-harness/target/release/deps' -Filter 'paired_run_product_actor_held-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if(!$bin){throw 'Exact native test executable not found'}
+            Copy-Item -LiteralPath $bin.FullName -Destination (Join-Path $proof 'acl-proof.exe')
+            & icacls $proof /grant ("${user}:(RX)") | Out-Null
+            if($LASTEXITCODE -ne 0){throw 'Could not grant exact test folder traversal'}
+            & icacls (Join-Path $proof 'acl-proof.exe') /grant ("${user}:(RX)") | Out-Null
+            if($LASTEXITCODE -ne 0){throw 'Could not grant exact test binary read/execute'}
+            & icacls $scratch /grant ("${user}:(OI)(CI)M") | Out-Null
+            if($LASTEXITCODE -ne 0){throw 'Could not grant disposable fixture scratch'}
+            @'
+          $ErrorActionPreference='Stop'
+          $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Not a standard user token'}
+          Write-Output 'Actual standard user token confirmed (not administrator).'
+          $env:TEMP=Join-Path $PSScriptRoot 'scratch'
+          $env:TMP=$env:TEMP
+          & (Join-Path $PSScriptRoot 'acl-proof.exe') --nocapture --test-threads=1
+          exit $LASTEXITCODE
+          '@ | Set-Content -LiteralPath (Join-Path $proof 'standard.ps1') -Encoding UTF8
+            & icacls (Join-Path $proof 'standard.ps1') /grant ("${user}:(RX)") | Out-Null
+            $credential=[PSCredential]::new($user,$password)
+            $stdout=Join-Path $proof 'standard.stdout'
+            $stderr=Join-Path $proof 'standard.stderr'
+            $ps=Join-Path $PSHOME 'pwsh.exe'
+            $prior=Start-Process -FilePath $ps -Credential $credential -LoadUserProfile -WorkingDirectory $proof -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"'+(Join-Path $proof 'standard.ps1')+'"')) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+            if(!$prior.WaitForExit(120000)){ $prior.Kill();throw 'Standard account ACL proof did not exit' }
+            Get-Content -LiteralPath $stdout
+            Get-Content -LiteralPath $stderr
+            if($prior.ExitCode -ne 0){throw 'Actual standard account native ACL regression'}
+          } finally {
+            if($prior -and !$prior.HasExited){$prior.Kill()}
+            Remove-LocalUser -Name $name -ErrorAction SilentlyContinue
+            if(Test-Path -LiteralPath $proof){Remove-Item -LiteralPath $proof -Recurse -Force -ErrorAction SilentlyContinue}
+          }
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
       - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Atomic append-only raw publication vs ordinary user editing
+        run: node --test tests/artifact-store-module-boundary.test.cjs
       - name: Build and run actual Windows native private profile tests, no top-ci and no instrument
         shell: pwsh
         run: |
