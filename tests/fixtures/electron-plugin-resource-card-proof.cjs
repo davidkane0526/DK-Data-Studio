@@ -1,113 +1,103 @@
 'use strict';
-// Actual Chromium render of the ordinary manager entry point and production
-// markup. Only the read-only native resource-status boundary is a fixture;
-// no resource installation, plugin execution, project or device is accessed.
-const {app,BrowserWindow}=require('electron');
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!process.env.RUNNER_TEMP)throw Error('Disposable hosted browser proof only.');
-const root=path.resolve(__dirname,'../..');
-const html=fs.readFileSync(path.join(root,'src/index.html'),'utf8');
-const source=['manager-resource-cards.js','manager-ui.js'].map(name=>fs.readFileSync(path.join(root,'src/core/plugins',name),'utf8')).join('\n');
-const css=fs.readFileSync(path.join(root,'src/core.css'),'utf8');
-const markup=html.slice(html.indexOf('<section id="pluginManagerPage"'),html.indexOf('</section>',html.indexOf('<section id="pluginManagerPage"'))+'</section>'.length);
-assert(markup.includes('pluginManagerSearch')&&markup.includes('pluginManagerNote')&&markup.includes('pluginManagerList'));
-const profile=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'plugin-resource-manager-'));
-app.setPath('userData',profile);
-function setup(host){
- const first='com.dkts.keithley-4200',second='example.host.resource',third='example.no.resource';
- let rows=[{pluginId:first,state:'installed',detail:'PRIVATE_RAW_DETAIL'},{pluginId:first,state:'installed'},{pluginId:second,state:'waiting-idle',detail:'PRIVATE_RAW_DETAIL'},{pluginId:third,state:'constructor'},{pluginId:'unknown.owner',state:'failed'},{pluginId:first+'x',state:'failed'},null,{pluginId:first,state:'not-installed'}];
- const plugins=[{id:first,name:'Instrument fixture'},{id:second,name:'Other fixture'},{id:third,name:'Unrelated fixture'}].map(row=>({...row,pluginType:'extension',source:'external',version:'0.8.274',enabled:true,active:true,capabilities:[]}));
- const body=document.querySelector('#pluginManagerPage');
- let requests=0,retries=0,deferred=false,pending=[];
- const setResource=state=>{rows=[{pluginId:first,state,detail:'PRIVATE_RAW_DETAIL'},{pluginId:second,state:'waiting-idle'}];};
- const retry=id=>{if(id!==first)throw Error('Wrong resource owner');retries++;setResource('retrying');return true;};
- const read=()=>{requests++;return deferred?new Promise(r=>pending.push(r)):Promise.resolve(rows)};
- window.DKDSPlugins={manager:{list:()=>plugins},external:{available:()=>true,errors:()=>[{file:'ORIGINAL_PACKAGE_WARNING',error:'unchanged'}]}};
- if(host==='electron')window.electronAPI={pluginResourceStatus:read,pluginResourceRetry:retry};
- else window.DKDSTauriPluginStageHost={resourceStatus:read,resourceRetry:retry};
- const card=id=>document.querySelector('.plugin-manager-card[data-plugin-id="'+id+'"]');
- const badges=id=>Array.from(card(id)?.querySelectorAll('.plugin-resource-status')||[]).map(e=>({label:e.textContent,state:e.dataset.status,identity:e.dataset.dkdsComponentIdentity}));
- const search=val=>{const box=document.querySelector('#pluginManagerSearch');box.value=val;box.dispatchEvent(new Event('input',{bubbles:true}));};
- window.proof={
-  first,second,third,pending,badges,search,requestCount:()=>requests,retryCount:()=>retries,setResource,card,defer:value=>deferred=value,
-  body,globalNote:()=>document.querySelector('#pluginManagerNote').textContent,
-  total:()=>document.querySelectorAll('.plugin-resource-status').length,
-  begin(){body.classList.remove('hidden');window.DKDSPluginManagerUI.configure({});},
-  refresh(){window.DKDSPluginManagerUI.render();},
-  cardCount:()=>document.querySelectorAll('.plugin-manager-card').length
- };
-}
-async function main(){
- const win=new BrowserWindow({show:false,width:1080,height:800,webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
- try{
-  for(const host of ['electron','tauri']){
-   const doc='<!doctype html><meta charset="utf-8"><body><button id="pluginManagerBtn"></button>'+markup+'<!-- '+host+' --></body>';
-   await win.loadURL('data:text/html;base64,'+Buffer.from(doc).toString('base64'));
-   await win.webContents.insertCSS(css);
-   await win.webContents.executeJavaScript('('+setup.toString()+')('+JSON.stringify(host)+')');
-   await win.webContents.executeJavaScript(source);
-   const out=await win.webContents.executeJavaScript(`(async()=>{const p=window.proof,check=(v,m)=>{if(!v)throw Error(m)},sleep=ms=>new Promise(r=>setTimeout(r,ms)),wait=async(f,m)=>{for(let i=0;i<80;++i){if(f())return;await sleep(20)}throw Error(m)};
-    p.begin();await wait(()=>p.total()===2,'known statuses not rendered');
-    check(JSON.stringify(p.badges(p.first))===JSON.stringify([{label:'资源已就绪',state:'success',identity:'chip'}]),'exact known owner status');
-    check(JSON.stringify(p.badges(p.second))===JSON.stringify([{label:'资源等待空闲',state:'warning',identity:'chip'}]),'other generic owner status');
-    check(!p.badges(p.third).length,'unrelated or inherited-property state was rendered');
-    check(p.globalNote()==='本地插件加载警告：ORIGINAL_PACKAGE_WARNING：unchanged','global package warnings altered');
-    check(!document.body.textContent.includes('PRIVATE_RAW_DETAIL'),'host detail leaked');
-    p.search('Other fixture');await wait(()=>p.total()===1&&p.cardCount()===1,'filtered owner status missing');
-    check(p.badges(p.second).length===1&&!p.badges(p.first).length,'filtered unrelated owner shown');
-    // The first status query is intentionally returned after a newer render.
-    p.defer(true);p.search('Instrument fixture');await wait(()=>p.pending.length===1,'first query missing');
-    p.search('Other fixture');await wait(()=>p.pending.length===2,'second query missing');
-    p.pending[1]([{pluginId:p.second,state:'failed'}]);await wait(()=>p.badges(p.second)[0]?.label==='资源安装失败','newer status absent');
-    p.pending[0]([{pluginId:p.first,state:'unavailable'},{pluginId:p.second,state:'installed'}]);await sleep(60);
-    check(p.total()===1&&p.badges(p.second)[0].label==='资源安装失败','stale result applied to detached or new card');
-    p.search('');await wait(()=>p.pending.length===3,'hidden query missing');
-    p.body.classList.add('hidden');p.refresh();
-    p.pending[2]([{pluginId:p.first,state:'installed'}]);await sleep(60);
-    check(!p.total(),'hidden render applied status');
-    p.defer(false);p.body.classList.remove('hidden');p.refresh();await wait(()=>p.total()===2,'reopened catalogue status not restored');
-    check(p.globalNote().includes('ORIGINAL_PACKAGE_WARNING')&&!p.globalNote().includes('资源'),'resource status returned to global note');
-    return {host:${JSON.stringify(host)},first:p.badges(p.first),other:p.badges(p.second),unrelated:p.badges(p.third),requests:p.requestCount(),stale:true,hidden:true,existingWarning:true};
-   })()`,true);
-   assert.equal(out.host,host);assert.equal(out.first.length,1);assert.equal(out.other.length,1);assert.equal(out.unrelated.length,0);assert.equal(out.hidden,true);assert.equal(out.stale,true);
-   console.log('PLUGIN RESOURCE CARD PROOF '+JSON.stringify(out));
-   // The real resource button requires a browser-trusted event. Use CDP input,
-   // not element.click(); both branches expose only a synthetic native bridge.
-   const retryPoint=await win.webContents.executeJavaScript(`(async()=>{
-    const p=window.proof,sleep=ms=>new Promise(r=>setTimeout(r,ms));
-    const wait=async f=>{for(let i=0;i<200;i++){if(f())return;await sleep(20)}throw Error('resource status did not update')};
-    p.setResource('failed');p.refresh();await wait(()=>p.badges(p.first)[0]?.label==='资源安装失败');
-    const card=p.card(p.first),button=card.querySelector('.plugin-resource-retry-btn');
-    if(!button||button.disabled||button.dataset.dkdsComponentIdentity!=='toolbarAction')throw Error('missing resource action');
-    window.retryOriginalCard=card;card.querySelector('.plugin-details-btn').click();
-    button.click();if(p.retryCount()!==0)throw Error('untrusted click must not retry');
-    button.scrollIntoView({block:'center',inline:'center'});const r=button.getBoundingClientRect();
-    return {x:r.x+r.width/2,y:r.y+r.height/2};
-   })()`,true);
-   win.webContents.debugger.attach('1.3');
-   try{
-    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mousePressed',...retryPoint,button:'left',buttons:1,clickCount:1});
-    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseReleased',...retryPoint,button:'left',buttons:0,clickCount:1});
-   }finally{win.webContents.debugger.detach();}
-   const recovery=await win.webContents.executeJavaScript(`(async()=>{
-    const p=window.proof,sleep=ms=>new Promise(r=>setTimeout(r,ms));
-    const wait=async f=>{for(let i=0;i<200;i++){if(f())return;await sleep(20)}throw Error('resource retry did not update')};
-    await wait(()=>p.retryCount()===1&&p.badges(p.first)[0]?.label==='资源重试中');
-    if(document.querySelector('.plugin-resource-retry-btn'))throw Error('retry while busy visible');
-    p.setResource('installed');await wait(()=>p.badges(p.first)[0]?.label==='资源已就绪');
-    if(p.card(p.first)!==window.retryOriginalCard||p.card(p.first).querySelector('.plugin-card-details').classList.contains('hidden'))throw Error('resource update rebuilt the card');
-    if(document.body.textContent.includes('PRIVATE_RAW_DETAIL')||document.querySelector('.plugin-resource-retry-btn'))throw Error('resource details leaked or unnecessary action remains');
-    const terminalRequests=p.requestCount();await sleep(2250);
-    if(p.requestCount()!==terminalRequests)throw Error('settled or waiting state polled rapidly');
-    p.body.classList.add('hidden');const requests=p.requestCount();await sleep(2250);
-    if(p.requestCount()!==requests)throw Error('hidden page polled resource status');
-    return {trustedClicks:p.retryCount(),hiddenReads:0,cardRetained:true};
-   })()`,true);
-   assert.deepEqual(recovery,{trustedClicks:1,hiddenReads:0,cardRetained:true});
-   console.log('PLUGIN RESOURCE RETRY PROOF '+JSON.stringify({host,...recovery}));
-
-  }
- }finally{win.destroy();}
-}
-app.on('window-all-closed',()=>{});
-app.whenReady().then(main).then(()=>{app.exit(0)},e=>{console.error(e.stack||e);app.exit(1)});
+// Actual ordinary renderer, Unit CSS, Theme profiles and browser hit-testing.
+// Native resource states are test doubles: no installed plugin, command,
+// instrument, vendor directory or external network is accessed.
+const assert=require('node:assert/strict');
+module.exports=async function verify({evaluate,size,click}){
+ const profiles=['builtin.default','com.dkds.theme.pixel:default'],samples=[];
+ const setup=async host=>evaluate(async host=>{
+  const pause=ms=>new Promise(r=>setTimeout(r,ms));
+  const wait=async(fn,message)=>{for(let i=0;i<250;i++){if(fn())return;await pause(20);}throw Error(message);};
+  const first='builtin.data-center',second='builtin.pulse-analysis',third='builtin.connectivity-center';
+  const row=(id,state)=>({pluginId:id,state,detail:'PRIVATE_RAW_DETAIL'});
+  let requests=0,retries=0,deferred=false,pending=[],rows=[row(first,'installed'),row(first,'installed'),row(second,'waiting-idle'),row(third,'constructor'),row(first+'-unknown','failed')];
+  const read=()=>{requests++;return deferred?new Promise(r=>pending.push(r)):Promise.resolve(rows);};
+  const setResource=state=>{rows=[row(first,state),row(second,'waiting-idle')];};
+  const retry=id=>{if(id!==first)throw Error('Wrong resource owner');retries++;setResource('retrying');return true;};
+  const pa=document.querySelector('#pluginManagerPage'),box=document.querySelector('#pluginManagerSearch');
+  const card=id=>pa.querySelector('.plugin-manager-card[data-plugin-id="'+id+'"]');
+  const badges=id=>Array.from(card(id)?.querySelectorAll('.plugin-resource-status')||[]).map(e=>({state:e.dataset.resourceState,tone:e.dataset.status,identity:e.dataset.dkdsComponentIdentity}));
+  const search=value=>{box.value=value;box.dispatchEvent(new Event('input',{bubbles:true}));};
+  const savedElectron=window.electronAPI,savedTauri=window.DKDSTauriPluginStageHost;
+  window.DKDSPluginManagerUI.open();
+  await wait(()=>card(first)&&card(second)&&card(third)&&pa.getClientRects().length,'Real plugin catalogue not mounted');
+  const before=pa.querySelector('#pluginManagerNote').textContent;
+  if(host==='electron')window.electronAPI={...savedElectron,pluginResourceStatus:read,pluginResourceRetry:retry};
+  else window.DKDSTauriPluginStageHost={...savedTauri,resourceStatus:read,resourceRetry:retry};
+  window.__resourceProof={first,second,third,card,badges,search,wait,pause,pa,pending,count:()=>requests,retryCount:()=>retries,setResource,defer:value=>deferred=value,
+   total:()=>pa.querySelectorAll('.plugin-resource-status').length,
+   refresh:()=>window.DKDSPluginManagerUI.render(),
+   restore(){window.electronAPI=savedElectron;window.DKDSTauriPluginStageHost=savedTauri;search('');window.DKDSPluginManagerUI.render();delete window.__resourceProof;},before};
+  window.DKDSPluginManagerUI.render();
+  await wait(()=>badges(first).length===1&&badges(second).length===1,'Resource status not painted in real catalogue');
+  return {first:badges(first),second:badges(second),third:badges(third),global:pa.querySelector('#pluginManagerNote').textContent===before,raw:pa.textContent.includes('PRIVATE_RAW_DETAIL')};
+ },host);
+ for(const host of ['electron','tauri']){
+  await size(1080,800);
+  await evaluate(()=>window.DKDSTheme.setProfile('builtin.default',{persist:false,broadcast:false}));
+  const initial=await setup(host);
+  assert.deepEqual(initial,{first:[{state:'installed',tone:'success',identity:'chip'}],second:[{state:'waiting-idle',tone:'warning',identity:'chip'}],third:[],global:true,raw:false});
+  try{
+   const stale=await evaluate(async()=>{
+    const p=window.__resourceProof;p.search(p.second);
+    await p.wait(()=>p.card(p.second)&&!p.card(p.first)&&p.badges(p.second).length===1,'Search owner did not repaint');
+    p.defer(true);p.search(p.first);await p.wait(()=>p.pending.length===1,'First resource read absent');
+    p.search(p.second);await p.wait(()=>p.pending.length===2,'Second resource read absent');
+    p.pending[1]([{pluginId:p.second,state:'failed'}]);await p.wait(()=>p.badges(p.second)[0]?.state==='failed','New result missing');
+    p.pending[0]([{pluginId:p.first,state:'unavailable'},{pluginId:p.second,state:'installed'}]);await p.pause(60);
+    if(p.total()!==1||p.badges(p.second)[0]?.state!=='failed')throw Error('Stale read painted a different generation');
+    p.search('');await p.wait(()=>p.pending.length===3,'Hidden resource read absent');
+    p.pa.classList.add('hidden');p.refresh();p.pending[2]([{pluginId:p.first,state:'installed'}]);await p.pause(60);
+    if(p.total())throw Error('Hidden resource read altered cards');
+    p.defer(false);p.pa.classList.remove('hidden');p.setResource('failed');p.search(p.first);p.refresh();
+    await p.wait(()=>p.card(p.first)?.querySelector('.plugin-resource-retry-btn'),'Failed owner retry not restored');return true;
+   });assert.equal(stale,true);
+   for(const width of [860,390]){
+    await size(width,800);
+    for(const profile of profiles){
+     const snap=await evaluate(async profile=>{
+      const p=window.__resourceProof;window.DKDSTheme.setProfile(profile,{persist:false,broadcast:false});
+      await p.wait(()=>p.card(p.first)?.querySelector('.plugin-resource-retry-btn'),'Theme omitted resource action');
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const card=p.card(p.first),retry=card.querySelector('.plugin-resource-retry-btn'),peer=card.querySelector('.plugin-details-btn');
+      const describe=e=>{const c=getComputedStyle(e),r=e.getBoundingClientRect();return {id:e.dataset.dkdsComponentIdentity,rect:[r.left,r.top,r.right,r.bottom,r.height],paint:[c.backgroundColor,c.borderColor,c.borderRadius,c.boxShadow,c.color],padding:[c.paddingBlockStart,c.paddingBlockEnd,c.paddingInlineStart,c.paddingInlineEnd],font:c.fontSize,disabled:e.disabled};};
+      const rect=card.getBoundingClientRect();return {retry:describe(retry),peer:describe(peer),card:[rect.left,rect.right],profile};
+     },profile);
+     const {retry,peer,card}=snap,near=(a,b)=>Math.abs(a-b)<=.8;
+     assert.equal(retry.id,'toolbarAction','Resource retry must use the canonical action identity');
+     assert.equal(peer.id,'toolbarAction','Adjacent plugin action must use the same semantic identity');
+     assert(!retry.disabled&&!peer.disabled);
+     assert(near(retry.rect[4],peer.rect[4]),'Retry and peer action heights diverge '+JSON.stringify(snap));
+     assert.deepEqual(retry.padding,peer.padding,'Same semantic action padding diverges');
+     assert.deepEqual(retry.paint,peer.paint,'Same semantic action paint diverges in '+profile);
+     assert(retry.rect[0]>=card[0]-.8&&retry.rect[2]<=card[1]+.8,'Resource action clipped outside card');
+     if(near(retry.rect[1],peer.rect[1]))assert(near(retry.rect[3],peer.rect[3]),'Same row controls have uneven baselines');
+     samples.push({host,width,profile,height:retry.rect[4],paint:retry.paint});
+    }
+   }
+   await size(860,800);
+   const pt=await evaluate(async()=>{
+    const p=window.__resourceProof,c=p.card(p.first),btn=c.querySelector('.plugin-resource-retry-btn');
+    c.querySelector('.plugin-details-btn').click();btn.click();if(p.retryCount())throw Error('Synthetic click reached native fixture');
+    btn.scrollIntoView({block:'center',inline:'center'});
+    const r=btn.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+    if(!btn.contains(document.elementFromPoint(x,y)))throw Error('Resource retry is not actually hit-testable');
+    window.__resourceCardBefore=c;return{x,y};
+   });
+   await click(pt.x,pt.y);
+   const done=await evaluate(async()=>{
+    const p=window.__resourceProof;await p.wait(()=>p.retryCount()===1&&p.badges(p.first)[0]?.state==='retrying','Trusted retry not accepted');
+    if(p.card(p.first).querySelector('.plugin-resource-retry-btn'))throw Error('Busy retry remained actionable');
+    p.setResource('installed');await p.wait(()=>p.badges(p.first)[0]?.state==='installed','Resource ready not refreshed');
+    if(p.card(p.first)!==window.__resourceCardBefore||p.card(p.first).querySelector('.plugin-card-details').classList.contains('hidden'))throw Error('Resource refresh rebuilt/open state was lost');
+    if(p.pa.textContent.includes('PRIVATE_RAW_DETAIL'))throw Error('Native details leaked to UI');
+    const terminal=p.count();await p.pause(2200);if(p.count()!==terminal)throw Error('Terminal filtered card polled');
+    p.pa.classList.add('hidden');const before=p.count();await p.pause(2200);
+    if(p.count()!==before)throw Error('Hidden catalogue polled');
+    p.pa.classList.remove('hidden');return {trusted:1,hiddenReads:0,retained:true};
+   });assert.deepEqual(done,{trusted:1,hiddenReads:0,retained:true});
+  }finally{await evaluate(()=>{const p=window.__resourceProof;if(p){p.pa.classList.remove('hidden');p.restore();}delete window.__resourceCardBefore;});}
+ }
+ for(const host of ['electron','tauri'])assert.notDeepEqual(samples.find(x=>x.host===host&&x.profile===profiles[0]).paint,samples.find(x=>x.host===host&&x.profile===profiles[1]).paint,'Actual theme profile did not alter action appearance');
+ console.log('Resource cards: real renderer, both native bridge shapes, default/Pixel at 390/860, same-role computed paint/padding/height, stale/hidden polls, trusted single click and in-place recovery PASS '+JSON.stringify(samples));
+};

@@ -1,3 +1,7 @@
+# 3.72.124
+
+- Require the shared framework and real-renderer resource action gates for release; exercise the same action identity and computed theme geometry in both host-bridge shapes, including trusted clicks, stale status reads and hidden-page polling.
+
 # 3.72.123
 
 - Preserve the 3.72.122 resource recovery behavior with a dedicated Core resource-card owner and the existing native document-owner authority, so plugin management and the Electron main entry remain within their existing 48 KiB module contracts. Cancel only a previously registered poll timer; ordinary export and hidden manager paths never require one.
