@@ -13,6 +13,12 @@ static READBACKS:AtomicU64=AtomicU64::new(0);
 static READBACK_NS:AtomicU64=AtomicU64::new(0);
 #[cfg(test)]
 static PROBE_WARP:AtomicU64=AtomicU64::new(0);
+#[cfg(test)]
+static PROBE_EVENTS:AtomicU64=AtomicU64::new(0);
+#[cfg(test)]
+static PROBE_DRAINED:AtomicU64=AtomicU64::new(0);
+#[cfg(test)]
+static PROBE_REPLACED:AtomicU64=AtomicU64::new(0);
 
 use windows::{
     core::{HSTRING,IInspectable,Interface},
@@ -112,7 +118,9 @@ impl Capture{
         println!("WGC START NATIVE PHASE: winrt-disable-cursor");
         session.SetIsCursorCaptureEnabled(false).map_err(err)?;
         let (tx,ready)=sync_channel(1);
-        let handler=TypedEventHandler::<Direct3D11CaptureFramePool,IInspectable>::new(move|_,_|{let _=tx.try_send(());Ok(())});
+        let handler=TypedEventHandler::<Direct3D11CaptureFramePool,IInspectable>::new(move|_,_|{#[cfg(test)]
+            PROBE_EVENTS.fetch_add(1,Ordering::Relaxed);
+            let _=tx.try_send(());Ok(())});
         println!("WGC START NATIVE PHASE: winrt-register-frame-event");
         let token=pool.FrameArrived(&handler).map_err(err)?;
         let mut desc=D3D11_TEXTURE2D_DESC::default();
@@ -132,7 +140,13 @@ impl Capture{
         // Frame pool bounded at two; only keep latest available surface.
         for _ in 0..2 {
             match self.pool.TryGetNextFrame(){
-                Ok(frame)=>{if let Some(previous)=latest.replace(frame){let _:windows::core::Result<()>=Direct3D11CaptureFrame::Close(&previous);}},
+                Ok(frame)=>{
+                    #[cfg(test)]
+                    PROBE_DRAINED.fetch_add(1,Ordering::Relaxed);
+                    if let Some(previous)=latest.replace(frame){
+                        #[cfg(test)]
+                        PROBE_REPLACED.fetch_add(1,Ordering::Relaxed);
+                        let _:windows::core::Result<()>=Direct3D11CaptureFrame::Close(&previous);}},
                 // TryGetNextFrame legitimately returns a null result when empty.
                 // windows-rs maps the successful null ABI to Err with S_OK.
                 // Do not swallow real failing HRESULTs.

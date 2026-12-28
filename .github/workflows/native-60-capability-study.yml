@@ -44,6 +44,7 @@ jobs:
           'Capability is descriptive; low frame rate is a negative result, not omitted.' >> $env:GITHUB_STEP_SUMMARY
           foreach($row in $rows){($row | ConvertTo-Json -Compress) >> $env:GITHUB_STEP_SUMMARY}
       - name: Keep existing product 30 FPS quality and lifecycle proof
+        if: ${{ !cancelled() }}
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           DKDS_NATIVE_CAPTURE_PROOF: '1'

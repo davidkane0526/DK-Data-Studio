@@ -1061,6 +1061,7 @@ fn actual_owned_window_capture_capability_matrix(){
                     AttestedMainWindow::observe(target.hwnd.0 as usize).unwrap())).unwrap();
                 let id=reservation.session_id();
                 READBACKS.store(0,Ordering::Relaxed);READBACK_NS.store(0,Ordering::Relaxed);
+                PROBE_EVENTS.store(0,Ordering::Relaxed);PROBE_DRAINED.store(0,Ordering::Relaxed);PROBE_REPLACED.store(0,Ordering::Relaxed);
                 let HostReply::Started(st)=await_reply(&target,&timer,worker.request(HostCommand::start(reservation,
                     "capability-fixture.mp4".into(),requested)).unwrap()) else{panic!("not started")};
                 assert_eq!(st.id,id);
@@ -1078,14 +1079,25 @@ fn actual_owned_window_capture_capability_matrix(){
                 assert_eq!((stats.width,stats.height),((sw as usize+1)&!1,(sh as usize+1)&!1));
                 let reads=READBACKS.load(Ordering::Relaxed);let read_ns=READBACK_NS.load(Ordering::Relaxed);
                 assert_eq!(reads,u64::from(written));assert!(read_ns>0);
-                let path=receipt.path.unwrap();assert!(path.starts_with(output.path()));
+                let path=receipt.path.unwrap();
+                // Published handle display path is verbatim Unicode on Windows;
+                // compare canonical direct parent and exact receipt basename.
+                let canonical=path.canonicalize().unwrap();let root=output.path().canonicalize().unwrap();
+                assert_eq!(canonical.parent(),Some(root.as_path()));
+                assert_eq!(canonical.file_name().and_then(|n|n.to_str()),Some(receipt.name.as_str()));
                 let bytes=fs::read(&path).unwrap();let size=bytes.len();assert!(size>32);
                 assert!(saved.iter().all(|(p,_)|p!=&path));
                 saved.push((path.clone(),Sha256::digest(&bytes).to_vec()));drop(bytes);
                 let _ap=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
                 let mut pts=vec![(sw as usize/2,sh as usize/2)];
                 if sw==995{pts.extend([(994,348),(995,348),(497,696),(497,697)]);}
-                let(n,ranges,last)=encoder::decode_luma_samples(&path,stats.width,stats.height,&pts).unwrap();
+                let mut timestamps=Vec::with_capacity(400);
+                let(n,ranges,last)=encoder::decode_luma_samples_observed(&path,stats.width,stats.height,&pts,|ts|timestamps.push(ts)).unwrap();
+                assert_eq!(timestamps.len(),n as usize);assert!(timestamps.len()>=2);
+                let mut gaps:Vec<i64>=timestamps.windows(2).map(|v|v[1]-v[0]).collect();
+                assert!(gaps.iter().all(|d|*d>0));gaps.sort_unstable();
+                let gap_ms=|pct:usize|gaps[(gaps.len()*pct).div_ceil(100).saturating_sub(1)] as f64/10_000.;
+                let gaps_2x=gaps.iter().filter(|d|**d>(2*frames::TICKS_PER_SECOND/i64::from(requested))).count();
                 assert_eq!(n,written);assert!(n>=2&&last>55_000_000&&last<70_000_000);
                 assert!(ranges[0].0<65&&ranges[0].1>180,"center source did not animate: {ranges:?}");
                 if sw==995{
@@ -1101,6 +1113,10 @@ fn actual_owned_window_capture_capability_matrix(){
                     "actual_fps":rate as f64/1000.,"source_present_fps":presents as f64/elapsed.as_secs_f64(),
                     "observed_wgc_offers_per_second":(written as u64+stats.dropped) as f64/(last as f64/10_000_000.),
                     "wgc_dropped":stats.dropped,"encoded_frames":written,"decoded_frames":n,
+                    "wgc_events":PROBE_EVENTS.load(Ordering::Relaxed),"surface_dequeues":PROBE_DRAINED.load(Ordering::Relaxed),
+                    "pre_clock_superseded":PROBE_REPLACED.load(Ordering::Relaxed),
+                    "decoded_interval_median_ms":gap_ms(50),"decoded_interval_p95_ms":gap_ms(95),"decoded_interval_max_ms":gap_ms(100),
+                    "decoded_intervals_gt_twice_period":gaps_2x,
                     "encoded_width":stats.width,"encoded_height":stats.height,"media_seconds":last as f64/10_000_000.,
                     "worker_cpu_cores":thread_cores,"process_cpu_cores_including_synthetic_source":process_cores,
                     "readback_ms":read_ns as f64/1e6,"bytes":size,"warp":PROBE_WARP.load(Ordering::Relaxed)!=0});

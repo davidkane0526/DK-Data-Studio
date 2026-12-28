@@ -182,6 +182,10 @@ pub(super) fn decode_luma_clock(path:&Path,width:usize,height:usize)->R<(u32,u8,
 // the width. Every sampled pointer is bounded against the read-only lock.
 #[cfg(test)]
 pub(super) fn decode_luma_samples(path:&Path,width:usize,height:usize,points:&[(usize,usize)])->R<(u32,Vec<(u8,u8)>,i64)>{
+    decode_luma_samples_observed(path,width,height,points,|_|{})
+}
+#[cfg(test)]
+pub(super) fn decode_luma_samples_observed(path:&Path,width:usize,height:usize,points:&[(usize,usize)],mut on_pts:impl FnMut(i64))->R<(u32,Vec<(u8,u8)>,i64)>{
     use windows::core::Interface;
     let packed=frame_bytes(width,height)?;
     if points.is_empty()||points.len()>16||points.iter().any(|&(x,y)|x>=width||y>=height){return Err("invalid proof sample points".into());}
@@ -207,7 +211,7 @@ pub(super) fn decode_luma_samples(path:&Path,width:usize,height:usize,points:&[(
             if flags&(MF_SOURCE_READERF_ENDOFSTREAM.0 as u32)!=0{return Ok((count,extrema,last));}
             if let Some(sample)=sample{
                 if stamp<=last{return Err("decoded timestamps not increasing".into());}
-                last=stamp;
+                last=stamp;on_pts(stamp);
                 let buffer=sample.ConvertToContiguousBuffer().map_err(err)?;
                 let read=|base:*mut u8,first:*mut u8,pitch:i64,length:usize|->R<Vec<u8>>{
                     if base.is_null()||first.is_null()||pitch.unsigned_abs()<(width as u64){return Err("invalid decoded stride".into());}
