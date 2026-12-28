@@ -1,13 +1,17 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),assert=require('node:assert/strict');
 const baseline=path.resolve(process.argv[2]||''),out=path.resolve(process.argv[3]||'');
-const expected='c246c600d906fbca098dec608563c50b8cae5b33';
+const expected='0cd738d1ba1e0dc865db27bb1ea93bdbe90326b3';
+const geometry=require('./shell-parity-contract.cjs');
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||process.argv.length!==4||fs.existsSync(out))
   throw Error('Use a new output folder on the Windows CI runner.');
 const actual=cp.execFileSync('git',['rev-parse','HEAD'],{cwd:baseline,encoding:'utf8'}).trim();
 assert.equal(actual,expected);
 assert.deepEqual(cp.execFileSync('git',['diff','--name-only','HEAD'],{cwd:baseline,encoding:'utf8'}).trim(),'',
   'Electron baseline must have unmodified tracked sources.');
+const config=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')).app.windows.find(w=>w.label==='main');
+const electronOptions=require(path.join(baseline,'desktop/main-modules/initial-main-window-options.js'));
+const declared=geometry.verifyDeclaredWindow(config,electronOptions);
 const rust=path.resolve('src-tauri/target/release/dkds-tauri-desktop.exe');
 const electron=path.join(baseline,'node_modules','electron','dist','electron.exe');
 fs.mkdirSync(out);
@@ -66,19 +70,13 @@ for(const [i,stage] of ['shell','manage','data-center','workbench'].entries()){
   diff(stage,'capture','pngSize',img('Electron',path.join(out,'electron-'+stage+'.png')),img('Tauri',source));
   fs.copyFileSync(source,path.join(out,name),fs.constants.COPYFILE_EXCL);
 }
-const config=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')).app.windows.find(w=>w.label==='main');
-const declaredSource=fs.readFileSync(path.join(baseline,'desktop/main.js'),'utf8');
-const dimensions=/function createWindow\(\)\s*\{\s*const win = new BrowserWindow\(\{\s*width: (\d+),\s*height: (\d+),\s*minWidth: (\d+),\s*minHeight: (\d+),/.exec(declaredSource);
-assert.ok(dimensions,'Cannot identify the pinned Electron width/height contract.');
-const [w,h,minW,minH]=dimensions.slice(1).map(Number);
-assert.deepEqual([config.width,config.height,config.minWidth,config.minHeight],[w,h,minW,minH],
-  'Native window size contract differs from the pinned main version.');
-const observedInitial={electron:e.defaults.content,tauri:tauriLog.find(s=>s.startsWith('DKDS_SHELL_INITIAL '))||null};
-assert.ok(observedInitial.tauri,'Missing observed Tauri launch dimensions.');
+const observedElectron=geometry.verifyObservedElectron(e.defaults,electronOptions);
+const observedTauri=geometry.parseFixtureInitial(tauriLog.find(s=>s.startsWith('DKDS_SHELL_INITIAL ')));
+const observedInitial={electron:observedElectron.content,tauri:observedTauri};
 
 diff('defaults','native window','minimumSize',e.defaults.minimum,[config.minWidth,config.minHeight]);
 fs.writeFileSync(path.join(out,'comparison.json'),JSON.stringify({
   baseline:actual,candidate:process.env.GITHUB_SHA,scope:'shell, management menu, embedded Data Center and embedded resonance workbench',
-  sameCaptureConditions:!findings.some(f=>f.control==='capture'),declaredWindow:[w,h,minW,minH],observedInitial,findings,electron:e.samples,tauri:t.samples
+  sameCaptureConditions:!findings.some(f=>f.control==='capture'),declaredWindow:declared.tauri,declaredWindowByPlatform:declared,observedInitial,observedElectron,findings,electron:e.samples,tauri:t.samples
 },null,2),{flag:'wx'});
 console.log(`CAPTURED native DKDS Electron and WebView2 shell, ${findings.length} reported differences (not a parity pass).`);

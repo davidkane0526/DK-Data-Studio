@@ -1,0 +1,29 @@
+{
+  "electron": {
+    "version": "3.72.126",
+    "commit": "0cd738d1ba1e0dc865db27bb1ea93bdbe90326b3",
+    "tag": "dkds-windows-v3.72.126-a1350",
+    "release": 500492973,
+    "asset": 956897832,
+    "name": "DK-Data-Studio-Setup-3.72.126-a1350-x64.exe",
+    "size": 110783728,
+    "sha": "6801bbbfa3cb9c79f760fae89882bf84772e9651019dfdcde693d4efee48c963",
+    "exe": "DK Data Studio.exe"
+  },
+  "tauri": {
+    "version": "0.1.68",
+    "coreVersion": "3.72.126",
+    "commit": "2d5e2dff7afcf7eb2297b14265c7061dba9baf54",
+    "tag": "dkds-tauri-preview-v0.1.68",
+    "release": 501234270,
+    "asset": 959911122,
+    "name": "DK-Data-Studio-Tauri-Preview-Setup-0.1.68-x64.exe",
+    "size": 22601992,
+    "sha": "0cd867a432d337857a2f55248f0eaef756eadb91ac9675c427c896e47c9c3b50",
+    "exe": "dkds-tauri-desktop.exe",
+    "sigAsset": 959912260,
+    "sigSize": 468,
+    "sigSha": "e98fa20d0a5d7730d0c6792e8044234b05de5a95da943f39d2e72e79489c1848",
+    "keySha": "68df1a606fa645256146ba04d9aae22e8873a441db384015d8f72813ae856590"
+  }
+}

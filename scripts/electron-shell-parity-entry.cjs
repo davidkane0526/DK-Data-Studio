@@ -1,6 +1,6 @@
 'use strict';
 // CI-only launcher; no listening socket, no application source edits.
-const {app}=require('electron');
+const {app,screen}=require('electron');
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(process.env.DKDS_PARITY_BASELINE||'.'),out=process.env.DKDS_PARITY_OUTPUT||'';
 if(process.platform!=='win32'||process.env.GITHUB_ACTIONS!=='true'||!path.isAbsolute(out))
@@ -17,7 +17,8 @@ app.on('browser-window-created',(_,win)=>{
   bound=true;
   win.webContents.once('did-finish-load',async()=>{
     try{
-      const defaults={content:win.getContentSize(),minimum:win.getMinimumSize()};
+      const bounds=win.getBounds(),workArea=screen.getDisplayMatching(bounds).workArea;
+      const defaults={content:win.getContentSize(),minimum:win.getMinimumSize(),bounds,workArea};
       win.setContentSize(1200,760);
       win.webContents.setZoomFactor(1);
       const samples=[];
