@@ -632,3 +632,7 @@ mod tests {
 
 #[path = "mcp_peer_endpoint.rs"]
 pub(super) mod endpoint;
+
+#[cfg(test)]
+#[path = "mcp_peer_handshake_fixture.rs"]
+mod paired_handshake_fixture;
