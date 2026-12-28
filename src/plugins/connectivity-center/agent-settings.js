@@ -32,7 +32,7 @@
     const invoke=connectivity.mcp.pairedPeer;
     if(!connectivity.mcp.nativeCredentials||typeof invoke!=='function')return async()=>{};
     const get=id=>$('#dkaiPeer'+id);
-    let panel=null,state={},mcpState={},pending=false,unsupported=false,mcpUnsupported=false,mcpPoll=null,mcpEpoch=0;
+    let panel=null,state={},mcpState={},pending=false,unsupported=false,mcpUnsupported=false,mcpPoll=null,mcpEpoch=0,mcpPurposeKey=null;
     function watchScopedMcp(){
       if(mcpPoll!==null||!panel?.isConnected||!(mcpState.serving||mcpState.client))return;
       mcpPoll=setTimeout(async()=>{
@@ -53,23 +53,38 @@
       const m=typeof v==='string'&&/^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/mcp$/.exec(v);return m&&Number(m[1])<=65535?v:'';
     }
     function selectedPurpose(){
-      return mcpState.contextSupported===true&&get('McpPurpose').value==='current-test'?'current-test':'status';
+      const value=get('McpPurpose').value;
+      if(value==='selected-routine'&&mcpState.runControlSupported===true)return value;
+      return mcpState.contextSupported===true&&value==='current-test'?'current-test':'status';
     }
     function activePurpose(session){
+      if(session?.purpose==='selected-routine')return mcpState.runControlSupported===true?'selected-routine':null;
       return session?.purpose==='current-test'?'current-test':session?.purpose==='status'||session?.purpose===undefined?'status':null;
     }
     function purposeLabel(session){
       const purpose=activePurpose(session);
-      return purpose==='current-test'?'当前测试':purpose==='status'?'连接状态':'未知用途';
+      return purpose==='selected-routine'?'选定流程（合成验收）':purpose==='current-test'?'当前测试':purpose==='status'?'连接状态':'未知用途';
     }
     function mcpPaint(){
       const ready=mcpState.supported===true;
       get('McpPanel').classList.toggle('hidden',!ready);
       const context=ready&&mcpState.contextSupported===true;
-      get('McpPurposeField').classList.toggle('hidden',!context);
-      get('McpPurpose').disabled=pending||!context;
-      if(!context)get('McpPurpose').value='status';
-      const currentTest=selectedPurpose()==='current-test';
+      const runControl=ready&&mcpState.runControlSupported===true;
+      const scope=get('McpPurpose'),available=context||runControl;
+      const key=String(context)+':'+String(runControl);
+      if(mcpPurposeKey!==key){
+        const previous=scope.value;
+        const choices=[['status','连接状态（只读）']];
+        if(context)choices.push(['current-test','当前测试（只读）']);
+        if(runControl)choices.push(['selected-routine','选定流程控制（合成验收）']);
+        scope.replaceChildren(...choices.map(([value,label])=>{const option=scope.ownerDocument.createElement('option');option.value=value;option.textContent=label;return option;}));
+        scope.value=choices.some(([value])=>value===previous)?previous:'status';
+        mcpPurposeKey=key;
+      }
+      get('McpPurposeField').classList.toggle('hidden',!available);
+      scope.disabled=pending||!available;
+      if(!available||(scope.value==='selected-routine'&&!runControl)||(scope.value==='current-test'&&!context))scope.value='status';
+      const currentTest=selectedPurpose()==='current-test',selectedRoutine=selectedPurpose()==='selected-routine';
       get('McpPort').disabled=pending||!ready;
       const peer=selected('Device',state.peers),iface=selected('Interface',state.interfaces),valid=!!peer&&!!iface&&mcpPort()!==null;
       const actions={Start:ready&&valid&&mcpState.providerAvailable===true&&!mcpState.serving,
@@ -79,9 +94,9 @@
       get('McpAddress').value=ready?clientAddress():'';
       if(ready){
         const short=id=>typeof id==='string'&&id.length>24?id.slice(0,17)+'…':id||'—';
-        setText('#dkaiPeerMcpStart',currentTest?'开放当前测试 MCP':'开放 MCP 状态');
-        setText('#dkaiPeerMcpConnect',currentTest?'连接当前测试 MCP':'连接对方 MCP');
-        setText('#dkaiPeerMcpHelp',currentTest?'只读当前测试类型、运行状态与计数，不含名称或原始测量值。切换工程标签页后需重新授权。':'只读 DKTS 版本与连接状态。使用上方所选电脑、接口和对方 IPv4，需独立授权。');
+        setText('#dkaiPeerMcpStart',selectedRoutine?'开放选定流程 MCP':currentTest?'开放当前测试 MCP':'开放 MCP 状态');
+        setText('#dkaiPeerMcpConnect',selectedRoutine?'连接选定流程 MCP':currentTest?'连接当前测试 MCP':'连接对方 MCP');
+        setText('#dkaiPeerMcpHelp',selectedRoutine?'仅合成验收：控制已授权的选定流程，不连接或操作真实仪器。':currentTest?'只读当前测试类型、运行状态与计数，不含名称或原始测量值。切换工程标签页后需重新授权。':'只读 DKTS 版本与连接状态。使用上方所选电脑、接口和对方 IPv4，需独立授权。');
         setText('#dkaiPeerMcpServing',mcpState.serving?'已开放 · '+purposeLabel(mcpState.serving)+' · '+mcpState.serving.address+' · '+short(mcpState.serving.peer):'未开启');
         setText('#dkaiPeerMcpRemote',mcpState.client?'对方：'+purposeLabel(mcpState.client)+' · '+mcpState.client.target+' · '+short(mcpState.client.peer):'');
       }
@@ -127,6 +142,8 @@
       if(pending||mcpState.supported!==true)return;
       const controls={mcp_start:'Start',mcp_stop:'Stop',mcp_connect:'Connect',mcp_disconnect:'Disconnect',mcp_copy:'Copy'};
       if(!controls[action])return;
+      // Never downgrade an unsupported selected-routine draft into another action.
+      if((action==='mcp_start'||action==='mcp_connect')&&get('McpPurpose').value==='selected-routine'&&mcpState.runControlSupported!==true){mcpPaint();return;}
       mcpPaint();if(get('Mcp'+controls[action]).disabled)return;
       pending=true;mcpEpoch++;paint();
       try{
@@ -136,7 +153,7 @@
             const peer=selected('Device',state.peers),iface=selected('Interface',state.interfaces),port=mcpPort();
             if(!peer||!iface||port===null)throw Error();
             Object.assign(request,{peer:peer.id,fingerprint:peer.fingerprint,revision:state.revision,index:iface.index,address:iface.address,port});
-            if(selectedPurpose()==='current-test')request.purpose='current-test';
+            const purpose=selectedPurpose();if(purpose!=='status')request.purpose=purpose;
             if(action==='mcp_connect'){request.target=get('Target').value.trim();if(!request.target)throw Error();}
           }
           const result=await invoke(request);
@@ -144,7 +161,7 @@
             if(!result||result.url!==clientAddress()||!clientAddress()||typeof result.token!=='string'||!result.token||/[\r\n]/.test(result.token))throw Error();
             const purpose=activePurpose(mcpState.client);
             if(!purpose)throw Error();
-            const name=purpose==='current-test'?'dkts-paired-current-test':'dkts-paired-status';
+            const name=purpose==='selected-routine'?'dkts-paired-selected-routine':purpose==='current-test'?'dkts-paired-current-test':'dkts-paired-status';
             await copyText(JSON.stringify({mcpServers:{[name]:{url:result.url,headers:{'x-dkds-token':result.token}}}},null,2));
             setText('#dkaiPeerMcpState','已复制 MCP 配置');
           }else{

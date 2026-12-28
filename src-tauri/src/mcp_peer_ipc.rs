@@ -1,8 +1,8 @@
 use serde::Deserialize;use serde_json::{json,Value};use tauri::{AppHandle,State,WebviewWindow};
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Deserialize)]
 #[serde(rename_all="kebab-case")]
-pub(crate) enum McpPurpose{#[default] Status,CurrentTest}
-impl McpPurpose{pub(crate) fn label(self)->&'static str{match self{Self::Status=>"status",Self::CurrentTest=>"current-test"}}}
+pub(crate) enum McpPurpose{#[default] Status,CurrentTest,SelectedRoutine}
+impl McpPurpose{pub(crate) fn label(self)->&'static str{match self{Self::Status=>"status",Self::CurrentTest=>"current-test",Self::SelectedRoutine=>"selected-routine"}}}
 #[derive(Deserialize)]#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
 pub(crate) enum Request{Status,Initialize,Pair{card:String},Revoke{peer:String,fingerprint:String,revision:u64},Start{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16},Stop,Query{peer:String,fingerprint:String,revision:u64,index:u32,address:String,target:String,port:u16},
 McpStatus,McpStart{peer:String,fingerprint:String,revision:u64,index:u32,address:String,port:u16,#[serde(default)]purpose:McpPurpose},
@@ -52,7 +52,7 @@ mod project_request_tests {
     fn mcp_purpose_is_explicit_and_does_not_accept_new_authority(){
         let base=r#"{"action":"mcp_start","peer":"p","fingerprint":"f","revision":1,"index":2,"address":"192.168.1.2","port":8769}"#;
         assert!(matches!(serde_json::from_str::<Request>(base).unwrap(),Request::McpStart{purpose:McpPurpose::Status,..}));
-        for purpose in ["status","current-test"]{
+        for purpose in ["status","current-test","selected-routine"]{
             let mut value=serde_json::from_str::<Value>(base).unwrap();value["purpose"]=json!(purpose);
             assert!(matches!(serde_json::from_value::<Request>(value).unwrap(),Request::McpStart{purpose:actual,..} if actual.label()==purpose));
         }

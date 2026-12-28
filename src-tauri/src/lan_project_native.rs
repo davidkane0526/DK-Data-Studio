@@ -98,12 +98,31 @@ pub(crate) fn paired_context_fixture_selected()->bool{
     root.file_name().and_then(|x|x.to_str())==Some("native-zip-fixture")&&parent.parent()==Some(tmp.as_path())&&
         name.starts_with(prefix)&&name.len()==prefix.len()+32&&name[prefix.len()..].bytes().all(|x|x.is_ascii_hexdigit())
 }
+// No production run-control feature. Hosted exact new branch and disposable
+// root only, synthetic executor; no real device or arbitrary network route.
+pub(crate) fn paired_run_fixture_selected()->bool{
+    if !cfg!(all(feature="top-ci",feature="paired-run-control-candidate"))||
+        std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||
+        std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||
+        std::env::var("GITHUB_REPOSITORY").as_deref()!=Ok("davidkane0526/DK-Data-Studio")||
+        std::env::var("GITHUB_REF").as_deref()!=Ok("refs/heads/proof/paired-run-control-synthetic-65")||
+        !matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("mcp-peer-run-provider"|"mcp-peer-run-receiver"))||
+        !std::env::args_os().any(|a|a=="--paired-peer-product-proof")||
+        !std::env::args_os().any(|a|a=="--paired-run-control-proof"){return false}
+    let Some(tmp)=std::env::var_os("RUNNER_TEMP").and_then(|v|std::fs::canonicalize(v).ok())else{return false};
+    let Some(root)=std::env::var_os("DKDS_TOP_QA_DIR").and_then(|v|std::fs::canonicalize(v).ok())else{return false};
+    let Some(parent)=root.parent()else{return false};
+    let Some(name)=parent.file_name().and_then(|x|x.to_str())else{return false};
+    let prefix="dkds-peer-product-";
+    root.file_name().and_then(|x|x.to_str())==Some("native-zip-fixture")&&parent.parent()==Some(tmp.as_path())&&
+        name.starts_with(prefix)&&name.len()==prefix.len()+32&&name[prefix.len()..].bytes().all(|x|x.is_ascii_hexdigit())
+}
 pub(crate) fn production_selected() -> bool {
     production_mode(
         cfg!(feature="native-project-sharing"),
         cfg!(feature="top-ci"),
         cfg!(feature="dkts-shadow-ci"),
-        presentation_fixture_selected()||full_product_hot_proof()||paired_context_fixture_selected(),
+        presentation_fixture_selected()||full_product_hot_proof()||paired_context_fixture_selected()||paired_run_fixture_selected(),
     )
 }
 
@@ -457,6 +476,13 @@ impl ReceiverScope {
     }
     pub(crate) fn window(&self) -> &WebviewWindow {
         &self.window
+    }
+    #[cfg(all(feature="top-ci",feature="paired-run-control-candidate"))]
+    pub(crate) fn run_fixture_owner_hash(&self)->Option<[u8;32]>{
+        use sha2::{Digest,Sha256};
+        if !paired_run_fixture_selected()||!self.same_main(){return None}
+        let mut h=Sha256::new();h.update(b"DKDS synthetic selected-routine owner v1");h.update(self.snapshot.0.presentation_id());
+        h.update(serde_json::to_vec(&self.snapshot.1).ok()?);Some(h.finalize().into())
     }
     fn same_main(&self) -> bool {
         let Some(main) = self.window.app_handle().get_webview_window("main") else {

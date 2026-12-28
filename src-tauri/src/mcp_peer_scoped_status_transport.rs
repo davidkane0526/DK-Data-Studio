@@ -11,13 +11,19 @@ use serde_json::{json,Value};
 use ring::rand::{SecureRandom,SystemRandom};
 const ALPN:&[u8]=b"dkds-paired-status-mcp/1";
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Purpose{Status,#[cfg(feature="paired-test-context-candidate")] Context}
+enum Purpose{Status,#[cfg(feature="paired-test-context-candidate")] Context,
+    #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] RunFixture}
 impl Purpose{
-    fn alpn(self)->&'static [u8]{match self{Self::Status=>ALPN,#[cfg(feature="paired-test-context-candidate")] Self::Context=>b"dkds-paired-test-context-mcp/1"}}
-    fn list(self)->&'static str{match self{Self::Status=>"tools/list",#[cfg(feature="paired-test-context-candidate")] Self::Context=>"resources/list"}}
-    fn allowed(self,v:&Value)->bool{match self{Self::Status=>codec::parse_op(v).is_some(),#[cfg(feature="paired-test-context-candidate")] Self::Context=>context_codec::parse_op(v).is_some()}}
-    fn rpc_error(self,v:&Value)->Value{match self{Self::Status=>codec::rpc_error_request(v),#[cfg(feature="paired-test-context-candidate")] Self::Context=>context_codec::rpc_error_request(v)}}
-    fn validate(self,v:&Value,r:&Value)->Result<()>{match self{Self::Status=>codec::validate(v,r),#[cfg(feature="paired-test-context-candidate")] Self::Context=>context_codec::validate(v,r)}}
+    fn alpn(self)->&'static [u8]{match self{Self::Status=>ALPN,#[cfg(feature="paired-test-context-candidate")] Self::Context=>b"dkds-paired-test-context-mcp/1",#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture=>b"dkds-paired-selected-routine-mcp/1"}}
+    fn list(self)->&'static str{match self{Self::Status=>"tools/list",#[cfg(feature="paired-test-context-candidate")] Self::Context=>"resources/list",#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture=>"tools/list"}}
+    fn allowed(self,v:&Value)->bool{match self{Self::Status=>codec::parse_op(v).is_some(),#[cfg(feature="paired-test-context-candidate")] Self::Context=>context_codec::parse_op(v).is_some(),#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture=>run_codec::parse_op(v).is_some()}}
+    fn rpc_error(self,v:&Value)->Value{match self{Self::Status=>codec::rpc_error_request(v),#[cfg(feature="paired-test-context-candidate")] Self::Context=>context_codec::rpc_error_request(v),#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture=>run_codec::rpc_error_request(v)}}
+    fn validate(self,v:&Value,r:&Value)->Result<()>{match self{Self::Status=>codec::validate(v,r),#[cfg(feature="paired-test-context-candidate")] Self::Context=>context_codec::validate(v,r),#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture=>run_codec::validate(v,r)}}
+    fn decode(self,bytes:&[u8])->Result<Value>{
+        #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+        if self==Self::RunFixture{return run_codec::decode_wire(bytes)}
+        Ok(serde_json::from_slice(bytes)?)
+    }
 }
 #[cfg(feature="paired-test-context-candidate")]
 use super::super::scoped_test_context_codec as context_codec;
@@ -54,16 +60,54 @@ impl TestContextSource{
         Ok(result)
     }
 }
+#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+use super::super::{run_control_codec as run_codec,run_control_ledger as run_ledger,run_control_synthetic as run_synthetic};
+#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+#[derive(Clone)]
+pub(crate) struct SyntheticRunSource{owner:Arc<crate::lan_project_native::ReceiverScope>,actor:Arc<run_synthetic::SyntheticRunActor>,activity:Arc<()>}
+#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+impl SyntheticRunSource{
+    // Exact isolated hosted fixture only. No real DKTS renderer call or
+    // acquisition API. Actual native project ownership still guards it.
+    pub(crate) async fn capture(app:&tauri::AppHandle,peer:[u8;32],epoch:u64,activity:Arc<()>)->Result<Self>{
+        use sha2::{Digest,Sha256};
+        if !crate::lan_project_native::paired_run_fixture_selected(){return Err(reject().into())}
+        let owner=Arc::new(crate::lan_project_native::ReceiverScope::capture_tracked(app,Some(activity.clone())).await.ok_or_else(reject)?);
+        let owner_hash=owner.run_fixture_owner_hash().ok_or_else(reject)?;
+        let selection=run_synthetic::fresh_token()?;
+        let scope=run_ledger::Scope{peer,epoch,owner:owner_hash,recipe:Sha256::digest(b"fixture-only two DC stages 2 loops").into(),
+            binding:Sha256::digest(b"synthetic owner only; no connected instrument").into(),selection};
+        let summary=run_codec::SelectedRoutine{selection_token:run_synthetic::token_hex(selection),steps:vec![run_codec::RoutineStep::DcSystem,run_codec::RoutineStep::DcPointByPoint],
+            loop_count:2,can_start:true,blocker:run_codec::Blocker::None,stop_capability:run_codec::StopCapability::OwnedRunOnly};
+        let actor=Arc::new(run_synthetic::SyntheticRunActor::new(scope,summary,activity.clone())?);
+        Ok(Self{owner,actor,activity})
+    }
+    pub(crate) async fn current(&self)->bool{self.owner.current_tracked(Some(self.activity.clone())).await}
+    async fn respond(&self,v:&Value,lease:&PurposeLease)->Result<Value>{
+        if !lease.live()||!self.current().await||!lease.live(){return Err(reject().into())}
+        let op=run_codec::parse_op(v).ok_or_else(reject)?;
+        let out=match &op{run_codec::Op::Init|run_codec::Op::Ping|run_codec::Op::List=>None,_=>Some(self.actor.dispatch(op.clone()).await?)};
+        // The native actor owns any committed synthetic run even if this
+        // request drops or the original owner changes before reply release.
+        if !lease.live()||!self.current().await||!lease.live(){return Err(reject().into())}
+        run_codec::response(v,op,out)
+    }
+    async fn retire(&self)->Result<()>{
+        let summary=self.actor.retire().await?;
+        println!("RUN_CONTROL_FIXTURE_SUMMARY {}",serde_json::to_string(&summary)?);Ok(())
+    }
+}
 #[derive(Clone)]
 enum Data{
     Status{owner:u64,cache:Arc<StatusCache>},
     #[cfg(all(windows,feature="paired-test-context-candidate"))] Context(TestContextSource),
+    #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] RunFixture(SyntheticRunSource),
 }
 impl Data{
-    fn purpose(&self)->Purpose{match self{Self::Status{..}=>Purpose::Status,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Purpose::Context}}
-    fn immediate(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>true}}
-    fn check_interval(&self)->Duration{match self{Self::Status{..}=>CHECK,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Duration::from_secs(2)}}
-    async fn current(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(source)=>source.current().await}}
+    fn purpose(&self)->Purpose{match self{Self::Status{..}=>Purpose::Status,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Purpose::Context,#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(_)=>Purpose::RunFixture}}
+    fn immediate(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>true,#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(_)=>true}}
+    fn check_interval(&self)->Duration{match self{Self::Status{..}=>CHECK,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Duration::from_secs(2),#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(_)=>Duration::from_secs(1)}}
+    async fn current(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(source)=>source.current().await,#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))] Self::RunFixture(source)=>source.current().await}}
     async fn response(&self,v:&Value,lease:&PurposeLease)->Result<Value>{
         match self{
             Self::Status{owner,cache}=>codec::response(v,codec::parse_op(v).ok_or_else(reject)?,cache,*owner),
@@ -74,8 +118,23 @@ impl Data{
                 if !lease.live()||!source.current().await||!lease.live(){return Err(reject().into())}
                 context_codec::response(v,op,snapshot)
             }
+            #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+            Self::RunFixture(source)=>source.respond(v,lease).await,
         }
     }
+    async fn retire(&self)->Result<()>{
+        #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+        if let Self::RunFixture(source)=self{return source.retire().await}
+        Ok(())
+    }
+}
+#[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate",test))]
+#[test]
+fn synthetic_run_codec_listing_fits_transport(){
+    let req=json!({"jsonrpc":"2.0","id":"a".repeat(64),"method":"tools/list","params":{}});
+    let r=run_codec::response(&req,run_codec::Op::List,None).unwrap();
+    assert!(serde_json::to_vec(&r).unwrap().len()<=LIMIT,"synthetic tool schemas must fit existing TLS bound");
+    run_codec::validate(&req,&r).unwrap();
 }
 const MAX_STREAMS:usize=4;
 const CHECK:Duration=Duration::from_millis(400);
@@ -122,6 +181,11 @@ impl PurposeLease {
     pub(crate) fn grant_context_tracked(plan:PeerPlan,current:Current,activity:Arc<()>)->Result<Self>{
         Self::grant_inner(plan,current,Some(activity),Purpose::Context)
     }
+    #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+    pub(crate) fn grant_run_fixture_tracked(plan:PeerPlan,current:Current,activity:Arc<()>)->Result<Self>{
+        if !crate::lan_project_native::paired_run_fixture_selected(){return Err(reject().into())}
+        Self::grant_inner(plan,current,Some(activity),Purpose::RunFixture)
+    }
     fn grant_inner(plan:PeerPlan,current:Current,activity:Option<Arc<()>>,purpose:Purpose)->Result<Self>{
         let(cancel,_)=watch::channel(false);
         let out=Self{plan:Arc::new(plan),active:Arc::new(AtomicBool::new(true)),cancel,current,activity,purpose};
@@ -153,7 +217,7 @@ async fn serve_one(tcp:TcpStream,addr:SocketAddrV4,lease:PurposeLease,data:Data)
     if !current(&stream){return Err(reject().into())}
     let raw=read_frame(&mut stream,end).await?;
     if !current(&stream){return Err(reject().into())}
-    let v:Value=serde_json::from_slice(&raw)?;
+    let v=lease.purpose.decode(&raw)?;
     if !data.current().await||!current(&stream){return Err(reject().into())}
     let r=timeout_at(end,data.response(&v,&lease)).await??;
     if !data.current().await||!current(&stream){return Err(reject().into())}
@@ -174,6 +238,10 @@ impl Provider{
     #[cfg(all(windows,feature="paired-test-context-candidate"))]
     pub(crate) async fn open_context(lease:PurposeLease,port:u16,source:TestContextSource)->Result<Self>{
         Self::open_data(lease,port,Data::Context(source)).await
+    }
+    #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]
+    pub(crate) async fn open_run_fixture(lease:PurposeLease,port:u16,source:SyntheticRunSource)->Result<Self>{
+        Self::open_data(lease,port,Data::RunFixture(source)).await
     }
     async fn open_data(lease:PurposeLease,port:u16,data:Data)->Result<Self>{
         if lease.purpose!=data.purpose()||!lease.live()||!data.current().await||!lease.live()||!lease.plan.route_valid(port,None){return Err(reject().into())}
@@ -197,6 +265,7 @@ impl Provider{
                     _=streams.join_next(),if !streams.is_empty()=>{},
                 }
             }l.invalidate();drop(listener);streams.abort_all();while streams.join_next().await.is_some(){}
+            if data.retire().await.is_err(){eprintln!("RUN_CONTROL_FIXTURE_RETIRE_FAILED");}
         });
         Ok(Self{addr,lease:lease.control_handle(),task:Some(running)})
     }
@@ -218,7 +287,7 @@ async fn request(lease:&PurposeLease,addr:SocketAddrV4,v:&Value)->Result<Value>{
         let(t,c)=s.get_ref();lease.live()&&lease.client_socket(t,addr)&&c.alpn_protocol()==Some(lease.purpose.alpn())&&peer_cert(c.peer_certificates(),lease.plan.card.public_key)};
     if !current(&stream){return Err(reject().into())}
     write_frame(&mut stream,end,&serde_json::to_vec(v)?).await?;
-    let r:Value=serde_json::from_slice(&read_frame(&mut stream,end).await?)?;
+    let r=lease.purpose.decode(&read_frame(&mut stream,end).await?)?;
     if !current(&stream){return Err(reject().into())}
     lease.purpose.validate(v,&r)?;Ok(r)
 }
@@ -254,7 +323,7 @@ impl Receiver{
                  async move{
                      let(body,protocol)=parcel.scoped_status_request();
                      if body.len()>LIMIT||!matches!(protocol,""|crate::mcp_http::VERSION|"2025-11-25"){return Err("配对 MCP 请求无效。".into())}
-                     let v:Value=serde_json::from_str(body).map_err(|_|"配对 MCP 请求无效。")?;
+                     let v=l.purpose.decode(body.as_bytes()).map_err(|_|"配对 MCP 请求无效。")?;
                      if !l.purpose.allowed(&v){return Ok(l.purpose.rpc_error(&v))}
                      if !l.live(){return Err("配对 MCP 授权已停止。".into())}
                      request(&l,target,&v).await.map_err(|_|"配对 DKTS 状态不可用。".into())

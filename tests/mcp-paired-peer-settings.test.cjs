@@ -4,14 +4,14 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const src=fs.readFileSync(require.resolve('../src/plugins/connectivity-center/agent-settings.js'),'utf8');
-function peerHarness(nativeCredentials,supported=true,scopedSupported=false,contextSupported=false){
+function peerHarness(nativeCredentials,supported=true,scopedSupported=false,contextSupported=false,runControlSupported=false){
   // Include the actual markup constant used by the lazy mounting path.
   const peerSource=src.slice(src.indexOf('  const peerMarkup='),src.indexOf('  function mcpPresentation('));
   const mount=vm.runInNewContext(peerSource+'\nmountPeer');
   const elements=new Map(),handlers=new Map(),requests=[],messages=[],lookups=[],copies=[];
-  const mcp={supported:scopedSupported,contextSupported,providerAvailable:true,serving:null,client:null};
+  const mcp={supported:scopedSupported,contextSupported,runControlSupported,providerAvailable:true,serving:null,client:null};
   const el=id=>{
-    const node={id,value:id==='dkaiPeerMcpPort'?'8769':id==='dkaiPeerMcpPurpose'?'status':'',hidden:false,replaceChildren(){this.value='';},ownerDocument:{createElement:()=>({})},setAttribute(){}};
+    const node={id,value:id==='dkaiPeerMcpPort'?'8769':id==='dkaiPeerMcpPurpose'?'status':'',hidden:false,options:[],replaceChildren(...rows){this.value='';this.options=rows;},ownerDocument:{createElement:()=>({})},setAttribute(){}};
     node.classList={toggle(name,v){if(name==='hidden')node.hidden=v;},remove(name){if(name==='hidden')node.hidden=false;}};
     return node;
   };
@@ -171,4 +171,46 @@ test('current-test purpose is explicit, independent, and copies the actual conne
   assert(!h.messages.some(m=>m.includes('synthetic-token-only-copy')));
   await h.click('McpDisconnect');await h.click('McpStop');
   assert.equal(h.element('#dkaiPeerMcpCopy').disabled,true);
+});
+
+
+test('selected-routine synthetic scope cannot appear or dispatch on normal native hosts',async()=>{
+  const h=peerHarness(true,true,true,true,false);await h.refresh();
+  const scope=h.element('#dkaiPeerMcpPurpose');
+  assert.deepEqual([...scope.options].map(o=>o.value),['status','current-test']);
+  scope.value='selected-routine'; // simulated stale or injected renderer draft
+  await h.click('McpStart');
+  assert.equal(scope.value,'status');
+  assert.deepEqual(h.requests,[{action:'status'},{action:'mcp_status'}]);
+  assert(!h.messages.includes('开放选定流程 MCP'));
+});
+test('explicit synthetic selected-routine action carries only exact scope; config follows actual session',async()=>{
+  const h=peerHarness(true,true,true,true,true);await h.refresh();
+  const scope=h.element('#dkaiPeerMcpPurpose');
+  assert.equal(scope.value,'status');
+  assert.deepEqual([...scope.options].map(o=>o.value),['status','current-test','selected-routine']);
+  assert.equal(scope.options[2].textContent,'选定流程控制（合成验收）');
+  scope.value='selected-routine';h.handlers.get('dkaiPeerMcpPurposechange')();
+  assert(h.messages.includes('开放选定流程 MCP'));assert(h.messages.includes('连接选定流程 MCP'));
+  assert(h.messages.some(m=>m.includes('不连接或操作真实仪器')));
+  assert.deepEqual(h.requests,[{action:'status'},{action:'mcp_status'}]);
+  await h.click('McpStart');
+  assert.deepEqual(h.requests.at(-2),{action:'mcp_start',peer:'peer',fingerprint:'fp',revision:3,index:5,address:'192.168.0.2',port:8769,purpose:'selected-routine'});
+  assert(h.messages.some(m=>m.startsWith('已开放 · 选定流程（合成验收）')));
+  h.element('#dkaiPeerTarget').value='192.168.0.3';await h.click('McpConnect');
+  assert.deepEqual(h.requests.at(-2),{action:'mcp_connect',peer:'peer',fingerprint:'fp',revision:3,index:5,address:'192.168.0.2',port:8769,purpose:'selected-routine',target:'192.168.0.3'});
+  assert(h.messages.some(m=>m.startsWith('对方：选定流程（合成验收）')));
+  scope.value='status';h.handlers.get('dkaiPeerMcpPurposechange')();
+  await h.click('McpCopy');
+  assert.deepEqual(JSON.parse(h.copies[0]),{mcpServers:{'dkts-paired-selected-routine':{url:'http://127.0.0.1:55000/mcp',headers:{'x-dkds-token':'synthetic-token-only-copy'}}}});
+  assert(!h.messages.some(m=>m.includes('synthetic-token-only-copy')));
+  await h.click('McpDisconnect');await h.click('McpStop');
+  assert.equal(h.element('#dkaiPeerMcpCopy').disabled,true);
+});
+test('synthetic-only native host does not advertise unsupported current-test purpose',async()=>{
+  const h=peerHarness(true,true,true,false,true);await h.refresh();
+  const scope=h.element('#dkaiPeerMcpPurpose');
+  assert.deepEqual([...scope.options].map(o=>o.value),['status','selected-routine']);
+  assert.equal(scope.value,'status');
+  assert.equal(h.element('#dkaiPeerMcpPurposeField').hidden,false);
 });

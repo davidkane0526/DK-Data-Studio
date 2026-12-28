@@ -683,8 +683,8 @@
         window.DKDSTauriActivityHost?.experimentalEnabled &&
         window.DKDSPlugins?.activities?.list?.().some(row=>row.id===activity));
       const phase=globalThis.__dkdsNativeZipQaPhase;
-      if(['mcp-peer-scope-provider','mcp-peer-scope-receiver','mcp-peer-context-provider','mcp-peer-context-receiver'].includes(phase)){
-        const context=phase.startsWith('mcp-peer-context-');
+      if(['mcp-peer-scope-provider','mcp-peer-scope-receiver','mcp-peer-context-provider','mcp-peer-context-receiver','mcp-peer-run-provider','mcp-peer-run-receiver'].includes(phase)){
+        const context=phase.startsWith('mcp-peer-context-'),run=phase.startsWith('mcp-peer-run-');
         const provider=phase.endsWith('provider'),cmd=request=>invoke('paired_peer',{request}),probe=name=>invoke('mcp_fixture_probe',{probe:name});
         let connected=false;
         pairedFixtureStage='scoped-readiness';
@@ -695,11 +695,14 @@
         if(!mcp.supported||mcp.serving||mcp.client||(await window.DKDSConnectivity.mcp.status()).running)throw Error('Candidate unexpectedly active');
         const cap=window.DKDSCapabilities,id=context?'dkts.paired-test-context':'dkts.paired-status';
         if(cap.get(id))throw Error('Real instrument provider unexpected');
-        if(context){
+        if(context||run){
           await waitFor('exact native current project scope',()=>window.__DKDSNativeProjectScope?.()?.mount>0);
-          if(!mcp.contextSupported)throw Error('Current-test candidate not compiled');
+          if(context&&!mcp.contextSupported)throw Error('Current-test candidate not compiled');
+          if(run&&!mcp.runControlSupported)throw Error('Synthetic run-control fixture not compiled');
         }
-        cap.register('com.dkts.keithley-4200',id,{version:'0.0.1',remote:false,methods:{snapshot:()=>context?({
+        // The third-purpose hosted fixture is exclusively the native synthetic
+        // actor; never manufacture a renderer plugin/device capability for it.
+        if(!run)cap.register('com.dkts.keithley-4200',id,{version:'0.0.1',remote:false,methods:{snapshot:()=>context?({
           schema:1,connection:connected?'connected':'disconnected',selectedTestKind:connected?'pmu-smu-corun':'dc',
           activeRun:connected?{state:'running',kind:'test',rows:7,points:13}:null,shutdownUnknown:false
         }):({connected})}});
@@ -740,10 +743,11 @@
           if((await cmd({action:'mcp_status'})).client||(await cmd({action:'mcp_status'})).serving)throw Error('Pair auto-granted scope');
           get('Target').value='127.0.0.1';get('Target').dispatchEvent(new Event('input',{bubbles:true}));
           get('McpPort').value=String(await probe('peer-scope-port'));get('McpPort').dispatchEvent(new Event('input',{bubbles:true}));
-          if(context){
-            const purpose=get('McpPurpose');if(!purpose||!Array.from(purpose.options).some(x=>x.value==='current-test'))throw Error('Current-test purpose is unavailable');
-            purpose.value='current-test';purpose.dispatchEvent(new Event('change',{bubbles:true}));
-            await waitFor('exact current-test settings button',()=>start.textContent.trim()===(provider?'开放当前测试 MCP':'连接当前测试 MCP'));
+          if(context||run){
+            const value=run?'selected-routine':'current-test';
+            const purpose=get('McpPurpose');if(!purpose||!Array.from(purpose.options).some(x=>x.value===value))throw Error('Scoped purpose is unavailable');
+            purpose.value=value;purpose.dispatchEvent(new Event('change',{bubbles:true}));
+            await waitFor('exact scoped settings button',()=>start.textContent.trim()===(run?(provider?'开放选定流程 MCP':'连接选定流程 MCP'):(provider?'开放当前测试 MCP':'连接当前测试 MCP')));
           }
           // The existing peer and interface selectors auto-select the single
           // explicit local fixture choices; don't fabricate a selection.
@@ -753,8 +757,8 @@
           const finish=Date.now()+180000;
           let done=false,switched=false;
           while(Date.now()<finish){
-            if(provider)connected=await probe('peer-scope-switch');
-            if(context&&provider&&!switched&&await probe('peer-scope-project-switch')){
+            if(provider&&!run)connected=await probe('peer-scope-switch');
+            if((context||run)&&provider&&!switched&&await probe('peer-scope-project-switch')){
               pairedFixtureStage='context-owner-switch';
               const prior=window.__DKDSNativeProjectScope?.();if(!prior?.tabId)throw Error('No original attested project owner');
               const tabButton=document.querySelector('#newProjectTabBtn');if(!tabButton||tabButton.disabled)throw Error('No new project control');
@@ -767,10 +771,15 @@
             await pause(200);
           }
           if(!done)throw Error('Hosted UI/transport proof timed out');
-          if(context&&provider&&!switched)throw Error('Fixture did not actually switch current project owner');
+          if((context||run)&&provider&&!switched)throw Error('Fixture did not actually switch current project owner');
           const stop=await cmd({action:'mcp_status'});if(stop.serving||stop.client)throw Error('Purpose sessions not stopped');
-        }finally{cap.unregister(id);}
-        await invoke('top_fixture_report',{passed:true,message:'PASS native paired '+(context?'context':'scope')+' '+(provider?'provider':'receiver')+': explicit independent purposes, UI controls and stopped fixture.'});return;
+          if(run){
+            const idleUntil=Date.now()+12000;let idle=false;
+            while(Date.now()<idleUntil){if(await probe('peer-scope-idle')){idle=true;break;}await pause(150);}
+            if(!idle)throw Error('Synthetic run or peer listener did not fully retire');
+          }
+        }finally{if(!run)cap.unregister(id);}
+        await invoke('top_fixture_report',{passed:true,message:'PASS native paired '+(run?'run-control':context?'context':'scope')+' '+(provider?'provider':'receiver')+': explicit independent purposes, UI controls and stopped fixture.'});return;
       }
       if(phase==='mcp-peer-product'||phase==='mcp-peer-product-reopen'){
  pairedFixtureStage='mcp-status';const mcp=await window.DKDSConnectivity.mcp.status();if(mcp.running)throw Error('Paired product fixture must not start bearer listener');
