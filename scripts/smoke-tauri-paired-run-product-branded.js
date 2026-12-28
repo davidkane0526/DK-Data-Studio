@@ -66,7 +66,9 @@
      const table=await raw(id);if(!table||table.kind!=='data.table'||table.metadata?.rawInstrumentResponse!==true)return invalid();
      const {createdAt,updatedAt,...exact}=table;tables.push(exact);
     }
-    witnesses.push({id:row.id,state:row.state,shutdown:row.shutdown,rows:row.rows,artifactIds:row.artifactIds,tables});
+    // dkts_run_record returns the stored detailed row, including instrument
+   // trace and receipt fields, without recomputing live state. Compare all.
+   witnesses.push({record:row,tables});
    }
    const bytes=new TextEncoder().encode(JSON.stringify(canonical({projectId:owner()?.projectId,witnesses})));
    const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
