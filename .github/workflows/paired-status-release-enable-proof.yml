@@ -1,0 +1,44 @@
+name: Disposable signed release recipe paired status feature proof
+on:
+  push:
+    branches: [proof/paired-mcp-status-64-enable]
+permissions:
+  contents: read
+jobs:
+  opted-in-installer:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-mcp-status-64-enable' && contains(github.event.head_commit.message, '[paired-status-enable-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify default-off release request and exact optional switch
+        run: node --test tests/tauri-preview-release.test.cjs
+      - name: Rehearse ordinary production recipe with only the explicit read-only scope
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PATH){throw 'Disposable signer only'}
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          rustup toolchain install stable --profile minimal
+          npx --yes --package @tauri-apps/cli@2.12.1 tauri --version
+          $proof=Join-Path $env:RUNNER_TEMP 'paired-status-release-enable-proof'
+          node scripts/prove-tauri-preview-release-build.cjs prepare $proof
+          ./scripts/build-tauri-preview-release.ps1 -Overlay (Join-Path $proof 'overlay.json') -UiBaselineSnapshot (Join-Path $proof 'staged-ui-baseline') -PairedStatusMcp
+          $installers=@(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*-setup.exe' -File)
+          if($installers.Count -ne 1){throw 'Exact disposable installer missing'}
+          node scripts/prove-tauri-preview-release-build.cjs sign $proof $installers[0].FullName
+      - name: Verify actual installed UI remains unopened and no listener was automatically enabled
+        shell: pwsh
+        run: ./scripts/prove-tauri-paired-status-optin-installer.ps1
+      - name: Destroy isolated rehearsal signer
+        if: always()
+        shell: pwsh
+        run: |
+          $proof=Join-Path $env:RUNNER_TEMP 'paired-status-release-enable-proof'
+          if(Test-Path -LiteralPath $proof -PathType Container){Remove-Item -LiteralPath $proof -Recurse -Force}

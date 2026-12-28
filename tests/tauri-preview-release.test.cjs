@@ -35,3 +35,18 @@ test('only explicitly known pre-baseline Tauri releases can recover without both
  assert.throws(()=>verifiedBaselinePair([{name:baseline}],'0.1.3'),/incomplete/);
  assert.deepEqual(verifiedBaselinePair([{name:baseline},{name:baseline+'.sig'}],'0.1.4'),[baseline,baseline+'.sig']);
 });
+
+test('read-only paired MCP is default off and a strictly boolean signed-release opt-in',()=>{
+ const fs=require('node:fs'),path=require('node:path'),key=Buffer.from('public fixture');
+ const fp=crypto.createHash('sha256').update(key).digest('hex'),request={version:'0.1.1',publicKeySha256:fp};
+ assert.equal(r.pairedStatusFeature(request),'ordinary');
+ assert.equal(r.pairedStatusFeature({...request,pairedStatusMcp:false}),'ordinary');
+ assert.equal(r.pairedStatusFeature({...request,pairedStatusMcp:true}),'paired-status-mcp-candidate');
+ for(const flag of ['true',1,null,{},[]])assert.throws(()=>r.validateRequest({...request,pairedStatusMcp:flag},key,'0.1.0'),/boolean/);
+ for(const flag of [false,true])assert.equal(r.validateRequest({...request,pairedStatusMcp:flag},key,'0.1.0'),'0.1.1');
+ const root=path.join(__dirname,'..'),build=fs.readFileSync(path.join(root,'scripts/build-tauri-preview-release.ps1'),'utf8');
+ const flow=fs.readFileSync(path.join(root,'.github/workflows/tauri-preview-release.yml'),'utf8');
+ assert.match(build,/if \(\$PairedStatusMcp\) \{[\s\S]*?\$features \+= ',paired-status-mcp-candidate'/);
+ assert.match(flow,/if \(\$pairedStatus -ceq 'paired-status-mcp-candidate'\) \{ \$featureArgs\.PairedStatusMcp = \$true \}/);
+ assert.doesNotMatch(build,/\$features = '[^']*paired-status-mcp-candidate'/);
+});

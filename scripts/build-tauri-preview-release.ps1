@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Overlay, [string]$UiBaselineSnapshot, [string]$PythonResourceRoot, [switch]$OfficialHotMain)
+param([Parameter(Mandatory=$true)][string]$Overlay, [string]$UiBaselineSnapshot, [string]$PythonResourceRoot, [switch]$OfficialHotMain, [switch]$PairedStatusMcp)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) { throw 'Hosted CI preview build only.' }
 $overlayPath = (Resolve-Path -LiteralPath $Overlay).Path
@@ -39,6 +39,19 @@ try {
     $features += ',official-hot-main'
   } else {
     Remove-Item Env:DKDS_TAURI_OFFICIAL_HOT_MAIN -ErrorAction SilentlyContinue
+  }
+  # The additional one-tool paired MCP is not in the ordinary release feature
+  # set. Only an explicitly reviewed release_request bool passes this switch.
+  # Compilation grants no identity, purpose, session or network permission.
+  if ($PairedStatusMcp) {
+    if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Opt-in paired status MCP release requires an isolated hosted runner.' }
+    $product = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
+    $native = Get-Content -LiteralPath src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+    $exactDKDS = $product.name -ceq 'dk-data-studio' -and $native.identifier -ceq 'com.dk.datastudio.tauripreview'
+    $exactDKTS = $product.name -ceq 'dk-test-studio-host' -and $native.identifier -ceq 'studio.dk.test.tauripreview'
+    if (!$exactDKDS -and !$exactDKTS) { throw 'Opt-in paired MCP requires the exact reviewed product identity.' }
+    if ($env:DKDS_TOP_QA_DIR -or $env:DKDS_TOP_QA_PHASE -or $env:DKDS_MAIN_HOT_FIXTURE_MINIMAL -or $env:DKDS_MAIN_HOT_CONNECTIVITY_PROOF -or $env:DKDS_MAIN_HOT_SIGNED_PROOF -or $env:DKDS_PRODUCT_FULL_PROOF -or $env:DKDS_PRODUCT_E2E_CONNECTED -or $env:DKDS_PRODUCT_E2E_INTERRUPT) { throw 'Paired status MCP signed product must not contain an active proof fixture.' }
+    $features += ',paired-status-mcp-candidate'
   }
   node scripts/prepare-tauri-desktop.cjs
   if ($LASTEXITCODE -ne 0) { throw 'Preview renderer staging failed.' }
