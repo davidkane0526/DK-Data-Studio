@@ -1,3 +1,7 @@
+# 3.72.121
+
+- Restore the Windows release gate for the localized Pulse file toolbar. Verify the natural-width observer contract and the exact Pulse Unit cascade owner without changing other layout counts or runtime behavior.
+
 # 3.72.120
 
 - Coalesce natural ContentRow width measurements after interface language translation and on real text changes, at the same host width.

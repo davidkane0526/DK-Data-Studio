@@ -20,12 +20,18 @@ assert.strictEqual(report.broadButtonGeometryViolations.length,0,'A generic tag-
 const byPlugin=Object.fromEntries(report.pluginExposure.map(row=>[row.plugin,row]));
 assert.deepStrictEqual(Object.fromEntries(Object.entries(byPlugin).map(([id,row])=>[id,[row.layoutMounts,row.shorthandSensitiveMounts.length]])),{
   'data-center':[15,4],
-  'pulse-analysis':[18,10],
+  'pulse-analysis':[19,11],
   'pulse-sampler-tool':[15,10],
   'resonance-workbench':[43,2],
   'ter-analysis':[5,0],
   'transfer-vth-lab':[6,5]
 },'Production Unit presentation cascade census changed; review the mount instead of silently changing coverage.');
+
+// The additional Pulse mount is the one content-measured file action row. A
+// different mount must not substitute for it merely by keeping the same census.
+assert.deepStrictEqual(byPlugin['pulse-analysis'].shorthandSensitiveMounts
+  .filter(row=>row.className==='pulse-file-actions').map(row=>[row.variant,row.families]),
+  [['content-row',['gap','overflow','place-items']]]);
 
 assert.deepStrictEqual(report.proxyExposure.map(row=>[row.plugin,row.count]),[['data-center',4]],
   'Popup multi-select proxy exposure changed; review every newly exposed plugin against canonical Field geometry.');
@@ -34,7 +40,7 @@ assert.deepStrictEqual(report.proxyExposure.map(row=>[row.plugin,row.count]),[['
 // resonance helper-definition false positive from source-token counting.
 const ownerReport=ownership.audit();
 assert.strictEqual(ownerReport.plugins,6);
-assert.strictEqual(ownerReport.layouts,102);
+assert.strictEqual(ownerReport.layouts,103);
 assert.strictEqual(ownerReport.splits,1);
 assert.strictEqual(ownerReport.violations.length,0,ownership.format(ownerReport));
 

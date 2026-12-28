@@ -58,7 +58,7 @@ console.log('unit field width ok');
 console.log('unit field width grading ok');
 {
   const layout=read('src/core/ui/modules/composition/unit-template-layout.js');
-  assert.match(layout,/mo=new MutationObserver\(soon\);mo\.observe\(node,\{childList:true\}\)/,'content-row recomputes when children are added');
+  assert.match(layout,/mo=new MutationObserver\(soon\);mo\.observe\(node,needsNatural\?\{childList:true,subtree:true,characterData:true\}:\{childList:true\}\)/,'All rows observe direct child changes; only naturally sized rows observe descendant text, through the coalesced refresh');
   assert.match(layout,/if\(needsNatural\)\{node\.addEventListener\('input',soon\);node\.addEventListener\('change',soon\);\}/,'and while a content-sized child is edited');
   assert.match(layout,/try\{mo\?\.disconnect\?\.\(\);\}catch\{\}node\.removeEventListener\('input',soon\);node\.removeEventListener\('change',soon\);/,'and releases both on dispose');
 }
