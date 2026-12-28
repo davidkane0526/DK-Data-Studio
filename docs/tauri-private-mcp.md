@@ -56,8 +56,13 @@ The four MCP tools are `dkts_selected_routine`,
 `dkts_start_selected_routine`, `dkts_run_status`, and `dkts_stop_owned_run`.
 Read the authorized selection first; use its exact selection token and a
 stable request ID for a start. Query the resulting bounded receipt by run
-token or original start request ID. Stop accepts only a run owned by that
-scope. A stop receipt does not guarantee physical shutdown; an unknown
+token or original start request ID. Starting in Tauri 0.1.67, status also
+returns the latest observed anonymous live row count. The native host polls
+at most once per second when the original command mailbox is idle; the
+status request never blocks on a renderer read. System-mode hardware may
+only return a batch at completion, and a slow or unavailable renderer does
+not fabricate progress. Terminal count and archive/shutdown receipts remain
+authoritative. Stop accepts only a run owned by that scope. A stop receipt does not guarantee physical shutdown; an unknown
 shutdown remains explicitly unknown. The scope cannot change the routine,
 parameters, terminals, devices or previous measurement records, and it
 cannot read raw scientific data. New actual measurements use append-only
