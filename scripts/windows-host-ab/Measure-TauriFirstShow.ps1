@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop';trap {Write-Host $_.ScriptStackTrace;throw}
+$ErrorActionPreference='Stop';trap {Write-Host ('STUDY ERROR: '+$_.Exception.Message);Write-Host $_.ScriptStackTrace;throw}
 if(!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'davidkane0526/DK-Data-Studio' -or $env:GITHUB_REF -cne 'refs/heads/proof/installed-et-matched' -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0){throw 'Disposable hosted interactive fixture only'}
 $p=(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'pins.json')|ConvertFrom-Json).tauri
 if($p.version -cne '0.1.61' -or $p.commit -cne '0b122f547b70ca25a43062f118d7e59d72b60b98'){throw 'Only exact public .61'}
@@ -35,6 +35,13 @@ function Install-Exact([string]$label){
     Write-Host ("EXACT INSTALL RECEIPT: "+([pscustomobject]@{label=$label;ms=$watch.ElapsedMilliseconds}|ConvertTo-Json -Compress))
     return [pscustomobject]@{ex=$ex;completed=[DateTimeOffset]::UtcNow}
 }
+function Read-LiveTrace([string]$path){
+    # The signed Rust process holds this TSV open for writing until exit.
+    # File.ReadAllText/ReadAllLines uses FileShare.Read on Windows and can
+    # therefore keep throwing while a valid running writer owns the file.
+    $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $reader=[IO.StreamReader]::new($stream);try{return $reader.ReadToEnd()}finally{$reader.Dispose();$stream.Dispose()}
+}
 function TraceFile([int]$processId,[string[]]$dirs){
     $name="dkds-startup-$processId.tsv";$paths=@($dirs|Where-Object {$_}|ForEach-Object {Join-Path $_ $name}|Select-Object -Unique|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf})
     if($paths.Count -gt 1){throw 'Ambiguous startup trace owner'}
@@ -57,21 +64,23 @@ function Trial($installed,[string]$label,[string]$profileName,[bool]$reuse){
         $child=Start-Process -FilePath $installed.ex -ArgumentList '--diagnose-startup' -WorkingDirectory (Split-Path $installed.ex) -PassThru
         $startReturned=$observer.AtMs
         $dirs=@($tmp,$env:TMP,$env:TEMP,[IO.Path]::GetTempPath(),$old['TEMP'],$old['TMP'])
-        $tracePath=$null;$sawReady=$false
+        $tracePath=$null;$sawReady=$false;$lastReport=-15000;$readProblem=$null
         while($observer.AtMs -lt 70000){
             if($child.HasExited){throw 'Installed program exited before workspace'}
             if(!$tracePath){$tracePath=TraceFile $child.Id $dirs}
-            if($tracePath){try{$text=[IO.File]::ReadAllText($tracePath);$sawReady=$text -match '(?m)^workspace-ready\t'}catch [IO.IOException]{}}
+            if($tracePath){try{$text=Read-LiveTrace $tracePath;$sawReady=$text -match '(?m)^workspace-ready\t'}catch [IO.IOException]{$readProblem=$_.Exception.GetType().Name}}
+            if($observer.Error){throw ("Independent observer failed: "+$observer.Error)}
+            if($observer.AtMs-$lastReport -ge 15000){$lastReport=$observer.AtMs;Write-Host ('FIRST SHOW WATCH: '+([pscustomobject]@{label=$label;elapsed=$observer.AtMs;image=$observer.ImageSeenMs;webView=$observer.WebViewFirstMs;observedWindow=$observer.FirstVisibleMs;owner=$observer.FirstVisibleOwner;expectedOwner=$child.Id;traceFound=[bool]$tracePath;ready=$sawReady;readError=$readProblem;traceChars=([string]$text).Length}|ConvertTo-Json -Compress))}
             if($sawReady -and $observer.FirstVisibleMs -ge 0){break}
             Start-Sleep -Milliseconds 45
         }
-        if(!$sawReady -or $observer.FirstVisibleMs -lt 0 -or $observer.FirstVisibleOwner -ne $child.Id -or $observer.Error){throw ('Missing honest first window/workspace proof: '+$observer.Error)}
+        if(!$sawReady -or $observer.FirstVisibleMs -lt 0 -or $observer.FirstVisibleOwner -ne $child.Id -or $observer.Error){throw ('Missing first window/workspace: label={0}, visible={1}, owner={2}, expected={3}, trace={4}, ready={5}, monitorError={6}, readError={7}' -f $label,$observer.FirstVisibleMs,$observer.FirstVisibleOwner,$child.Id,([bool]$tracePath),$sawReady,$observer.Error,$readProblem)}
         $readyObserved=$observer.AtMs;$observer.Finish()
         if($child.Path -ine $installed.ex -or (Get-Item $installed.ex).VersionInfo.ProductVersion -notmatch '^0\.1\.61(?:$|[.+-])'){throw 'Wrong installed payload identity'}
         $native=@{};$web=@{};$epoch=$null
         $nativeAllow=@('rust-entry','before-tauri-run','host-setup','entry-navigation','custom-frame-shown','fallback-frame-shown','workspace-ready','native-cover-shown','native-cover-cleared','tauri-builder-returned')
         $webAllow=@('web-js-entry','web-builtin-start','web-builtin-end','web-external-start','web-external-end','web-critical-activation-end','web-super-selection-end','web-activation-end','web-snapshot-end','web-project-mounted','web-first-render-start','web-first-render-end','web-workspace-ready')
-        foreach($line in [IO.File]::ReadAllLines($tracePath)){
+        foreach($line in ((Read-LiveTrace $tracePath) -split "\r?\n")){
             $f=$line -split "`t";if($f.Count -ne 3 -or $f[1] -notmatch '^\d+$' -or $f[2] -notmatch '^\d+$'){continue}
             if($f[0] -eq 'rust-entry'){$epoch=[long]$f[2]};if($f[0] -in $nativeAllow){$native[$f[0]]=[long]$f[1]}elseif($f[0] -in $webAllow){$web[$f[0]]=[long]$f[1]}
         }
