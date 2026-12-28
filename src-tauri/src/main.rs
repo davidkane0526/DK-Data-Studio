@@ -272,6 +272,16 @@ async fn paired_routine_mailbox(app:AppHandle,window:WebviewWindow,request:serde
     {let _=(app,window,request);Err("Selected routine unavailable".into())}
 }
 
+// Dedicated one-shot local archive verifier; no general native operation.
+#[tauri::command]
+async fn paired_archive_recovery_mailbox(app:AppHandle,window:WebviewWindow,request:serde_json::Value)->Result<serde_json::Value,String>{
+    #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+    {let request=serde_json::from_value(request).map_err(|_|"Invalid local archive recovery request")?;
+     return mcp_peer_run_product::archive_recovery_command(app,window,request).await;}
+    #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))]
+    {let _=(app,window,request);Err("Local archive recovery unavailable".into())}
+}
+
 #[tauri::command]
 async fn top_fixture_report(app: AppHandle, window: WebviewWindow, passed: bool, message: String, focus_role: Option<String>) -> Result<serde_json::Value, String> {
     local_main(&window)?;
@@ -460,7 +470,13 @@ fn main() {
             #[cfg(all(windows,feature="top-ci",feature="paired-run-renderer-candidate"))]
             if lan_project_native::paired_run_renderer_fixture_selected(){app.manage(mcp_peer_run_renderer_fixture::RendererRunHost::default());}
             #[cfg(any(feature="top-ci",feature="dkts-shadow-ci"))]
-            app.manage(device_fixture::Fixture::start(cfg!(feature="dkts-shadow-ci"))?);
+            {
+                #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+                let branded=app.config().identifier=="studio.dk.test.tauripreview"&&lan_project_native::paired_run_branded_fixture_root(app.handle()).is_some();
+                #[cfg(not(all(windows,feature="paired-run-product-branded-proof")))]
+                let branded=false;
+                app.manage(device_fixture::Fixture::start(cfg!(feature="dkts-shadow-ci"),branded)?);
+            }
             Ok(())
         })
         .manage(agent_transport::AgentTransport::new().expect("initialize AI network transport"))
@@ -728,6 +744,15 @@ fn main() {
                 if phase=="data-center-top" && std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true") && std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted") {
                     eprintln!("DKDS_DC_TOP_TRACE native-page-load-{}",if webview.label()=="main"{"main"}else{"child"});
                 }
+                #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+                if crate::lan_project_native::paired_run_branded_fixture_root(webview.app_handle()).is_some() {
+                    if webview.label()=="main" {
+                        webview.eval(format!("globalThis.__dkdsNativeZipQaPhase={};\n{}",serde_json::to_string(&phase).expect("encode branded QA phase"),
+                            include_str!("../../scripts/smoke-tauri-paired-run-product-branded.js")))
+                            .expect("launch exact branded hosted paired product proof");
+                    }
+                    return;
+                }
                 let agent_fixture = webview.state::<agent_transport::AgentTransport>().fixture.base.clone();
                 let standard_presentation = phase=="top-presentation" &&
                     std::env::var("DKDS_PRESENTATION_STANDARD").as_deref()==Ok("1");
@@ -795,7 +820,7 @@ fn main() {
             lan_web_ipc::lan_web_service, preview_update::preview_update_status, preview_update::preview_update_download, preview_update::preview_update_request_install,
             ui_hot_ipc::ui_hot_status, ui_hot_ipc::ui_hot_check, ui_hot_ipc::ui_hot_css,
             diagnostics::diagnostics_save_report, diagnostics::diagnostics_open_folder,
-            mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe, mcp_peer_ipc::paired_peer, mcp_peer_ipc::paired_project, paired_run_renderer_fixture, paired_routine_mailbox,
+            mcp_ipc::mcp_bind, mcp_ipc::mcp_next, mcp_ipc::mcp_status, mcp_ipc::mcp_start, mcp_ipc::mcp_stop, mcp_ipc::mcp_claim, mcp_ipc::mcp_respond, mcp_ipc::mcp_fixture_probe, mcp_peer_ipc::paired_peer, mcp_peer_ipc::paired_project, paired_run_renderer_fixture, paired_routine_mailbox, paired_archive_recovery_mailbox,
             agent_ipc::agent_secret_status, agent_ipc::agent_secret_save, agent_ipc::agent_request, agent_ipc::agent_cancel,
             smb_files_ipc::smb_pick_folder, smb_files_ipc::smb_list_folder, smb_files_ipc::smb_read_files,
             screenshot_ipc::capture_pick_directory, screenshot_ipc::capture_screenshot,

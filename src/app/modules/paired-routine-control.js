@@ -16,7 +16,8 @@ function bindings(native,{isMain=()=>false,appWritable=()=>false}={}){
  // Missing candidate native host = ordinary Electron/Tauri code path. No IPC,
  // event subscription, polling, native discovery or runtime change.
  if(!native||!['canBind','subscribeScope','mailbox'].every(k=>typeof native[k]==='function'))return {};
- const mounts=new WeakMap();
+ const mounts=new WeakMap(),archiveMounts=new WeakMap();
+ const hasArchiveRecovery=typeof native.subscribeArchiveRecovery==='function'&&typeof native.archiveRecoveryMailbox==='function';
  return Object.freeze({pairedRoutineControlFor(definition,isCurrent,registerCleanup,source){
   if(!isMain()||!appWritable()||!isCurrent()||!definition||definition.manifest?.id!==ID||!source)return null;
   const request=Object.freeze({pluginId:ID,version:String(definition.manifest.version||''),sourceIdentity:source});
@@ -162,6 +163,64 @@ function bindings(native,{isMain=()=>false,appWritable=()=>false}={}){
   }});
   mounts.set(definition,{request,facade});registerCleanup(()=>{void dispose().catch(()=>{});});
   return facade;
- }});
+ },...(hasArchiveRecovery?{pairedArchiveRecoveryFor(definition,isCurrent,registerCleanup,source){
+  if(!isMain()||!appWritable()||!isCurrent()||!definition||definition.manifest?.id!==ID||!source)return null;
+  const request=Object.freeze({pluginId:ID,version:String(definition.manifest.version||''),sourceIdentity:source});
+  try{if(native.canBind(request)!==true)return null;}catch{return null;}
+  const known=archiveMounts.get(definition);if(known)return same(known.request,request)?known.facade:null;
+  const ownerLive=()=>{try{return isMain()&&appWritable()&&isCurrent()&&native.canBind(request)===true;}catch{return false;}};
+  let bound=false,disposed=false,off=null,active=null;
+  const seen=new Set();
+  const validRun=v=>typeof v==='string'&&/^dkts-routine-paired-[a-f0-9]{32}$/.test(v)&&!v.endsWith('0'.repeat(32));
+  const rpc=(event,action,extra={})=>native.archiveRecoveryMailbox(event.identity,{action,challenge:event.challenge,...extra});
+  async function dispose(){
+   if(disposed)return;disposed=true;active?.controller.abort();off?.();off=null;
+   await active?.task?.catch(()=>{});archiveMounts.delete(definition);
+  }
+  const facade=Object.freeze({async bind(verify){
+   if(bound||disposed||!ownerLive()||typeof verify!=='function')return null;
+   bound=true;
+   const onRecovery=event=>{
+    if(event?.kind==='owner-invalidated'){active?.controller.abort();return;}
+    if(!exact(event,['kind','identity','challenge','runId'])||!tok(event.challenge)||!validRun(event.runId)||
+       !validIdentity(event.identity,request))return;
+    if(event.kind==='cancel-original-archive'){
+     if(active&&active.event.challenge===event.challenge&&active.event.runId===event.runId&&same(active.event.identity,event.identity))active.controller.abort();
+     return;
+    }
+    if(event.kind!=='verify-original-archive'||disposed||!ownerLive()||active||seen.has(event.challenge))return;
+    seen.add(event.challenge);if(seen.size>64)seen.delete(seen.values().next().value);
+    const controller=new AbortController(),entry={event,controller,task:null};active=entry;
+    const signal=controller.signal;
+    const cancelled=new Promise(resolve=>signal.addEventListener('abort',()=>resolve(null),{once:true}));
+    entry.task=(async()=>{
+     let begun=false;
+     try{
+      begun=await rpc(event,'begin')===true;
+      if(!begun)return;
+      let proof=null;
+      if(!signal.aborted&&ownerLive()){
+       try{
+        // Only the actual signed verifier; never scan at mount or dispatch
+        // any measurement/restore write. Abort wins even if a read is slow.
+        proof=await Promise.race([Promise.resolve().then(()=>signal.aborted?null:verify(Object.freeze({runId:event.runId,signal}))),cancelled]);
+       }catch{proof=null;}
+      }
+      if(signal.aborted||!ownerLive())proof=null;
+      // Native independently sees the original exact owner, challenge and
+      // actual signed active package; refusal carries no arbitrary errors.
+      await rpc(event,'complete',{proof:proof??null}).catch(()=>{});
+     }catch{/* Unavailable native handshake; no local retry or raw write. */}
+     finally{controller.abort();if(active===entry)active=null;}
+    })();
+   };
+   try{off=await native.subscribeArchiveRecovery(request,onRecovery);if(typeof off!=='function')throw unavailable();
+    if(disposed||!ownerLive()){off?.();off=null;await dispose();return null;}
+    return Object.freeze({dispose});
+   }catch{try{await dispose();}catch{}return null;}
+  }});
+  archiveMounts.set(definition,{request,facade});registerCleanup(()=>{void dispose().catch(()=>{});});
+  return facade;
+ }}:{})});
 }
 module.exports=Object.freeze({bindings});

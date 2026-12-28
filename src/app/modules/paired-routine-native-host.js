@@ -24,13 +24,38 @@ function create(win){
  // private. A same-origin caller can invoke the JS function, but it cannot
  // establish native ownership, grant a scope, or launch an authorized run.
  if(Object.hasOwn(win,acceptKey))return null;
- const subscribers=new Map();
+ const subscribers=new Map(),archiveSubscribers=new Map();
+ const validMount=i=>exact(i,['pluginId','version','digest','documentToken','ownerToken'])&&i.pluginId==='com.dkts.keithley-4200'&&
+  typeof i.version==='string'&&/^\d+\.\d+\.\d+$/.test(i.version)&&
+  typeof i.digest==='string'&&/^[a-f0-9]{64}$/.test(i.digest)&&!/^0+$/.test(i.digest)&&text(i.documentToken)&&text(i.ownerToken);
+ const runId=v=>typeof v==='string'&&/^dkts-routine-paired-[a-f0-9]{32}$/.test(v)&&!v.endsWith('0'.repeat(32));
+ // Diagnostic of the real private registered host, compiled into this
+ // isolated hosted proof only. No session, digest, project, grant or packet.
+ // Native never uses it as authorization; only the fixture reads it.
+ if(win.__DKDSPairedBrandProofDiagnostic===true){
+  Object.defineProperty(win,'__DKDSPairedBrandBindingWitness',{value:()=>Object.freeze({
+   subscribed:subscribers.size,
+   matching:[...subscribers.values()].filter(row=>row.request.version==='0.8.9001').length,
+   recoveryMatching:[...archiveSubscribers.values()].filter(row=>row.request.version==='0.8.9001').length
+  })});
+ }
  const accept=payload=>{
-  if(!localMain()||!exact(payload,['kind','identity','session'])||!['open','closed'].includes(payload.kind)||!token(payload.session))return false;
+  if(!localMain())return false;
+  if(['verify-original-archive','cancel-original-archive'].includes(payload?.kind)){
+   if(!exact(payload,['kind','identity','challenge','runId'])||!validMount(payload.identity)||!token(payload.challenge)||!runId(payload.runId))return false;
+   const event=Object.freeze({kind:payload.kind,identity:Object.freeze({...payload.identity}),challenge:payload.challenge,runId:payload.runId});
+   let delivered=false;
+   // Separate private subscribers. A recovery event can NEVER enter a live
+   // measurement mailbox or create an execution bridge.
+   for(const {request,handler} of archiveSubscribers.values()){
+    if(!canBind(request)||request.version!==event.identity.version)continue;
+    try{handler(event);delivered=true;}catch{/* Native owns challenge/refusal. */}
+   }
+   return delivered;
+  }
+  if(!exact(payload,['kind','identity','session'])||!['open','closed'].includes(payload.kind)||!token(payload.session))return false;
   const i=payload.identity;
-  if(!exact(i,['pluginId','version','digest','documentToken','ownerToken'])||i.pluginId!=='com.dkts.keithley-4200'||
-    typeof i.version!=='string'||!/^\d+\.\d+\.\d+$/.test(i.version)||
-    typeof i.digest!=='string'||!/^[a-f0-9]{64}$/.test(i.digest)||/^0+$/.test(i.digest)||!text(i.documentToken)||!text(i.ownerToken))return false;
+  if(!validMount(i))return false;
   const event=Object.freeze({kind:payload.kind,identity:Object.freeze({...i}),session:payload.session});
   let delivered=false;
   for(const {request,handler} of subscribers.values()){
@@ -47,6 +72,21 @@ function create(win){
    const key=Symbol('paired-routine-subscriber');
    subscribers.set(key,{request:Object.freeze({...request}),handler});
    return()=>{subscribers.delete(key);};
+  },
+  subscribeArchiveRecovery(request,handler){
+   if(!canBind(request)||typeof handler!=='function')throw Error('Original archive recovery unavailable.');
+   const key=Symbol('paired-archive-subscriber');
+   const invalidate=()=>{try{handler(Object.freeze({kind:'owner-invalidated'}));}catch{}};
+   archiveSubscribers.set(key,{request:Object.freeze({...request}),handler});
+   win.addEventListener?.('dkds:project-changed',invalidate);
+   return()=>{archiveSubscribers.delete(key);win.removeEventListener?.('dkds:project-changed',invalidate);};
+  },
+  archiveRecoveryMailbox(identity,request){
+   if(!localMain()||!validMount(identity)||!request||!token(request.challenge)||
+      !(request.action==='begin'&&exact(request,['action','challenge'])||request.action==='complete'&&exact(request,['action','challenge','proof'])))
+    return Promise.reject(Error('Original archive recovery mailbox unavailable.'));
+   // Fixed private local IPC only. No path, remote target, tool or command.
+   return invoke('paired_archive_recovery_mailbox',{request:{identity,...request}});
   },
   mailbox(identity,request){
    if(!localMain()||!identity||!request||!['next','approve','claimStart','claimStop','record','complete','retire','delivered'].includes(request.action))

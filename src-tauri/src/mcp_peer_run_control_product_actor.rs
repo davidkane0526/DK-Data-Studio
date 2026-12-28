@@ -30,10 +30,10 @@ pub(crate) fn exact(v:&Value,keys:&[&str])->Result<()>{
 }
 fn optional_hash(v:&Value)->Result<Option<[u8;32]>>{if v.is_null(){Ok(None)}else{Ok(Some(parse(v)?))}}
 fn evt_name(e:&l::Event)->&'static str{match e{
-    l::Event::Reserve{..}=>"reserve",l::Event::Claim{..}=>"claim",l::Event::Bind{..}=>"bind",
+    l::Event::Reserve{..}=>"reserve",l::Event::Claim{..}|l::Event::ClaimV2{..}=>"claim",l::Event::Bind{..}=>"bind",
     l::Event::NoLaunch{..}=>"no-launch",l::Event::StopIntent{..}=>"stop-intent",l::Event::Revoke{..}=>"revoke",
     l::Event::StopRequested{..}=>"stop-requested",l::Event::Terminal{..}=>"terminal",l::Event::Archived{..}=>"archived",
-    l::Event::Uncertain{..}=>"uncertain",l::Event::AbandonReserved{..}=>"abandon-reserved"}}
+    l::Event::Uncertain{..}=>"uncertain",l::Event::AbandonReserved{..}=>"abandon-reserved",l::Event::RecoveredArchive{..}=>"recovered-archive"}}
 #[derive(Clone,Copy,PartialEq,Eq)]enum Kind{Start,Stop}
 struct Entry{
     kind:Kind,ticket:LocalTicket,run:Option<Token>,permit:Option<Token>,claimed:bool,
@@ -43,10 +43,10 @@ struct Entry{
 #[derive(Clone,Copy)]struct InternalStop{ticket:LocalTicket,run:Token,fp:[u8;32],ack:bool}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) struct NativeAttestation{
-    pub peer:[u8;32],pub owner:[u8;32],pub epoch:u64,pub revision:u64
+    pub peer:[u8;32],pub owner:[u8;32],pub durable_owner:[u8;32],pub epoch:u64,pub revision:u64
 }
 impl NativeAttestation{
-    fn valid(&self)->bool{self.peer!=[0;32]&&self.owner!=[0;32]&&self.epoch!=0&&self.revision!=0}
+    fn valid(&self)->bool{self.peer!=[0;32]&&self.owner!=[0;32]&&self.durable_owner!=[0;32]&&self.epoch!=0&&self.revision!=0}
 }
 pub(crate) struct ProductActor{
     attestation:Option<NativeAttestation>,pending_revoke:Option<Value>,
@@ -115,7 +115,7 @@ impl ProductActor{
         // Never derive product owner or peer authority from renderer hints.
         let native=self.attestation.ok_or_else(reject)?;
         let observed=ObservedScope{scope:l::Scope{peer:native.peer,epoch:native.epoch,owner:native.owner,recipe,binding,selection},revision:native.revision};
-        let journal=self.manager.create_scope(observed.scope.clone())?;
+        let journal=self.manager.create_scope_attested(observed.scope.clone(),native.durable_owner)?;
         let broker=b(TicketBroker::new(observed.clone(),journal))?;
         self.observed=Some(observed);self.broker=Some(broker);self.lease=Some(lease);self.selection=Some(selected);
         Ok(json!({"leaseToken":th(lease),"selectionToken":th(selection)}))
@@ -407,7 +407,7 @@ impl ProductActor{
 #[cfg(test)]
 mod tests{
     use super::*;
-    fn native()->NativeAttestation{NativeAttestation{peer:[1;32],owner:[2;32],epoch:7,revision:11}}
+    fn native()->NativeAttestation{NativeAttestation{peer:[1;32],owner:[2;32],durable_owner:[6;32],epoch:7,revision:11}}
     fn open()->(tempfile::TempDir,ProductActor,NativeAttestation,String,String){
         let a=native();let profile=tempfile::tempdir().unwrap();let mut f=ProductActor::new_product(a,profile.path()).unwrap();
         let sess=th(f.session());let(p,_)=f.action("controllerOpen",&json!({})).unwrap();let ticket=p["ticket"].clone();
@@ -516,14 +516,14 @@ mod tests{
     }
 
     #[test]fn cancel_before_approval_has_no_scope_and_reopens_profile(){
-        let profile=tempfile::tempdir().unwrap();let a=NativeAttestation{peer:[1;32],owner:[2;32],epoch:1,revision:1};
+        let profile=tempfile::tempdir().unwrap();let a=NativeAttestation{peer:[1;32],owner:[2;32],durable_owner:[6;32],epoch:1,revision:1};
         let mut f=ProductActor::new_product(a,profile.path()).unwrap();let (opened,_)=f.action("controllerOpen",&json!({})).unwrap();
         f.renderer_action("complete",&json!({"session":th(f.session()),"ticket":opened["ticket"],"ok":false,"value":null}),Some(a)).unwrap();
         f.after_delivery().unwrap();assert!(!f.has_scope());drop(f);
         assert!(ProductActor::new_product(a,profile.path()).is_ok());
     }
     #[test]fn approved_but_local_preflight_invalidated_before_listener_retires_without_dispatch(){
-        let profile=tempfile::tempdir().unwrap();let a=NativeAttestation{peer:[1;32],owner:[2;32],epoch:1,revision:1};
+        let profile=tempfile::tempdir().unwrap();let a=NativeAttestation{peer:[1;32],owner:[2;32],durable_owner:[6;32],epoch:1,revision:1};
         let mut f=ProductActor::new_product(a,profile.path()).unwrap();let (opened,_)=f.action("controllerOpen",&json!({})).unwrap();
         let session=th(f.session());let ticket=opened["ticket"].clone();
         let approved=f.renderer_action("approve",&json!({"session":session,"ticket":ticket,"recipe":"11".repeat(32),"binding":"22".repeat(32),"ownerHint":"33".repeat(32),"steps":["dc-system"],"loops":1}),Some(a)).unwrap();
@@ -540,4 +540,15 @@ mod tests{
         let m=ProfileJournalManager::open_profile(profile.path()).unwrap();
         assert!(m.ensure_ready().is_err());assert_eq!(m.histories().unwrap().len(),1);
     }
+    #[test]fn product_claim_v2_persists_exact_native_permit_without_remote_run_token(){
+        let(profile,mut f,a,lease,selection)=open();let(id,_,run)=bound(&mut f,a,&lease,&selection);
+        let(expected,_)=f.action("controllerStatus",&json!({"startRequestId":id})).unwrap();assert_eq!(expected["state"],"committed");assert!(expected["runToken"].is_null());
+        assert!(f.action("controllerStatus",&json!({"runToken":run})).is_err());
+        let(duplicate,_)=f.action("controllerStart",&json!({"requestId":id,"selectionToken":selection})).unwrap();assert!(duplicate["packet"].is_null());assert!(duplicate["receipt"]["runToken"].is_null());
+        let reserved=tok(&json!(run)).unwrap();drop(f);
+        let m=ProfileJournalManager::open_profile(profile.path()).unwrap();assert!(m.ensure_ready().is_err());let list=m.histories().unwrap();let h=m.reopen_scope(list[0].id).unwrap();
+        assert_eq!(h.recovery_state(),super::super::journal::RecoveryState::CommittedUncertain);assert_eq!(h.recovery_run(),Some(reserved));assert!(!h.contains_run(reserved));
+        assert_eq!(h.unbound_claim().unwrap().reserved_run,Some(reserved));assert_eq!(h.events().len(),2);
+    }
+
 }

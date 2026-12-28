@@ -597,6 +597,20 @@ pub use signed::{install_approved, DownloadStage};
 
 #[cfg(all(windows, target_arch = "x86_64", feature = "preview-updater"))]
 pub(crate) fn ui_hot_key(app: &tauri::AppHandle) -> Option<String> {
+    #[cfg(feature="paired-run-product-branded-proof")]
+    if crate::lan_project_native::paired_run_branded_fixture_selected(){
+        // A disposable public key only; never an updater config or production
+        // endpoint. The actual native package selector verifies signatures.
+        if app.config().identifier!="studio.dk.test.tauripreview"{return None}
+        let root=crate::lan_project_native::paired_run_branded_fixture_root(app)?;
+        let path=root.join("fixture-product.pub");
+        let meta=std::fs::symlink_metadata(&path).ok()?;
+        use std::os::windows::fs::MetadataExt;
+        if !meta.is_file()||meta.file_attributes()&0x400!=0||meta.len()>2048||meta.len()==0{return None}
+        let key=std::fs::read_to_string(path).ok()?.trim().to_owned();
+        if key.is_empty()||key.len()>2048{return None}
+        return Some(key)
+    }
     signed::config(app).map(|config| config.pubkey)
 }
 

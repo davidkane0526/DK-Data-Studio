@@ -90,7 +90,11 @@ impl Slots{
         #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
         let (product,provider)=(crate::mcp_peer_run_product::supported(),crate::mcp_peer_run_product::provider_ready(app));
         #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))] let (product,provider)=(false,false);
-        Ok(json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"contextSupported":cfg!(feature="paired-test-context-candidate"),"runControlSupported":fixture||product,"runControlProduct":product,"runControlProviderAvailable":fixture||provider,"serving":serving,"client":client}))
+        #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+        let archive_recovery=crate::mcp_peer_run_product::archive_recovery_ready(app);
+        #[cfg(not(all(windows,target_arch="x86_64",feature="paired-run-product-candidate")))]
+        let archive_recovery=false;
+        Ok(json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"contextSupported":cfg!(feature="paired-test-context-candidate"),"runControlSupported":fixture||product,"runControlProduct":product,"runControlProviderAvailable":fixture||provider,"runControlRecoverySupported":product&&provider,"runControlRetireUnclaimedSupported":product&&provider,"runControlVerifiedArchiveRecoverySupported":archive_recovery,"serving":serving,"client":client}))
     }
     fn still_current(&self,app:&AppHandle,window:&WebviewWindow,owner:u64,epoch:u64)->Result<(),String>{
         if self.epoch()!=epoch||generation(app,window)?!=owner{return Err(deny())}Ok(())
@@ -200,7 +204,11 @@ impl Slots{
         let product_source=if product_run&&target.is_none(){
             let prompt=crate::mcp_peer_run_product::Prompt{peer:id.stable_peer.clone(),fingerprint:hex(fp),address:format!("{}:{}",ip,port)};
             let source=crate::mcp_peer_run_product::ProductRunSource::capture(app,fp,epoch,revision,activity.clone(),prompt).await
-                .map_err(|_|"选定流程尚不可用。请检查原工程归档、设备连接和上一流程恢复状态。")?;
+                .map_err(|_|{
+                    #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-source-capture-failed");}
+                    "选定流程尚不可用。请检查原工程归档、设备连接和上一流程恢复状态。"
+                })?;
+            #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-source-capture-ok");}
             if !source.current().await{return Err(deny())}Some(source)
         }else{None};
         let access=if product_run{"DKTS exact selected saved routine; start/status/owned stop only. No settings or existing data changes."}else if run_fixture{"DKTS selected routine control fixture only (synthetic, no instrument)."}else if context{"DKTS current test context only (type, run state and counts; no names, measurement values or commands)."}else{"DKTS connection status only."};
@@ -238,8 +246,10 @@ impl Slots{
             if let Some(source)=product_source{
                 let lease_check=lease.clone();
                 if source.initialize(Arc::new(move||lease_check.live())).await.is_err(){
+                    #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-initialize-declined-or-failed");}
                     lease.invalidate();let _=source.retire().await;return Err("选定流程未授权或本机预检未完成。".into())
                 }
+                #[cfg(feature="paired-run-product-branded-proof")] if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE native-initialize-ok");}
                 let endpoint=match Provider::open_product_run(lease.clone(),port,source.clone()).await{
                     Ok(e)=>e,Err(_)=>{lease.invalidate();let _=source.retire().await;return Err(deny())}
                 };
@@ -320,8 +330,9 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
     if proof_root(app)?.as_deref()!=Some(root){return Err(deny())}
     let phase=std::env::var("DKDS_TOP_QA_PHASE").map_err(|_|deny())?;
     let context=cfg!(feature="paired-test-context-candidate")&&matches!(phase.as_str(),"mcp-peer-context-provider"|"mcp-peer-context-receiver")&&std::env::args().any(|a|a=="--paired-current-test-proof");
-    let run=crate::lan_project_native::paired_run_fixture_selected();
-    let project_provider=(context&&phase=="mcp-peer-context-provider")||(run&&matches!(phase.as_str(),"mcp-peer-run-provider"|"mcp-peer-run-renderer-provider"));
+    let branded=crate::lan_project_native::paired_run_branded_fixture_selected();
+    let run=crate::lan_project_native::paired_run_fixture_selected()||branded;
+    let project_provider=(context&&phase=="mcp-peer-context-provider")||(run&&matches!(phase.as_str(),"mcp-peer-run-provider"|"mcp-peer-run-renderer-provider"|"mcp-peer-product-branded-provider"|"mcp-peer-product-branded-recovery-resume"));
     if !matches!(phase.as_str(),"mcp-peer-scope-provider"|"mcp-peer-scope-receiver")&&!context&&!run{return Err(deny())}
     fn existing(path:&Path,cap:u64)->Result<Option<Vec<u8>>,String>{
         let m=match fs::symlink_metadata(path){Ok(m)=>m,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(_)=>return Err(deny())};
@@ -352,6 +363,38 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
             let p=std::env::var("DKDS_PAIRED_SCOPE_PROOF_PORT").map_err(|_|deny())?.parse::<u16>().map_err(|_|deny())?;
             if p<1024||matches!(p,8766|8767|8768){return Err(deny())}Ok(json!(p))
         }
+        "peer-brand-cancel-idle-request" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-cancel-idle-request"),4)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-brand-cancel-idle-done" if branded&&project_provider=>{if host.hot_zero_other()!=Ok(0){return Err(deny())}new_file(&root.join("brand-cancel-idle-done"),b"done")?;Ok(json!(true))},
+        "peer-brand-standing-ready" if branded&&project_provider=>{new_file(&root.join("brand-standing-ready"),b"ready")?;Ok(json!(true))},
+        "peer-brand-standing-finished" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-standing-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
+        "peer-brand-recovery-pause-ready" if branded&&phase=="mcp-peer-product-branded-provider"=>
+            Ok(json!(existing(&root.join("brand-recovery-before-archive-ack"),4)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-brand-recovery-witness-read" if branded&&phase=="mcp-peer-product-branded-recovery-resume"=>{
+            let bytes=existing(&root.join("brand-recovery-original-witness"),64)?.ok_or_else(deny)?;
+            let hash=std::str::from_utf8(&bytes).map_err(|_|deny())?;
+            if hash.len()!=64||!hash.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(deny())}
+            Ok(json!(hash))
+        }
+        "peer-brand-recovery-ui-ready" if branded&&phase=="mcp-peer-product-branded-recovery-resume"=>{
+            new_file(&root.join("brand-recovery-ui-ready"),b"ready")?;Ok(json!(true))
+        }
+        "peer-brand-recovery-complete" if branded&&phase=="mcp-peer-product-branded-recovery-resume"=>{
+            new_file(&root.join("brand-recovery-complete"),b"done")?;Ok(json!(true))
+        }
+        "peer-brand-recovery-finish" if branded&&phase=="mcp-peer-product-branded-recovery-resume"=>
+            Ok(json!(existing(&root.join("brand-recovery-finish"),4)?.as_deref()==Some(b"done".as_slice()))),
+        _ if branded&&phase=="mcp-peer-product-branded-provider"&&action.starts_with("peer-brand-recovery-witness:")=>{
+            let hash=action.strip_prefix("peer-brand-recovery-witness:").ok_or_else(deny)?;
+            if hash.len()!=64||!hash.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err(deny())}
+            new_file(&root.join("brand-recovery-original-witness"),hash.as_bytes())?;Ok(json!(true))
+        }
+        "peer-brand-original-reopened" if branded&&project_provider=>{new_file(&root.join("brand-original-reopened"),b"done")?;Ok(json!(true))},
+        "peer-brand-busy-1-request" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-busy-1-request"),4)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-brand-busy-1-started" if branded&&project_provider=>{new_file(&root.join("brand-busy-1-started"),b"done")?;Ok(json!(true))},
+        "peer-brand-busy-1-finished" if branded&&project_provider=>{new_file(&root.join("brand-busy-1-finished"),b"done")?;Ok(json!(true))},
+        "peer-brand-busy-2-request" if branded&&project_provider=>Ok(json!(existing(&root.join("brand-busy-2-request"),4)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-brand-busy-2-started" if branded&&project_provider=>{new_file(&root.join("brand-busy-2-started"),b"done")?;Ok(json!(true))},
+        "peer-brand-busy-2-finished" if branded&&project_provider=>{new_file(&root.join("brand-busy-2-finished"),b"done")?;Ok(json!(true))},
         "peer-scope-pair-ready"=>{new_file(&root.join("scoped-pair-ready"),b"ready")?;Ok(json!(true))}
         "peer-scope-pair-finished"=>Ok(json!(existing(&root.join("scoped-pair-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
         "peer-scope-ready"=>{new_file(&root.join("scoped-ui-ready"),b"ready")?;Ok(json!(true))}

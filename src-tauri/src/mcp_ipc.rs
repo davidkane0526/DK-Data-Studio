@@ -126,6 +126,15 @@ pub async fn mcp_fixture_probe(
     }
     #[cfg(all(windows,feature="top-ci",feature="paired-peer"))]
     if matches!(probe.as_str(),"peer-product-card"|"peer-product-read"|"peer-product-closed"|"peer-scope-own-card"|"peer-scope-other-card"|"peer-scope-port"|"peer-scope-pair-ready"|"peer-scope-pair-finished"|"peer-scope-ready"|"peer-scope-switch"|"peer-scope-project-switch"|"peer-scope-project-switched"|"peer-scope-finish"){return crate::mcp_peer_ipc::product_fixture(&app,&window,&probe).await;}
+    #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+    if crate::lan_project_native::paired_run_branded_fixture_root(&app).is_some()&&matches!(probe.as_str(),"peer-scope-idle"|"peer-brand-cancel-idle-request"|"peer-brand-cancel-idle-done"|"peer-brand-standing-ready"|"peer-brand-standing-finished"|"peer-brand-original-reopened"|"peer-brand-busy-1-request"|"peer-brand-busy-1-started"|"peer-brand-busy-1-finished"|"peer-brand-busy-2-request"|"peer-brand-busy-2-started"|"peer-brand-busy-2-finished"|"peer-brand-recovery-pause-ready"|"peer-brand-recovery-witness-read"|"peer-brand-recovery-ui-ready"|"peer-brand-recovery-complete"|"peer-brand-recovery-finish"){
+        return crate::mcp_peer_ipc::product_fixture(&app,&window,&probe).await;
+    }
+    // Only a bounded synthetic comparison digest, never a path or raw value.
+    #[cfg(all(windows,feature="paired-run-product-branded-proof"))]
+    if crate::lan_project_native::paired_run_branded_fixture_root(&app).is_some()&&probe.strip_prefix("peer-brand-recovery-witness:").is_some_and(|h|h.len()==64&&h.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))){
+        return crate::mcp_peer_ipc::product_fixture(&app,&window,&probe).await;
+    }
     // This additional zero-activity observation belongs only to the strict
     // hosted selected-routine proof. It is not an ordinary MCP command.
     #[cfg(all(windows,feature="top-ci",feature="paired-run-control-candidate"))]

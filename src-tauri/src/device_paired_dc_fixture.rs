@@ -1,0 +1,83 @@
+//! Compile into the exact hosted branded two-app proof only.
+//! This finite emulator does not connect to, or forward commands to, a device.
+//! Commands below are the exact ordinary two-point synthetic DC compiler
+//! transcript with fixed tiny levels, not a generalized KXCI command grammar.
+use std::sync::atomic::{AtomicU64,Ordering};
+#[derive(Default)]
+pub(super) struct Stats {
+    pub starts:AtomicU64,pub point_reads:AtomicU64,pub system_starts:AtomicU64,
+    pub system_stops:AtomicU64,pub zero:AtomicU64,
+}
+#[derive(Default)]
+pub(super) struct Exchange {
+    identified:bool,
+    last_query:u8,
+    system_busy:u8,
+}
+pub(super) struct Reply { pub bytes:&'static [u8], pub delay_ms:u64 }
+impl Exchange {
+    pub(super) fn reply(&mut self, cmd:&[u8], stats:&Stats)->Option<Reply>{
+        if cmd==b"*IDN?" {self.identified=true;return Some(Reply{bytes:b"KI4200A,1498377,V1.14\0",delay_ms:0})}
+        if !self.identified{return None}
+        let (bytes,delay_ms):(&[u8],u64)=match cmd{
+            b"*OPT?"=>(b"SMU1,SMU2\0",0),
+            b"EX SystemUtil instrumentinfo(,4096,)"=>{self.last_query=1;(b"OK\0",0)},
+            b"EX SystemUtil remotemoduleinfo(,4096,)"=>{self.last_query=2;(b"OK\0",0)},
+            b"EX SystemUtil systeminfo(,2048,)"=>{self.last_query=3;(b"OK\0",0)},
+            b"GN result"=>{let q=std::mem::take(&mut self.last_query);match q{
+                1=>(b"slotno:1,name:SMU1,model:KISMU4200,serialno:SMU001,hwver:1.0,fwver:1.0,caldate:Jan 01, 2025,caldue:Jan 01, 2026,slotno:2,name:SMU2,model:KISMU4200,serialno:SMU002,hwver:1.0,fwver:1.0,caldate:Jan 01, 2025,caldue:Jan 01, 2026\0",0),
+                2=>(b"\0",0),
+                3=>(b"serialno:1498377,swver:4200A-852-1.0,platformver:4200A-300-1,clariusver:V1.14\0",0),
+                _=>return None,
+            }},
+            b":ERROR:LAST:GET"=>(b"No error (0)\0",0),
+            // A busy system sweep optionally probes the next timestamp.
+            // Exact selected two-point fixture has not produced a live row;
+            // 0 is the runner's documented ambiguous/unavailable preview.
+            b"RD 'CH1T',1" if self.system_busy>0=>(b"0\0",20),
+            b"SP"=>{match self.system_busy{
+                0=>(b"0\0",0),
+                1=>{self.system_busy=0;(b"1\0",60)},
+                _=>{self.system_busy-=1;(b"16\0",60)},
+            }},
+            b"US"=>{stats.starts.fetch_add(1,Ordering::AcqRel);(b"ACK\0",45)},
+            b"ME1"=>{
+                if self.system_busy!=0{return None}
+                stats.starts.fetch_add(1,Ordering::AcqRel);stats.system_starts.fetch_add(1,Ordering::AcqRel);
+                self.system_busy=14;
+                (b"ACK\0",100)
+            },
+            b"ME4"=>{self.system_busy=0;stats.system_stops.fetch_add(1,Ordering::AcqRel);(b"ACK\0",45)},
+            b"TI1"=>{stats.point_reads.fetch_add(1,Ordering::AcqRel);(b"NAI+1.0000E-09\0",45)},
+            b"DO 'I1'" if self.system_busy==0=>(b"N1E-9,N2E-9\0",45),
+            b"DO 'CH1T'" if self.system_busy==0=>(b"0,0.12\0",45),
+            b"ZE"|b"DV1"|b"DV2"=>{self.system_busy=0;stats.zero.fetch_add(1,Ordering::AcqRel);(b"ACK\0",30)},
+            b"UL"|b"DE"|b":ERROR:LAST:CLEAR"|b"EM 1,0"|b"BC"|b"IT2"|
+            b"DV1,0,0,0.01"|b"DV2,0,0,0.01"|b"DV1,0,0.1,0.01"|b"RG 1,1E-7"|b"RG 2,1E-7"|
+            b"CH1"|b"CH2"|b"CH1,'V1','I1',1,1"|b"CH2,'V2','I2',1,3"|b"SS"|b"ST 1,1"|b"ST 2,1"|
+            b"VC2,0,0.01"|b"DT 0"|b"HT 0"|b"VR1,0,0.1,0.1,0.01"|b"EC 1"|b"RS 7"|b"SM"|b"DM2"|b"LI 'I1'"|b"MD"=>(b"ACK\0",25),
+            _=>return None,
+        };
+        Some(Reply{bytes,delay_ms})
+    }
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]fn finite_exact_synthetic_transcript(){
+  let st=Stats::default();let mut e=Exchange::default();
+  assert!(e.reply(b"US",&st).is_none());
+  for cmd in [b"*IDN?".as_slice(),b"*OPT?",b"SP",b"UL",b"EX SystemUtil instrumentinfo(,4096,)",b"GN result",b"EX SystemUtil remotemoduleinfo(,4096,)",b"GN result",b"EX SystemUtil systeminfo(,2048,)",b"GN result",b"DE",b":ERROR:LAST:GET",b":ERROR:LAST:CLEAR",b"EM 1,0",b"US",b"BC",b"IT2",b"DV1,0,0,0.01",b"RG 1,1E-7",b"DV2,0,0,0.01",b"RG 2,1E-7",b"TI1",b"DV1,0,0.1,0.01",b"TI1",b"DV2",b"DV1",b"BC",b"CH1",b"CH2",b"CH1,'V1','I1',1,1",b"CH2,'V2','I2',1,3",b"SS",b"ST 1,1",b"VC2,0,0.01",b"ST 2,1",b"DT 0",b"HT 0",b"VR1,0,0.1,0.1,0.01",b"EC 1",b"RS 7",b"SM",b"DM2",b"LI 'I1'",b"MD",b"ME1"]{assert!(e.reply(cmd,&st).is_some(),"{:?}",cmd);}
+  assert!(e.reply(b"DO 'I1'",&st).is_none());assert!(e.reply(b"ME1",&st).is_none());assert_eq!(e.reply(b"SP",&st).unwrap().bytes,b"16\0");
+  assert!(e.reply(b"ME4",&st).is_some());assert_eq!(e.reply(b"SP",&st).unwrap().bytes,b"0\0");assert!(e.reply(b"ZE",&st).is_some());
+  for cmd in [b"EX DKTSsmu Smupulse()".as_slice(),b":PMU:EXECUTE",b"DV1,0,100,0.01",b"GN result",b"AB",b"US\n"]{assert!(e.reply(cmd,&st).is_none());}
+  assert_eq!(st.starts.load(Ordering::Acquire),2);assert_eq!(st.point_reads.load(Ordering::Acquire),2);assert_eq!(st.system_starts.load(Ordering::Acquire),1);assert_eq!(st.system_stops.load(Ordering::Acquire),1);assert_eq!(st.zero.load(Ordering::Acquire),3);
+ }
+ #[test]fn natural_system_completion_returns_two_fixed_samples(){
+  let st=Stats::default();let mut e=Exchange::default();
+  e.reply(b"*IDN?",&st).unwrap();e.reply(b"ME1",&st).unwrap();
+  for _ in 0..13{assert_eq!(e.reply(b"SP",&st).unwrap().bytes,b"16\0");assert_eq!(e.reply(b"RD 'CH1T',1",&st).unwrap().bytes,b"0\0")}
+  assert!(e.reply(b"RD 'I1',1",&st).is_none()); // no fabricated live sample
+  assert_eq!(e.reply(b"SP",&st).unwrap().bytes,b"1\0");assert_eq!(e.reply(b"DO 'I1'",&st).unwrap().bytes,b"N1E-9,N2E-9\0");assert_eq!(e.reply(b"DO 'CH1T'",&st).unwrap().bytes,b"0,0.12\0");
+ }
+}

@@ -136,7 +136,7 @@ impl<J:l::Journal> TicketBroker<J>{
         if !s.callback_pending||s.closed||s.permit.is_some(){return Err(Error::WrongStage)}
         let request=s.request;
         let permit=self.fresh_unique()?;let run=self.fresh_unique()?;
-        let commit=self.ledger.claim(&observed.scope,request,permit)?;
+        let commit=self.ledger.claim_v2(&observed.scope,request,permit,run)?;
         let s=self.start.as_mut().unwrap();s.permit=Some(commit.permit());s.run=Some(run);
         Ok(RunPermit{ticket,permit:commit.permit(),run})
     }
@@ -324,7 +324,9 @@ mod tests{
         assert_eq!(b.committed_ack_local(ticket.id(),t(7),&o),Err(Error::BadPermit));
         b.committed_ack_local(ticket.id(),p.token(),&o).unwrap();
         assert_eq!(b.committed_ack_local(ticket.id(),p.token(),&o),Err(Error::WrongStage));
-        assert_eq!(b.journal().events.iter().filter(|(_,e)|matches!(e,l::Event::Claim{..})).count(),1);
+        assert_eq!(b.journal().events.iter().filter(|(_,e)|matches!(e,l::Event::ClaimV2{request,permit,run} if *request==t(1)&&*permit==p.token()&&*run==p.run_token())).count(),1);
+        assert!(!b.journal().events.iter().any(|(_,e)|matches!(e,l::Event::Claim{..})));
+        let replay=b.reserve_remote(&o.scope,t(1),o.scope.selection).unwrap();assert_eq!(replay.receipt.run,None);
     }
     #[test]fn invented_ticket_wrong_revision_and_revoke_before_claim(){
         let mut b=fresh();let o=obs();let d=b.reserve_remote(&o.scope,t(1),o.scope.selection).unwrap();let ticket=d.action.unwrap();

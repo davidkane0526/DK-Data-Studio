@@ -41,6 +41,7 @@ test('real Tauri platform remains main native SDK owner despite packaged compati
   const host=actualConfigure(h.window);
   assert.equal(host.isWebClient,false,'normalized real host is not remote web');
   assert.equal(typeof host.pairedRoutineControlFor,'function');
+  assert.equal(typeof host.pairedArchiveRecoveryFor,'function');
   let cleanup;
   const def={manifest:{id:'com.dkts.keithley-4200',version:'0.8.9000'}};
   const sdk=host.pairedRoutineControlFor(def,()=>true,fn=>{cleanup=fn},'signed-fixture-entry');
@@ -50,6 +51,11 @@ test('real Tauri platform remains main native SDK owner despite packaged compati
   assert.ok(mount,'private subscriber must bind actual native host');
   assert.equal(started,0,'no scope or execution starts at activation');
   assert.equal(h.invoked(),0,'no native IPC occurs on mount');
+  const archive=host.pairedArchiveRecoveryFor(def,()=>true,()=>{},'signed-fixture-entry');
+  assert.ok(archive);
+  let reads=0;const archiveMount=await archive.bind(()=>{reads++;throw Error('No recovery challenge was issued')});
+  assert.ok(archiveMount);assert.equal(reads,0);assert.equal(h.invoked(),0);
+  await archiveMount.dispose();
   await mount.dispose();assert.equal(typeof cleanup,'function');
 });
 test('normal web, auxiliary Tauri, wrong origin and feature-off hosts expose no paired SDK binding',()=>{
@@ -57,6 +63,7 @@ test('normal web, auxiliary Tauri, wrong origin and feature-off hosts expose no 
     const h=livePlatform(opts);
     const cfg=actualConfigure(h.window);
     assert.equal(cfg.pairedRoutineControlFor,undefined,JSON.stringify(opts));
+    assert.equal(cfg.pairedArchiveRecoveryFor,undefined,JSON.stringify(opts));
     assert.equal(h.invoked(),0);
   }
 });

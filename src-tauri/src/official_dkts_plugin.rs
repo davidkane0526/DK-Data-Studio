@@ -85,6 +85,8 @@ pub(crate) use signed::{MainHotPin, pin_main_hot, verify_main_hot_pin, MainHotSe
 pub(crate) fn current_signed_main_identity(app:&AppHandle)->Result<(String,String),String>{signed::current_signed_main_identity(app)}
 #[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
 pub(crate) fn current_signed_run_identity(app:&AppHandle)->Result<(String,String),String>{signed::current_signed_run_identity(app)}
+#[cfg(all(windows,target_arch="x86_64",feature="paired-run-product-candidate"))]
+pub(crate) fn current_signed_archive_recovery_identity(app:&AppHandle)->Result<(String,String),String>{signed::current_signed_archive_recovery_identity(app)}
 #[cfg(all(windows,target_arch="x86_64",feature="preview-updater",feature="top-ci"))]
 pub(crate) use signed::stage_disposable_pending;
 #[cfg(all(windows,target_arch="x86_64",feature="official-hot-main"))]
@@ -323,19 +325,30 @@ mod signed {
     // parsed/hashed once, not repeatedly on every scoped status or receipt.
     #[cfg(feature="paired-run-product-candidate")]
     pub(super) fn current_signed_run_identity(app:&AppHandle)->Result<(String,String),String>{
+        static BUNDLED:std::sync::OnceLock<Result<(String,String),String>>=std::sync::OnceLock::new();
+        current_signed_run_support(app,false,&BUNDLED)
+    }
+    #[cfg(feature="paired-run-product-candidate")]
+    pub(super) fn current_signed_archive_recovery_identity(app:&AppHandle)->Result<(String,String),String>{
+        static BUNDLED:std::sync::OnceLock<Result<(String,String),String>>=std::sync::OnceLock::new();
+        current_signed_run_support(app,true,&BUNDLED)
+    }
+    #[cfg(feature="paired-run-product-candidate")]
+    fn current_signed_run_support(app:&AppHandle,recovery:bool,bundled:&std::sync::OnceLock<Result<(String,String),String>>)->Result<(String,String),String>{
         let (_,_,floor)=configured(app)?;
         let state=app.state::<State>();
         let live=state.session.lock().map_err(|_|"官方插件当前运行身份不可用。")?;
         if !live.checked||live.hot_ticket.is_some()||live.fallback.is_some(){return Err("官方插件当前运行身份尚未确认。".into())}
-        let supports=|manifest:&Value|manifest["scripts"].as_array().is_some_and(|scripts|scripts.iter().any(|s|s.as_str()==Some("paired-routine-bridge.js")));
+        let supports=|manifest:&Value|manifest["scripts"].as_array().is_some_and(|scripts|
+            scripts.iter().any(|s|s.as_str()==Some("paired-routine-bridge.js"))&&
+            (!recovery||scripts.iter().any(|s|s.as_str()==Some("paired-archive-recovery.js"))));
         if let Some(row)=live.loaded.as_ref(){
             if row.trial||!hex(&row.digest,64)||!supports(&row.package.manifest){return Err("当前官方插件尚不支持选定流程控制。".into())}
             let active=row.package.manifest["version"].as_str().and_then(version).ok_or("官方插件当前版本无效。")?;
             if active<floor.plugin{return Err("官方插件当前版本尚未确认。".into())}
             return Ok((active.to_string(),row.digest.clone()))
         }
-        static BUNDLED:std::sync::OnceLock<Result<(String,String),String>>=std::sync::OnceLock::new();
-        let identity=BUNDLED.get_or_init(||{
+        let identity=bundled.get_or_init(||{
             let (bytes,zip)=crate::plugin_export::builtin_zip(ID)?.ok_or("发行版内置官方插件缺失。")?;
             if !supports(&zip.manifest){return Err("当前官方插件尚不支持选定流程控制。".into())}
             Ok((zip.manifest["version"].as_str().and_then(version).ok_or("发行版内置官方插件无效。")?.to_string(),format!("{:x}",Sha256::digest(bytes))))
@@ -350,6 +363,12 @@ mod signed {
         let plugin=seal.next().and_then(version).ok_or("发行版插件版本无效。")?;
         let core=seal.next().and_then(version).ok_or("发行版 Core 版本无效。")?;
         if seal.next().is_some(){return Err("发行版宿主身份无效。".into());}
+        #[cfg(feature="paired-run-product-branded-proof")]
+        if crate::lan_project_native::paired_run_branded_fixture_selected(){
+            let base=crate::lan_project_native::paired_run_branded_fixture_root(app).ok_or("Branded fixture profile unavailable")?.join("product-signed-plugin-profile");
+            fs::create_dir_all(&base).map_err(|_|"Cannot create isolated product signed profile")?;ordinary_dir(&base)?;
+            return Ok((base,key,HostVersion{plugin,core}));
+        }
         #[cfg(feature="official-hot-main-proof")]
         if crate::main_hot_product_e2e::selected(app){
             let base=crate::main_hot_product_e2e::root(app)?.join("official-product-proof-profile");
@@ -882,6 +901,10 @@ mod signed {
     include!("official_dkts_external.rs");
 
     pub async fn dispatch(app:AppHandle,window:WebviewWindow,request:Request)->Result<Value,String>{
+        #[cfg(feature="paired-run-product-branded-proof")]
+        if crate::lan_project_native::paired_run_branded_fixture_selected()&&!matches!(&request,Request::List){
+            return Err("Hosted branded selector proof has no external update operations".into())
+        }
         let request=match request {
             Request::ExternalCheck{script_base,loaded_version,document_token}=>return external_check(app,window,script_base,loaded_version,document_token).await,
             Request::ExternalInstall{script_base,loaded_version,document_token,version,sha256}=>return external_install(app,window,script_base,loaded_version,document_token,version,sha256).await,

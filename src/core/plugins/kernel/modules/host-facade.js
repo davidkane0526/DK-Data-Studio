@@ -45,6 +45,10 @@ function runtimeFacts(pluginId,version,definition=null,registerCleanup=()=>{}){c
           const source=nativeSource();
           return source&&typeof host?.pairedRoutineControlFor==='function'?host.pairedRoutineControlFor(definition,()=>nativeSource()===source,registerCleanup,source):null;
         },
+        get pairedArchiveRecovery(){
+          const source=nativeSource();
+          return source&&typeof host?.pairedArchiveRecoveryFor==='function'?host.pairedArchiveRecoveryFor(definition,()=>nativeSource()===source,registerCleanup,source):null;
+        },
         get hotUpdateStaged(){return stagedMainFactories.has(pluginId)||!!state.host?.hotUpdateStaged?.()},
         get hotUpdateConnectionReceipt(){return runtimeFacade(host,pluginId,version,()=>state.host===host);},
         get hotUpdateConnectivityReceipt(){return connectivityRuntimeFacade(host,pluginId,version,()=>state.host===host);},

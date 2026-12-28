@@ -48,7 +48,7 @@ enum Operation { Start{selection:Token}, Stop{run:Token} }
 struct Record { operation:Operation, start:Token }
 #[derive(Clone, Copy, Debug)]
 struct Job {
-    stage:Stage, permit:Option<Token>, run:Option<Token>, completion:Option<Completion>,
+    stage:Stage, permit:Option<Token>, reserved_run:Option<Token>, run:Option<Token>, completion:Option<Completion>,
     stop_latched:bool, stop_requested:bool, archive_receipt:Option<Token>,
 }
 impl Job {
@@ -62,6 +62,8 @@ impl Job {
 pub enum Event {
     Reserve{request:Token,selection:Token},
     Claim{request:Token,permit:Token},
+    /// V2 preserves a preallocated native identity before any launch permit leaves native. Still not a running identity.
+    ClaimV2{request:Token,permit:Token,run:Token},
     Bind{request:Token,permit:Token,run:Token},
     NoLaunch{request:Token,permit:Token},
     StopIntent{request:Token,run:Token,start:Token},
@@ -71,6 +73,9 @@ pub enum Event {
     Archived{start:Token,run:Token,archive_receipt:Token},
     Uncertain{start:Token},
     AbandonReserved{start:Token},
+    /// Recovery-only positive original terminal/archive evidence. The live
+    /// Ledger never emits this event and cannot use it to create a run.
+    RecoveredArchive{start:Token,run:Token,completion:Completion,evidence:Token},
 }
 pub trait Journal {
     /// An Err means the write could not be confirmed, not that it definitely
@@ -99,13 +104,13 @@ pub struct StopInstruction { pub start:Token, pub run:Token }
 pub struct Ledger<J:Journal> {
     scope:Scope, journal:J, revoked:bool, online:bool, shutdown_blocked:bool, journal_fault:bool,
     records:BTreeMap<Token,Record>, jobs:BTreeMap<Token,Job>, active:Option<Token>,
-    seen_permits:BTreeSet<Token>, seen_runs:BTreeSet<Token>, activity:BTreeSet<Token>,
+    seen_permits:BTreeSet<Token>, reserved_runs:BTreeSet<Token>, seen_runs:BTreeSet<Token>, activity:BTreeSet<Token>,
 }
 impl<J:Journal> Ledger<J>{
     pub fn new(scope:Scope,journal:J)->Result<Self,Error>{
         if scope.epoch==0||[scope.peer,scope.owner,scope.recipe,scope.binding].iter().any(|x|*x==[0;32]){return Err(Error::InvalidScope)}
         Ok(Self{scope,journal,revoked:false,online:true,shutdown_blocked:false,journal_fault:false,
-            records:BTreeMap::new(),jobs:BTreeMap::new(),active:None,seen_permits:BTreeSet::new(),seen_runs:BTreeSet::new(),activity:BTreeSet::new()})
+            records:BTreeMap::new(),jobs:BTreeMap::new(),active:None,seen_permits:BTreeSet::new(),reserved_runs:BTreeSet::new(),seen_runs:BTreeSet::new(),activity:BTreeSet::new()})
     }
     pub fn journal(&self)->&J{&self.journal}
     pub fn journal_mut(&mut self)->&mut J{&mut self.journal}
@@ -147,21 +152,33 @@ impl<J:Journal> Ledger<J>{
         if self.active.is_some()||!self.activity.is_empty(){return Err(Error::Busy)}
         self.emit(Event::Reserve{request,selection})?;
         self.records.insert(request,Record{operation,start:request});
-        self.jobs.insert(request,Job{stage:Stage::Reserved,permit:None,run:None,completion:None,stop_latched:false,stop_requested:false,archive_receipt:None});
+        self.jobs.insert(request,Job{stage:Stage::Reserved,permit:None,reserved_run:None,run:None,completion:None,stop_latched:false,stop_requested:false,archive_receipt:None});
         self.active=Some(request);self.receipt(request)
     }
     /// Linearization against revoke. Return Commit exactly once and only
     /// after append succeeded. Caller must use exact local saved recipe and
     /// current native owner, not a renderer-supplied routine.
     pub fn claim(&mut self,scope:&Scope,request:Token,permit:Token)->Result<Commit,Error>{
+        self.claim_inner(scope,request,permit,None)
+    }
+    /// New native path: atomically persist the exact preallocated run token
+    /// with the one-time claim. The token is not public until actual Bind.
+    pub fn claim_v2(&mut self,scope:&Scope,request:Token,permit:Token,run:Token)->Result<Commit,Error>{
+        self.claim_inner(scope,request,permit,Some(run))
+    }
+    fn claim_inner(&mut self,scope:&Scope,request:Token,permit:Token,reserved_run:Option<Token>)->Result<Commit,Error>{
         self.scope_ok(scope)?;
         if !self.online{return Err(Error::Offline)}
         let job=self.jobs.get(&request).ok_or(Error::UnknownRequest)?;
         if job.stage!=Stage::Reserved{return Err(Error::AlreadyClaimed)}
         if self.active!=Some(request)||self.seen_permits.contains(&permit){return Err(Error::WrongPermit)}
-        self.emit(Event::Claim{request,permit})?;
+        if let Some(run)=reserved_run{
+            if self.seen_runs.contains(&run)||self.reserved_runs.contains(&run){return Err(Error::WrongRun)}
+            self.emit(Event::ClaimV2{request,permit,run})?;
+            self.reserved_runs.insert(run);
+        }else{self.emit(Event::Claim{request,permit})?;}
         self.seen_permits.insert(permit);
-        let job=self.jobs.get_mut(&request).unwrap();job.permit=Some(permit);job.stage=Stage::Committed;
+        let job=self.jobs.get_mut(&request).unwrap();job.permit=Some(permit);job.reserved_run=reserved_run;job.stage=Stage::Committed;
         Ok(Commit{request,permit})
     }
     /// Owner-only callback after the one committed launch binds its opaque run
@@ -173,6 +190,7 @@ impl<J:Journal> Ledger<J>{
         if job.permit!=Some(permit){return Err(Error::WrongPermit)}
         if job.run==Some(run){return self.receipt(request)}
         if self.active!=Some(request)||!matches!(job.stage,Stage::Committed|Stage::Uncertain)||job.run.is_some()||self.seen_runs.contains(&run){return Err(Error::WrongRun)}
+        if job.reserved_run.is_some_and(|expected|expected!=run)||job.reserved_run.is_none()&&self.reserved_runs.contains(&run){return Err(Error::WrongRun)}
         let uncertain=job.stage==Stage::Uncertain;
         let wrote=self.emit(Event::Bind{request,permit,run});
         let job=self.jobs.get_mut(&request).unwrap();
@@ -523,4 +541,30 @@ mod tests{
         assert!(!l.shutdown_blocked());assert!(!l.hot_busy());
         let s=scope();assert_eq!(l.reserve(&s,t(7),s.selection).unwrap().stage,Stage::Reserved);
     }
+    #[test]fn claim_v2_is_durable_exact_not_public_running_identity(){
+        let mut l=fresh();let s=scope();l.reserve(&s,t(1),s.selection).unwrap();
+        let c=l.claim_v2(&s,t(1),t(2),t(3)).unwrap();assert_eq!(c.permit(),t(2));
+        assert_eq!(l.journal().events.last().unwrap().1,Event::ClaimV2{request:t(1),permit:t(2),run:t(3)});
+        assert_eq!(l.status_by_request(&s,t(1)).unwrap().run,None);assert_eq!(l.status_by_run(&s,t(3)),Err(Error::WrongRun));
+        assert!(l.pending_stop().is_none());assert_eq!(l.claim_v2(&s,t(1),t(2),t(3)),Err(Error::AlreadyClaimed));
+        assert_eq!(l.bind_local(t(1),t(2),t(4)),Err(Error::WrongRun));assert_eq!(l.journal().events.len(),2);
+        assert_eq!(l.request_stop(&s,t(7),t(3)),Err(Error::WrongRun));
+        assert_eq!(l.bind_local(t(1),t(2),t(3)).unwrap().run,Some(t(3)));assert_eq!(l.bind_local(t(1),t(2),t(3)).unwrap().run,Some(t(3)));
+        assert_eq!(l.journal().events.len(),3);
+    }
+    #[test]fn claim_v2_no_launch_requires_exact_live_proof_and_never_reuses_identity(){
+        let mut l=fresh();let s=scope();l.reserve(&s,t(1),s.selection).unwrap();l.claim_v2(&s,t(1),t(2),t(3)).unwrap();
+        assert_eq!(l.reject_before_launch_local(t(1),t(4)),Err(Error::WrongPermit));
+        assert_eq!(l.reject_before_launch_local(t(1),t(2)).unwrap().run,None);assert!(!l.hot_busy());
+        l.reserve(&s,t(5),s.selection).unwrap();assert_eq!(l.claim_v2(&s,t(5),t(6),t(3)),Err(Error::WrongRun));
+        l.claim_v2(&s,t(5),t(6),t(7)).unwrap();assert_eq!(l.bind_local(t(5),t(6),t(3)),Err(Error::WrongRun));
+        l.bind_local(t(5),t(6),t(7)).unwrap();assert_eq!(l.reject_before_launch_local(t(5),t(6)),Err(Error::InvalidStage));
+    }
+    #[test]fn claim_v2_failed_durable_write_never_issues_permit(){
+        let mut l=fresh();let s=scope();l.reserve(&s,t(1),s.selection).unwrap();l.journal_mut().refuse_next=true;
+        assert_eq!(l.claim_v2(&s,t(1),t(2),t(3)),Err(Error::JournalFailed));assert!(l.hot_busy());
+        assert_eq!(l.claim_v2(&s,t(1),t(2),t(3)),Err(Error::JournalFailed));assert_eq!(l.journal().events.len(),1);
+        assert!(l.bind_local(t(1),t(2),t(3)).is_err());
+    }
+
 }
