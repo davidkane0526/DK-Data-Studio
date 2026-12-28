@@ -11,6 +11,8 @@ use std::{sync::atomic::{AtomicU64,Ordering},time::Instant};
 static READBACKS:AtomicU64=AtomicU64::new(0);
 #[cfg(test)]
 static READBACK_NS:AtomicU64=AtomicU64::new(0);
+#[cfg(test)]
+static PROBE_WARP:AtomicU64=AtomicU64::new(0);
 
 use windows::{
     core::{HSTRING,IInspectable,Interface},
@@ -94,6 +96,8 @@ impl Capture{
                     D3D11_CREATE_DEVICE_BGRA_SUPPORT,None,D3D11_SDK_VERSION,Some(&mut device),None,Some(&mut context)).map_err(err)?;
             }
         }
+        #[cfg(test)]
+        PROBE_WARP.store(software_device as u64,Ordering::Relaxed);
         let device=device.ok_or("missing D3D device")?;let context=context.ok_or("missing D3D context")?;
         println!("WGC START NATIVE PHASE: d3d-cast-dxgi-device");
         let dxgi:IDXGIDevice=device.cast().map_err(err)?;

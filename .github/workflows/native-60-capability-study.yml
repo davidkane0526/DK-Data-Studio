@@ -1,0 +1,59 @@
+name: Hosted own-window 15 30 60 FPS capability study
+on:
+  push:
+    branches: [proof/native-60-capability-61]
+permissions:
+  contents: read
+jobs:
+  controlled-synthetic-hwnd:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/native-60-capability-61' && contains(github.event.head_commit.message, '[cap60-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Probe genuine owned synthetic capture, CPU and file integrity
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          DKDS_NATIVE_CAPTURE_PROOF: '1'
+          DKDS_PROBE_60HZ: '1'
+        shell: pwsh
+        run: |
+          $prefix='screenshot_ipc::native_recording_engine::proof::'
+          $features='top-ci,preview-updater,native-project-sharing,native-window-recording-internal'
+          $lines = @(& cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $features ($prefix+'actual_owned_window_capture_capability_matrix') -- --exact --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $lines | Write-Host
+          $rows=@($lines | Where-Object { $_ -clike 'CAP60 ROW: *' } | ForEach-Object { $_.Substring(11) | ConvertFrom-Json })
+          $rows | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$env:RUNNER_TEMP/capture-capability.json"
+          if($code -ne 0 -or $rows.Count -ne 24 -or @($lines | Where-Object {$_ -ceq 'CAP60 FIXTURE: all24=true noOverwrite=true h264=true actualPixels=true noAudio=true allDecoded=true'}).Count -ne 1){throw 'Incomplete genuine capture evidence'}
+          foreach($w in @(640,995,1280,1920)){
+            foreach($hz in @(15,30,60)){
+              $set=@($rows | Where-Object {$_.width -eq $w -and $_.requested -eq $hz})
+              if($set.Count -ne 2 -or @($set | Select-Object -Unique -ExpandProperty pass).Count -ne 2){throw 'Missing pass'}
+            }
+          }
+          'Capability is descriptive; low frame rate is a negative result, not omitted.' >> $env:GITHUB_STEP_SUMMARY
+          foreach($row in $rows){($row | ConvertTo-Json -Compress) >> $env:GITHUB_STEP_SUMMARY}
+      - name: Keep existing product 30 FPS quality and lifecycle proof
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          DKDS_NATIVE_CAPTURE_PROOF: '1'
+        shell: pwsh
+        run: |
+          & cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features 'top-ci,preview-updater,native-project-sharing,native-window-recording-internal' 'screenshot_ipc::native_recording_engine::proof::actual_product_native_recording_30fps_startup_order' -- --exact --nocapture --test-threads=1
+          if($LASTEXITCODE -ne 0){throw 'Existing shipped 30 FPS and lifecycle proof failed'}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-capture-60-study
+          path: ${{ runner.temp }}/capture-capability.json
+          if-no-files-found: warn

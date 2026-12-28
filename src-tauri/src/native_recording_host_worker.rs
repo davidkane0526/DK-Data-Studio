@@ -91,7 +91,16 @@ impl Session{
         // Owner is constructed before any WGC/MF session resource. Any
         // early error drops the subsequently created resources before ACK.
         let owner=Owner::new(reservation);
-        if ![15,30].contains(&fps){return Err("原生录屏仅支持已验证的 15/30 FPS。".into());}
+        // Shipping builds retain the exact supported range. Only this fork's
+        // hosted synthetic unit test can ask the private worker for 60 FPS.
+        if ![15,30].contains(&fps){
+            #[cfg(not(test))]
+            return Err("原生录屏仅支持已验证的 15/30 FPS。".into());
+            #[cfg(test)]
+            if fps!=60 || std::env::var("DKDS_PROBE_60HZ").ok().as_deref()!=Some("1"){
+                return Err("原生录屏仅支持已验证的 15/30 FPS。".into());
+            }
+        }
         let name=encoder::unique_output_name(&requested_name)?;
         let clock=frames::FrameClock::new(fps)?;
         // Probe the exact live owned WGC item without starting capture.

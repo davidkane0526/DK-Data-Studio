@@ -42,7 +42,7 @@ struct CompletedSurface{
 }
 impl CompletedSurface{
     fn new(width:i32,height:i32)->R<Self>{
-        if !matches!((width,height),(1280,720)|(994,697)|(995,697)){return Err("invalid complete fixture surface".into());}
+        if !matches!((width,height),(1280,720)|(994,697)|(995,697)|(1920,1080)){return Err("invalid complete fixture surface".into());}
         unsafe{
             let dc=CreateCompatibleDC(None);
             if dc.0.is_null(){return Err("HD fixture memory DC failed".into());}
@@ -114,7 +114,7 @@ impl Drop for CompletedSurface{
 struct FixtureWindow{hwnd:HWND,surface:Option<CompletedSurface>}
 impl FixtureWindow{
     fn create(instance:HINSTANCE,title:&windows::core::PCWSTR,x:i32,y:i32,w:i32,h:i32)->R<Self>{
-        let surface=if matches!((w,h),(1280,720)|(994,697)|(995,697)){Some(CompletedSurface::new(w,h)?)}else{None};
+        let surface=if matches!((w,h),(1280,720)|(994,697)|(995,697)|(1920,1080)){Some(CompletedSurface::new(w,h)?)}else{None};
         let style=if surface.is_some(){WS_EX_LAYERED}else{WINDOW_EX_STYLE(0)};
         let hwnd=unsafe{CreateWindowExW(style,w!("DKDS.NativeRecording.Proof"),*title,
             WS_POPUP|WS_VISIBLE,x,y,w,h,None,None,Some(instance),None)}.map_err(err)?;
@@ -987,4 +987,129 @@ fn actual_owned_odd_hwnd_wgc_padded_mp4(){
         println!("PRODUCT ODD OWN HWND MP4 PASS: source={sw}x{sh} encoded={ew}x{eh} captured={count} decoded={decoded} captureMilliFps={capture_rate} decodedMilliFps={decoded_rate} exactEdges=true noAudio=true noOverwrite=true");
         drop(decoy);drop(target);
     }
+}
+
+// Test-only capability evidence, not a product frame-rate advertisement.
+#[test]
+fn actual_owned_window_capture_capability_matrix(){
+    use super::super::{CaptureState,FolderGrant,AttestedMainWindow,NativeTarget,native_recording_directory::NativeDirectoryLease};
+    use sha2::{Digest,Sha256};
+    use std::{sync::Arc,sync::mpsc::{Receiver,TryRecvError}};
+    use windows_sys::Win32::{
+        Foundation::{HANDLE,FILETIME,CloseHandle,WAIT_OBJECT_0},
+        System::Threading::{CreateWaitableTimerExW,SetWaitableTimer,WaitForSingleObject,
+            OpenThread,GetCurrentProcess,GetProcessTimes,GetThreadTimes,THREAD_QUERY_LIMITED_INFORMATION},
+    };
+    struct LocalHandle(HANDLE);
+    impl Drop for LocalHandle{fn drop(&mut self){unsafe{CloseHandle(self.0)};}}
+    fn cpu_ticks(handle:HANDLE,is_thread:bool)->u64{
+        let (mut created,mut exiting,mut kernel,mut user):(FILETIME,FILETIME,FILETIME,FILETIME)=unsafe{std::mem::zeroed()};
+        let ok=unsafe{if is_thread{GetThreadTimes(handle,&mut created,&mut exiting,&mut kernel,&mut user)}
+            else{GetProcessTimes(handle,&mut created,&mut exiting,&mut kernel,&mut user)}};
+        assert_ne!(ok,0,"Could not read owned fixture CPU counters");
+        let value=|t:FILETIME|(u64::from(t.dwHighDateTime)<<32)|u64::from(t.dwLowDateTime);
+        value(kernel)+value(user)
+    }
+    fn animate(window:&FixtureWindow,timer:&LocalHandle,duration:Duration)->(u64,Duration){
+        // A high resolution *waitable timer on this fixture thread* paces a 100Hz
+        // source. Do not set system timer resolution or change production worker polling.
+        let t=Instant::now();let mut previous=u128::MAX;let mut presents=0;
+        while t.elapsed()<duration{
+            let slot=t.elapsed().as_micros()/10_000;
+            if slot!=previous{
+                previous=slot;let gray=if slot/8%2==0{30+(slot%8) as u32}else{216+(slot%8) as u32};
+                if window.surface.as_ref().is_some_and(|surface|surface.width==995){
+                    window.surface.as_ref().unwrap().present_odd_edges(window.hwnd,gray).unwrap();
+                }else{window.paint(gray);}
+                presents+=1;
+            }
+            FixtureWindow::pump();
+            let next=(slot+1)*100_000;let now=t.elapsed().as_nanos()/100;
+            if now<next{
+                let due=-i64::try_from(next-now).unwrap();
+                assert_ne!(unsafe{SetWaitableTimer(timer.0,&due,0,None,std::ptr::null(),0)},0);
+                assert_eq!(unsafe{WaitForSingleObject(timer.0,1000)},WAIT_OBJECT_0);
+            }
+        }(presents,t.elapsed())
+    }
+    fn await_reply(window:&FixtureWindow,timer:&LocalHandle,rx:Receiver<R<HostReply>>)->HostReply{
+        let limit=Instant::now()+Duration::from_secs(30);
+        loop{match rx.try_recv(){Ok(r)=>return r.unwrap(),Err(TryRecvError::Disconnected)=>panic!("worker disconnected"),
+            Err(TryRecvError::Empty)=>{}}
+            assert!(Instant::now()<limit,"worker timed out");animate(window,timer,Duration::from_millis(10));
+        }
+    }
+    let output=tempfile::tempdir_in(require_hosted_fixture()).unwrap();
+    assert_eq!(env::var("DKDS_PROBE_60HZ").ok().as_deref(),Some("1"));
+    let instance=HINSTANCE(unsafe{GetModuleHandleW(windows::core::PCWSTR::null())}.unwrap().0);
+    let class=WNDCLASSW{lpfnWndProc:Some(fixture_proc),hInstance:instance,lpszClassName:w!("DKDS.NativeRecording.Proof"),..Default::default()};
+    assert_ne!(unsafe{RegisterClassW(&class)},0);
+    let timer=LocalHandle(unsafe{CreateWaitableTimerExW(std::ptr::null(),std::ptr::null(),2,0x00100002)});
+    assert!(!timer.0.is_null(),"High resolution fixture timer unavailable");
+    let capture=CaptureState::default();let folder="e".repeat(32);
+    capture.install_folder(FolderGrant{id:folder.clone(),path:output.path().to_owned(),page:0,
+        native:Some(Arc::new(NativeDirectoryLease::open(output.path(),0).unwrap()))}).unwrap();
+    let worker=HostWorker::spawn().unwrap();let mut saved:Vec<(PathBuf,Vec<u8>)>=Vec::new();
+    const SIZES:[(i32,i32);4]=[(640,360),(995,697),(1280,720),(1920,1080)];
+    for pass in 0..2{
+        for si in 0..SIZES.len(){
+            let (sw,sh)=SIZES[if pass==0{si}else{SIZES.len()-1-si}];
+            for requested in if pass==0{[15u32,30,60]}else{[60u32,30,15]}{
+                let target=FixtureWindow::create(instance,&w!("DKDS private synthetic recording capability"),0,0,sw,sh).unwrap();
+                animate(&target,&timer,Duration::from_millis(220));
+                let reservation=capture.reserve_selected_native(0,&folder,NativeTarget::OwnMain(
+                    AttestedMainWindow::observe(target.hwnd.0 as usize).unwrap())).unwrap();
+                let id=reservation.session_id();
+                READBACKS.store(0,Ordering::Relaxed);READBACK_NS.store(0,Ordering::Relaxed);
+                let HostReply::Started(st)=await_reply(&target,&timer,worker.request(HostCommand::start(reservation,
+                    "capability-fixture.mp4".into(),requested)).unwrap()) else{panic!("not started")};
+                assert_eq!(st.id,id);
+                let worker_handle=LocalHandle(unsafe{OpenThread(THREAD_QUERY_LIMITED_INFORMATION,0,st.thread)});
+                assert!(!worker_handle.0.is_null());
+                let process=unsafe{GetCurrentProcess()};
+                let pc0=cpu_ticks(process,false);let tc0=cpu_ticks(worker_handle.0,true);
+                let(presents,elapsed)=animate(&target,&timer,Duration::from_secs(6));
+                let tc1=cpu_ticks(worker_handle.0,true);let pc1=cpu_ticks(process,false);
+                let reply=await_reply(&target,&timer,worker.request(HostCommand::Stop(id)).unwrap());
+                let HostReply::Finished(stats,receipt,written)=reply else{panic!("terminal failure: {reply:?}")};
+                assert!(capture.native.idle() && receipt.cleanup_error.is_none() && !receipt.window_resized);
+                assert_eq!(stats.accepted,written);
+                assert_eq!((stats.source_width,stats.source_height),(sw as usize,sh as usize));
+                assert_eq!((stats.width,stats.height),((sw as usize+1)&!1,(sh as usize+1)&!1));
+                let reads=READBACKS.load(Ordering::Relaxed);let read_ns=READBACK_NS.load(Ordering::Relaxed);
+                assert_eq!(reads,u64::from(written));assert!(read_ns>0);
+                let path=receipt.path.unwrap();assert!(path.starts_with(output.path()));
+                let bytes=fs::read(&path).unwrap();let size=bytes.len();assert!(size>32);
+                assert!(saved.iter().all(|(p,_)|p!=&path));
+                saved.push((path.clone(),Sha256::digest(&bytes).to_vec()));drop(bytes);
+                let _ap=Apartment::start().unwrap();let _mf=encoder::Mf::start().unwrap();
+                let mut pts=vec![(sw as usize/2,sh as usize/2)];
+                if sw==995{pts.extend([(994,348),(995,348),(497,696),(497,697)]);}
+                let(n,ranges,last)=encoder::decode_luma_samples(&path,stats.width,stats.height,&pts).unwrap();
+                assert_eq!(n,written);assert!(n>=2&&last>55_000_000&&last<70_000_000);
+                assert!(ranges[0].0<65&&ranges[0].1>180,"center source did not animate: {ranges:?}");
+                if sw==995{
+                    // The final physical bands survive padding without reading neighboring content.
+                    for &(a,b) in &[(1,2),(3,4)]{let (lo,hi)=ranges[a];let (plo,phi)=ranges[b];
+                        assert!(lo.abs_diff(plo)<=14&&hi.abs_diff(phi)<=14);}
+                }
+                let rate=(i64::from(n)-1)*frames::TICKS_PER_SECOND*1000/last;
+                assert!(rate>0&&rate<=i64::from(requested)*1000+800);
+                let ticks=elapsed.as_secs_f64()*10_000_000.;
+                let thread_cores=(tc1-tc0) as f64/ticks;let process_cores=(pc1-pc0) as f64/ticks;
+                let result=serde_json::json!({"pass":pass+1,"width":sw,"height":sh,"requested":requested,
+                    "actual_fps":rate as f64/1000.,"source_present_fps":presents as f64/elapsed.as_secs_f64(),
+                    "observed_wgc_offers_per_second":(written as u64+stats.dropped) as f64/(last as f64/10_000_000.),
+                    "wgc_dropped":stats.dropped,"encoded_frames":written,"decoded_frames":n,
+                    "encoded_width":stats.width,"encoded_height":stats.height,"media_seconds":last as f64/10_000_000.,
+                    "worker_cpu_cores":thread_cores,"process_cpu_cores_including_synthetic_source":process_cores,
+                    "readback_ms":read_ns as f64/1e6,"bytes":size,"warp":PROBE_WARP.load(Ordering::Relaxed)!=0});
+                println!("CAP60 ROW: {result}");
+            }
+        }
+    }
+    worker.join_after_shutdown().unwrap();
+    assert_eq!(saved.len(),24);
+    for (p,hash) in saved{assert_eq!(Sha256::digest(&fs::read(p).unwrap()).as_slice(),hash.as_slice());}
+    println!("CAP60 FIXTURE: all24=true noOverwrite=true h264=true actualPixels=true noAudio=true allDecoded=true");
 }
