@@ -1,0 +1,64 @@
+name: Exact Electron workbench native presentation witness
+on:
+  push:
+    branches: [proof/electron-workbench-presented-126]
+permissions:
+  contents: read
+jobs:
+  actual-presented-pixels:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/electron-workbench-presented-126' && contains(github.event.head_commit.message, '[electron-workbench-presented-126]')
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: probe
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0cd738d1ba1e0dc865db27bb1ea93bdbe90326b3
+          path: electron-main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare exact pinned Electron renderer
+        working-directory: electron-main
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline dependencies failed' }
+          node node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline Electron download failed' }
+          node scripts/prepare-dev-start.js
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline generation failed' }
+          if(@(git diff --name-only HEAD).Count -ne 0){throw 'Tracked baseline changed'}
+      - name: Observe actual DOM title and new stable native screenshot pixels
+        working-directory: electron-main
+        shell: pwsh
+        env:
+          DKDS_PARITY_BASELINE: ${{ github.workspace }}/electron-main
+          DKDS_PARITY_OUTPUT: ${{ github.workspace }}/shell-evidence
+          DKDS_VISUAL_CLOSURE: '0'
+        run: |
+          $exe=Join-Path $env:DKDS_PARITY_BASELINE 'node_modules/electron/dist/electron.exe'
+          $entry=Join-Path "${env:GITHUB_WORKSPACE}/probe" 'scripts/electron-shell-parity-entry.cjs'
+          $p=Start-Process -FilePath $exe -ArgumentList ('"'+$entry+'"') -Wait -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/workbench.stdout" -RedirectStandardError "$env:RUNNER_TEMP/workbench.stderr"
+          Get-Content -LiteralPath "$env:RUNNER_TEMP/workbench.stdout"
+          Get-Content -LiteralPath "$env:RUNNER_TEMP/workbench.stderr"
+          if($p.ExitCode -ne 0){throw 'Native Electron presentation witness failed'}
+          $report=Get-Content -Raw -LiteralPath (Join-Path $env:DKDS_PARITY_OUTPUT 'electron.json') | ConvertFrom-Json
+          $sample=$report.samples | Where-Object stage -eq 'workbench'
+          if(!$sample.workbenchWitness.analysis -or $sample.workbenchWitness.dataCenterVisible -or $sample.workbenchWitness.title.label -cne '数据列表' -or $sample.presentationWitness.attempts -lt 2 -or $sample.presentationWitness.stableChanged -lt 500){throw 'Missing exact visible workbench title and distinct stable pixels'}
+          $dc=(Get-FileHash -LiteralPath (Join-Path $env:DKDS_PARITY_OUTPUT 'electron-data-center.png') -Algorithm SHA256).Hash
+          $wb=(Get-FileHash -LiteralPath (Join-Path $env:DKDS_PARITY_OUTPUT 'electron-workbench.png') -Algorithm SHA256).Hash
+          if($dc -eq $wb){throw 'Captured previous frame again'}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Electron-native-workbench-presentation
+          path: |
+            shell-evidence/electron.json
+            shell-evidence/electron-*.png
+          if-no-files-found: warn
+          retention-days: 4

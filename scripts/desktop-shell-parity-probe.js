@@ -9,7 +9,8 @@
     dataBody:'.data-center-body',artifacts:'#dcArtifactList',sample:'.dc-artifact-item[data-artifact-id="parity-iv"]',
     selected:'#dcActiveName',table:'#dcTablePreview',formula:'#dcFormulaTab',workflow:'#dcWorkflowTab',
     workflowBody:'#dcWorkflowPane',provenance:'#dcProvenanceTab',
-    analysis:'#resonanceDedicatedPage .resonance-parity-host',analysisPanel:'#resonanceDedicatedPage .respar-inspector-section'
+    analysis:'#resonanceDedicatedPage .resonance-parity-host',analysisPanel:'#resonanceDedicatedPage .respar-inspector-section',
+    analysisTitle:'#resonanceDedicatedPage .respar-data-list-title'
   };
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const el=name=>document.querySelector(selectors[name]);
@@ -54,6 +55,11 @@
   if(stage==='data-center-after-capture'){
     const state=chartState();if(!chartComplete(state))throw Error('Chart not complete immediately after capture: '+JSON.stringify(state));return state;
   }
+  function workbenchState(){
+    return {analysis:read(el('analysis')).visible,title:read(el('analysisTitle')),dataCenterVisible:read(el('dataBody')).visible};
+  }
+  function assertWorkbench(v){if(!v.analysis||v.dataCenterVisible||!v.title.visible||v.title.label!=='数据列表')throw Error('Workbench title/visibility not stable: '+JSON.stringify(v));return v;}
+  if(stage==='workbench-after-capture')return assertWorkbench(workbenchState());
   await until(()=>document.querySelector('#projectTabs .project-tab.selected')&&read(el('close')).visible,'project and custom controls');
   // Startup intentionally paints before deferred bundled workspaces finish.
   // Measure both hosts after the same activation milestone, not at first paint.
@@ -142,7 +148,8 @@
   await document.fonts.ready;
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   const chartWitness=stage==='data-center'?await checkChartStable():null;
-  return {stage,chartWitness,viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,lang:document.documentElement.lang,
+  const workbenchWitness=stage==='workbench'?assertWorkbench(workbenchState()):null;
+  return {stage,chartWitness,workbenchWitness,viewport:[innerWidth,innerHeight],dpr:devicePixelRatio,lang:document.documentElement.lang,
     updater,darkSystem:matchMedia('(prefers-color-scheme: dark)').matches,
     controls:Object.fromEntries(Object.entries(selectors).map(([name,sel])=>[name,read(document.querySelector(sel))]))};
 })
