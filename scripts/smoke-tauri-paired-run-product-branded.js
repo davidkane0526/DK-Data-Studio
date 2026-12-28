@@ -44,6 +44,8 @@
       }
       const before=await list();
       assert(before.pages.filter(p=>p.routineId===first.routineId).length===2&&Number(before.routines.find(r=>r.id===first.routineId)?.loops)===2,'exact saved two-stage recipe');
+      const persisted=window.DKDSPlugins.project.serialize({}, {onlyPlugin:'com.dkts.keithley-4200'})['com.dkts.keithley-4200']?.settings;
+      assert(persisted?.activeRoutineId===first.routineId&&persisted.pages.filter(x=>x.routineId===first.routineId).length===2,'actual selected saved native recipe');
       priorOwner=owner();
       for(const [i,id] of previousIds.entries()){
         await kernel('data.artifacts.upsert',{artifact:window.DKDSData.createSeries({id,name:'Original fixture '+i,x:[0,1],y:[41+i,42+i]})});
@@ -67,6 +69,10 @@
       address.value=host;dialogAction('connect').click();
       await until('actual native inventory',async()=>{const row=await ask('hardware_capabilities');return row.available&&row.inventoryChecked&&row.modules.filter(x=>x.family==='SMU'&&x.identityVerified).length>=2});
       const id=await ask('status');assert(id.connection==='connected'&&id.serial==='1498377'&&id.shutdownUnknown===false,'actual fixture device identity');
+      for(const row of [first,second]){
+        const preview=(await ask('page_get',{pageId:row.pageId})).preview;
+        assert(preview.ready===true&&preview.canExecute===true&&preview.points===2,'actual saved stage local compiled preflight');
+      }
       const sc=await queryDevice('identityStats');assert(sc.queries>=1&&sc.inventories>=1&&sc.rejected===0&&sc.starts===0,'read-only inventory before local consent');
       stage='actual-local-standing';
       const scan=await until('ports control',()=>{const b=document.querySelector('#dkts-workspace-scan');return b&&!b.disabled&&b});
@@ -78,6 +84,9 @@
       // Actual approved product host should now expose native scope once the
       // signed original owner on the selected real workspace has registered.
       await until('real signed selected-routine provider',async()=>{const row=await cmd({action:'mcp_status'});return row.runControlProduct&&row.runControlProviderAvailable&&!row.serving&&!row.client});
+      stage='actual-signed-private-mount';
+      assert(window.__DKDSPairedRoutineMountEnabled===true&&window.__DKDSPairedBrandProofDiagnostic===true&&typeof window.__DKDSPairedRoutineScopeAccept==='function','actual native private host mounted');
+      await until('actual signed private SDK subscription',()=>{const row=window.__DKDSPairedBrandBindingWitness?.();return row?.subscribed===1&&row?.matching===1});
     }
     stage='actual-paired-settings';
     const initial=await until('fresh paired state',async()=>{try{return await cmd({action:'status'})}catch(e){if(String(e?.message||e)!=='正在处理配对设置。')throw e}});

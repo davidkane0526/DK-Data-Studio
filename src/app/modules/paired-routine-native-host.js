@@ -25,6 +25,15 @@ function create(win){
  // establish native ownership, grant a scope, or launch an authorized run.
  if(Object.hasOwn(win,acceptKey))return null;
  const subscribers=new Map();
+ // Diagnostic of the real private registered host, compiled into this
+ // isolated hosted proof only. No session, digest, project, grant or packet.
+ // Native never uses it as authorization; only the fixture reads it.
+ if(win.__DKDSPairedBrandProofDiagnostic===true){
+  Object.defineProperty(win,'__DKDSPairedBrandBindingWitness',{value:()=>Object.freeze({
+   subscribed:subscribers.size,
+   matching:[...subscribers.values()].filter(row=>row.request.version==='0.8.9000').length
+  })});
+ }
  const accept=payload=>{
   if(!localMain()||!exact(payload,['kind','identity','session'])||!['open','closed'].includes(payload.kind)||!token(payload.session))return false;
   const i=payload.identity;

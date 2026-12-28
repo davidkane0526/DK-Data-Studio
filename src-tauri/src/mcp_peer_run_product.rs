@@ -36,6 +36,13 @@ impl MountIdentity{
 }
 fn valid_digest(v:&str)->bool{v.len()==64&&v.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))&&v.bytes().any(|b|b!=b'0')}
 fn hex(v:&[u8])->String{v.iter().map(|b|format!("{b:02x}")).collect()}
+fn proof_trace(stage:&str){
+    #[cfg(feature="paired-run-product-branded-proof")]
+    if crate::lan_project_native::paired_run_branded_fixture_selected(){println!("BRANDED_PRODUCT_TRACE init-{stage}");}
+    #[cfg(not(feature="paired-run-product-branded-proof"))]
+    let _=stage;
+}
+
 pub(crate) fn supported()->bool{
     crate::lan_project_native::production_selected()&&!crate::lan_project_native::paired_run_fixture_selected()
 }
@@ -174,30 +181,40 @@ impl ProductRunSource{
             let seen={
                 let mut s=self.state.lock().await;
                 let slot=s.waiting.get_mut(&ticket.ticket).ok_or_else(reject)?;
-                if let Some((ok,value))=slot.value.take(){s.waiting.remove(&ticket.ticket);return if ok{Ok(value)}else{fail()}}
+                if let Some((ok,value))=slot.value.take(){s.waiting.remove(&ticket.ticket);if opening{proof_trace(if ok{"open-completion-ok"}else{"open-completion-refused"});}return if ok{Ok(value)}else{fail()}}
                 s.open_seen
             };
             // Bound a missing WebView handshake or an individual RPC, never
             // a local explicit consent dialog/physical test duration.
-            if (!opening||!seen)&&Instant::now()>=until{return Err(io::Error::new(io::ErrorKind::TimedOut,"Paired mailbox unavailable").into())}
-            if opening&&!self.current().await{return fail()}
+            if (!opening||!seen)&&Instant::now()>=until{if opening{proof_trace("pending-open-timeout-no-mailbox");}return Err(io::Error::new(io::ErrorKind::TimedOut,"Paired mailbox unavailable").into())}
+            if opening&&!self.current().await{proof_trace("pending-open-owner-or-lease-changed");return fail()}
             tokio::select!{_=notice=>{},_=tokio::time::sleep(Duration::from_millis(50))=>{}};
         }
     }
     pub(crate) async fn initialize(&self,live:Live)->Result<()>{
-        if !live()||!self.current().await{return fail()}
+        proof_trace("entered");
+        if !live(){proof_trace("purpose-lease-refused");return fail()}
+        proof_trace("purpose-lease-current");
+        if !self.current().await{proof_trace("native-owner-recheck-refused");return fail()}
+        proof_trace("native-owner-rechecked");
         let (ticket,session)={
             let mut s=self.state.lock().await;
-            if s.live.is_some(){return fail()}s.live=Some(live);
-            let(packet,_)=s.actor.action("controllerOpen",&json!({}))?;
-            (Self::queue(&mut s,packet,true)?.ok_or_else(reject)?,actor::th(s.actor.session()))
+            if s.live.is_some(){proof_trace("old-live-refused");return fail()}s.live=Some(live);
+            let(packet,_)=s.actor.action("controllerOpen",&json!({})).map_err(|e|{proof_trace("actor-open-refused");e})?;
+            proof_trace("actor-open-created");
+            let ticket=Self::queue(&mut s,packet,true).map_err(|e|{proof_trace("mailbox-queue-refused");e})?.ok_or_else(reject)?;
+            proof_trace("mailbox-open-queued");
+            (ticket,actor::th(s.actor.session()))
         };
-        self.app.state::<ProductRunHost>().install(self.clone())?;
-        self.signal("open",&session)?;
+        self.app.state::<ProductRunHost>().install(self.clone()).map_err(|e|{proof_trace("native-host-slot-refused");e})?;
+        proof_trace("native-host-slot-installed");
+        self.signal("open",&session).map_err(|e|{proof_trace("native-signal-refused");e})?;
+        proof_trace("native-signal-issued");
         let value=self.wait(ticket,true).await?;
         let selected:codec::SelectedRoutine=serde_json::from_value(value)?;
         let s=self.state.lock().await;
-        if !selected.checked()||s.selected.as_ref()!=Some(&selected)||s.lease_token.is_none(){return fail()}Ok(())
+        if !selected.checked()||s.selected.as_ref()!=Some(&selected)||s.lease_token.is_none(){proof_trace("selected-receipt-mismatch");return fail()}
+        proof_trace("selected-receipt-attested");Ok(())
     }
     async fn run_controller(&self,action:&str,payload:Value)->Result<Value>{
         if !self.current().await{return fail()}
@@ -244,13 +261,14 @@ impl ProductRunSource{
         if !self.document_current(){return fail()}
         let mut s=self.state.lock().await;
         if let Some(packet)=s.queue.pop_front(){
-            if packet["kind"]=="open"{s.open_seen=true;self.notify.notify_waiters();}
+            if packet["kind"]=="open"{proof_trace("actual-renderer-mailbox-open-read");s.open_seen=true;self.notify.notify_waiters();}
             return Ok(json!({"session":actor::th(s.actor.session()),"packet":packet}))
         }
         Ok(Value::Null)
     }
     async fn renderer_action(&self,action:&str,payload:Value)->Result<Value>{
         if !self.document_current(){return fail()}
+        if action=="complete"{proof_trace(if payload["ok"]==true{"renderer-complete-reported-ok"}else{"renderer-complete-reported-refused"});}
         // Approval is a native foreground modal for the exact local prepared
         // routine and already paired peer. No listener exists until it succeeds.
         let mut consent=true;
