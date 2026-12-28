@@ -20,7 +20,7 @@ test('Data Center detached catalogue descriptors preserve classification and rea
 test('Built-in Data Center exact manifest and dedicated runtime register catalogue before feature with same version',()=>{
  const manifest=JSON.parse(read('src/plugins/data-center/plugin.json'));let runtime;
  vm.runInNewContext(read('src/plugins/data-center/plugin.js'),{DKDSPlugins:{define(m){runtime=plain(m);}}});
- assert.deepEqual(runtime,manifest);assert.equal(manifest.version,'1.15.41');
+ assert.deepEqual(runtime,manifest);assert.equal(manifest.version,'1.15.42');
  for(const scripts of [manifest.scripts,manifest.window.scripts])assert(scripts.indexOf('artifact-catalog.js')>scripts.indexOf('artifact-selection.js')&&scripts.indexOf('artifact-catalog.js')<scripts.indexOf('feature-runtime.js'));
  assert(Buffer.byteLength(read('src/plugins/data-center/feature-runtime.js'))<=48*1024);
 });

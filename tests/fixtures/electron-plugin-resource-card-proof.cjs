@@ -15,19 +15,21 @@ const profile=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'plugin-resource-
 app.setPath('userData',profile);
 function setup(host){
  const first='com.dkts.keithley-4200',second='example.host.resource',third='example.no.resource';
- const rows=[{pluginId:first,state:'installed',detail:'PRIVATE_RAW_DETAIL'},{pluginId:first,state:'installed'},{pluginId:second,state:'waiting-idle',detail:'PRIVATE_RAW_DETAIL'},{pluginId:third,state:'constructor'},{pluginId:'unknown.owner',state:'failed'},{pluginId:first+'x',state:'failed'},null,{pluginId:first,state:'not-installed'}];
+ let rows=[{pluginId:first,state:'installed',detail:'PRIVATE_RAW_DETAIL'},{pluginId:first,state:'installed'},{pluginId:second,state:'waiting-idle',detail:'PRIVATE_RAW_DETAIL'},{pluginId:third,state:'constructor'},{pluginId:'unknown.owner',state:'failed'},{pluginId:first+'x',state:'failed'},null,{pluginId:first,state:'not-installed'}];
  const plugins=[{id:first,name:'Instrument fixture'},{id:second,name:'Other fixture'},{id:third,name:'Unrelated fixture'}].map(row=>({...row,pluginType:'extension',source:'external',version:'0.8.274',enabled:true,active:true,capabilities:[]}));
  const body=document.querySelector('#pluginManagerPage');
- let requests=0,deferred=false,pending=[];
+ let requests=0,retries=0,deferred=false,pending=[];
+ const setResource=state=>{rows=[{pluginId:first,state,detail:'PRIVATE_RAW_DETAIL'},{pluginId:second,state:'waiting-idle'}];};
+ const retry=id=>{if(id!==first)throw Error('Wrong resource owner');retries++;setResource('retrying');return true;};
  const read=()=>{requests++;return deferred?new Promise(r=>pending.push(r)):Promise.resolve(rows)};
  window.DKDSPlugins={manager:{list:()=>plugins},external:{available:()=>true,errors:()=>[{file:'ORIGINAL_PACKAGE_WARNING',error:'unchanged'}]}};
- if(host==='electron')window.electronAPI={pluginResourceStatus:read};
- else window.DKDSTauriPluginStageHost={resourceStatus:read};
+ if(host==='electron')window.electronAPI={pluginResourceStatus:read,pluginResourceRetry:retry};
+ else window.DKDSTauriPluginStageHost={resourceStatus:read,resourceRetry:retry};
  const card=id=>document.querySelector('.plugin-manager-card[data-plugin-id="'+id+'"]');
  const badges=id=>Array.from(card(id)?.querySelectorAll('.plugin-resource-status')||[]).map(e=>({label:e.textContent,state:e.dataset.status,identity:e.dataset.dkdsComponentIdentity}));
  const search=val=>{const box=document.querySelector('#pluginManagerSearch');box.value=val;box.dispatchEvent(new Event('input',{bubbles:true}));};
  window.proof={
-  first,second,third,pending,badges,search,requestCount:()=>requests,defer:value=>deferred=value,
+  first,second,third,pending,badges,search,requestCount:()=>requests,retryCount:()=>retries,setResource,card,defer:value=>deferred=value,
   body,globalNote:()=>document.querySelector('#pluginManagerNote').textContent,
   total:()=>document.querySelectorAll('.plugin-resource-status').length,
   begin(){body.classList.remove('hidden');window.DKDSPluginManagerUI.configure({});},
@@ -69,6 +71,41 @@ async function main(){
    })()`,true);
    assert.equal(out.host,host);assert.equal(out.first.length,1);assert.equal(out.other.length,1);assert.equal(out.unrelated.length,0);assert.equal(out.hidden,true);assert.equal(out.stale,true);
    console.log('PLUGIN RESOURCE CARD PROOF '+JSON.stringify(out));
+   // The real resource button requires a browser-trusted event. Use CDP input,
+   // not element.click(); both branches expose only a synthetic native bridge.
+   const retryPoint=await win.webContents.executeJavaScript(`(async()=>{
+    const p=window.proof,sleep=ms=>new Promise(r=>setTimeout(r,ms));
+    const wait=async f=>{for(let i=0;i<200;i++){if(f())return;await sleep(20)}throw Error('resource status did not update')};
+    p.setResource('failed');p.refresh();await wait(()=>p.badges(p.first)[0]?.label==='资源安装失败');
+    const card=p.card(p.first),button=card.querySelector('.plugin-resource-retry-btn');
+    if(!button||button.disabled||button.dataset.dkdsComponentIdentity!=='toolbarAction')throw Error('missing resource action');
+    window.retryOriginalCard=card;card.querySelector('.plugin-details-btn').click();
+    button.click();if(p.retryCount()!==0)throw Error('untrusted click must not retry');
+    button.scrollIntoView({block:'center',inline:'center'});const r=button.getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2};
+   })()`,true);
+   win.webContents.debugger.attach('1.3');
+   try{
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mousePressed',...retryPoint,button:'left',buttons:1,clickCount:1});
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseReleased',...retryPoint,button:'left',buttons:0,clickCount:1});
+   }finally{win.webContents.debugger.detach();}
+   const recovery=await win.webContents.executeJavaScript(`(async()=>{
+    const p=window.proof,sleep=ms=>new Promise(r=>setTimeout(r,ms));
+    const wait=async f=>{for(let i=0;i<200;i++){if(f())return;await sleep(20)}throw Error('resource retry did not update')};
+    await wait(()=>p.retryCount()===1&&p.badges(p.first)[0]?.label==='资源重试中');
+    if(document.querySelector('.plugin-resource-retry-btn'))throw Error('retry while busy visible');
+    p.setResource('installed');await wait(()=>p.badges(p.first)[0]?.label==='资源已就绪');
+    if(p.card(p.first)!==window.retryOriginalCard||p.card(p.first).querySelector('.plugin-card-details').classList.contains('hidden'))throw Error('resource update rebuilt the card');
+    if(document.body.textContent.includes('PRIVATE_RAW_DETAIL')||document.querySelector('.plugin-resource-retry-btn'))throw Error('resource details leaked or unnecessary action remains');
+    const terminalRequests=p.requestCount();await sleep(2250);
+    if(p.requestCount()!==terminalRequests)throw Error('settled or waiting state polled rapidly');
+    p.body.classList.add('hidden');const requests=p.requestCount();await sleep(2250);
+    if(p.requestCount()!==requests)throw Error('hidden page polled resource status');
+    return {trustedClicks:p.retryCount(),hiddenReads:0,cardRetained:true};
+   })()`,true);
+   assert.deepEqual(recovery,{trustedClicks:1,hiddenReads:0,cardRetained:true});
+   console.log('PLUGIN RESOURCE RETRY PROOF '+JSON.stringify({host,...recovery}));
+
   }
  }finally{win.destroy();}
 }

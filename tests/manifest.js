@@ -1,5 +1,6 @@
 module.exports = {
   "test": [
+    { "file": "tests/tauri-plugin-stage-host.test.cjs", "args": [] },
     { "file": "tests/tauri-external-dkts-startup.test.cjs", "args": [] },
     { "file": "tests/tauri-startup-deadline.test.cjs", "args": [] },
     { "file": "tests/tauri-runtime-memory.test.cjs", "args": [] },
@@ -2393,6 +2394,7 @@ module.exports = {
     }
   ],
   "check": [
+    { "file": "tests/tauri-plugin-stage-host.test.cjs", "args": [] },
     { "file": "tests/plugin-hot-update-transaction.test.js", "args": [] },
     { "file": "tests/dedicated-hot-update-contract.test.js", "args": [] },
     { "file": "tests/hot-update-owner.test.js", "args": [] },

@@ -783,7 +783,7 @@ fn main() {
             plugin_authoring_ipc::plugin_authoring_build, plugin_authoring_ipc::plugin_authoring_export, plugin_authoring_ipc::plugin_authoring_install,
             window_catalog::activity_window_catalog, top_fixture_report, main_hot_fixture::main_hot_fixture_rpc, main_hot_product_fixture::main_hot_product_rpc, plugin_stage_ipc::plugin_zip_stage,
             official_dkts_plugin::official_dkts_plugin, official_main_hot_rpc,
-            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_hot_ipc::plugin_hot_scope, plugin_hot_ipc::plugin_hot_begin, plugin_hot_ipc::plugin_hot_finish, plugin_resource::plugin_resource_status, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
+            plugin_stage_ipc::plugin_zip_install, plugin_stage_ipc::plugin_zip_list, plugin_hot_ipc::plugin_hot_scope, plugin_hot_ipc::plugin_hot_begin, plugin_hot_ipc::plugin_hot_finish, plugin_resource::plugin_resource_status, plugin_resource::plugin_resource_retry, plugin_stage_ipc::plugin_zip_uninstall, plugin_stage_ipc::plugin_zip_open_folder, plugin_export::plugin_zip_export, algorithm_catalog::plugin_algorithm_manifest_catalog,
             activity_windows::activity_window_open, activity_windows::activity_window_bootstrap,
             activity_windows::activity_hot_main_scope, activity_windows::activity_hot_current, activity_windows::activity_hot_request,
             activity_windows::activity_hot_result, activity_windows::activity_hot_take, activity_windows::activity_hot_reply,

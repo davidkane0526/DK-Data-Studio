@@ -172,3 +172,20 @@ test('product Pulse manager action stays dormant without compiled trust and stag
   assert.deepEqual(seen,[[id,v,digest]]);
   assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1)[1])),{request:{operation:'install',version:v,sha256:digest}});
 });
+
+test('resource retry is absent without one exact trusted owning-card click and local activation',async()=>{
+  const id='com.dkts.keithley-4200',calls=[];let capture;
+  const document={addEventListener:(type,fn,capturePhase)=>{assert.equal(type,'click');assert.equal(capturePhase,true);capture=fn;}};
+  const navigator={userActivation:{isActive:true}},window={document,navigator,DKDSTauriProjectHost:{},DKDS_BUILTIN_PLUGINS:[],
+    __TAURI__:{core:{invoke:(...args)=>{calls.push(args);return Promise.resolve(true);}}}};
+  vm.runInNewContext(source,{window});
+  const host=window.DKDSTauriPluginStageHost;
+  const card={dataset:{pluginId:id}},button={disabled:false,closest:()=>card},target={closest:()=>button};
+  assert.equal(await host.resourceRetry(id),false);
+  capture({isTrusted:false,target});assert.equal(await host.resourceRetry(id),false);
+  capture({isTrusted:true,target});assert.equal(await host.resourceRetry('other'),false);assert.equal(await host.resourceRetry(id),false);
+  capture({isTrusted:true,target});navigator.userActivation.isActive=false;assert.equal(await host.resourceRetry(id),false);
+  navigator.userActivation.isActive=true;capture({isTrusted:true,target});assert.equal(await host.resourceRetry(id),true);assert.equal(await host.resourceRetry(id),false);
+  assert.equal(calls.length,1);assert.equal(calls[0][0],'plugin_resource_retry');assert.equal(calls[0][1].pluginId,id);
+  assert.equal(await fixture(true,null).host.resourceRetry(id),false);
+});

@@ -1,3 +1,9 @@
+# Tauri Preview 0.1.62
+
+- Retry failed paired plugin resource installation from the owning card. A genuine local click initiates exactly one fresh verified job and the card updates without reopening the manager.
+- Retain verified online fallback bytes only for the running session and reclaim private staging after settling, preserving existing measurement data and vendor backups. A changed staging identity or failed cleanup is retained rather than swept.
+- Align the historical Data Center catalogue version assertion with the already shipped, unchanged 1.15.42 manifest.
+
 # Unreleased
 
 - Remove explanatory text the layout already conveys and standing "Tauri preview" notices. Keep units, errors, blocked reasons and safety notes.

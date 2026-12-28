@@ -2,6 +2,20 @@
   'use strict';
   const win=window,invoke=win.__TAURI__?.core?.invoke;
   if(!win.DKDSTauriProjectHost||typeof invoke!=='function')return;
+  let retryClick=null;
+  win.document?.addEventListener?.('click',event=>{
+    retryClick=null;
+    if(!event.isTrusted)return;
+    const button=event.target?.closest?.('.plugin-resource-retry-btn');
+    const card=button?.closest?.('.plugin-manager-card[data-plugin-id]');
+    if(card&&button&&!button.disabled&&card.dataset.pluginId)retryClick={pluginId:card.dataset.pluginId,expires:Date.now()+1000};
+  },true);
+  const resourceRetry=pluginId=>{
+    const click=retryClick;retryClick=null;
+    return click&&click.pluginId===pluginId&&Date.now()<=click.expires&&win.navigator?.userActivation?.isActive===true
+      ?invoke('plugin_resource_retry',{pluginId}):Promise.resolve(false);
+  };
+
   const basePattern=/^http:\/\/dkds-plugin\.localhost\/[a-f0-9]{48}\/$/;
   const segment=/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
   const dkts='com.dkts.keithley-4200',pulse=win.DKDSNativeProductPolicy?.signedBundledTool?.pluginId||null,officialPackages=new WeakSet(),pulsePackages=new WeakMap();
@@ -222,6 +236,6 @@
     if(result===true)hotTokens.delete(ticket);
     return result;
   }
-  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},externalDktsFor,signedExternalTrial:pkg=>externalDktsTrials.has(pkg),settleExternalDkts,get signedPulse(){return pulse&&win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===pulse)?signedPulse:null;},signedPulsePackageDigest:pkg=>pulsePackages.get(pkg)||null,resourceStatus:()=>invoke('plugin_resource_status'),hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
+  const bridge=Object.freeze({get officialDkts(){return supportsDkts()?officialDkts:null;},externalDktsFor,signedExternalTrial:pkg=>externalDktsTrials.has(pkg),settleExternalDkts,get signedPulse(){return pulse&&win.DKDS_BUILTIN_PLUGINS?.some(row=>(row?.id||row?.manifest?.id)===pulse)?signedPulse:null;},signedPulsePackageDigest:pkg=>pulsePackages.get(pkg)||null,resourceStatus:()=>invoke('plugin_resource_status'),resourceRetry,hotBegin,hotFinish,choose,finishInstall,finishAuthoringInstall,uninstall,openFolder,exportZip,algorithmCatalog,preflight,loadScript,list:listExternal});
   Object.defineProperty(win,'DKDSTauriPluginStageHost',{value:bridge});
 })();
