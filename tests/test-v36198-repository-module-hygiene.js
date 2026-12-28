@@ -87,3 +87,5 @@ assert(audit.includes('Resonance feature context'),'Code-quality audit must docu
 assert(audit.includes('Dev Repo')&&audit.includes('Source Release'),'Repository audit must document the two handoff package forms.');
 
 console.log(`v3.62 repository/module hygiene PASS: desktop entry=${bytes('desktop/main.js')} B, TER feature=${bytes('src/plugins/ter-analysis/feature-runtime.js')} B, large exceptions=0, App/Kernel SCC=0.`);
+
+require('../scripts/check-shared-ui-contracts').verifyManifest();

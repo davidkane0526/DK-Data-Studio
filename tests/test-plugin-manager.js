@@ -43,13 +43,17 @@ const managerUi = fs.readFileSync(path.join(__dirname,'..','src','core','plugins
 assert(managerUi.includes("PLUGIN_TYPE_ORDER=['foundation','data','algorithm','workbench','task','tool','theme','extension','developer']"),'Plugin Manager must render explicit capability/domain sections instead of only builtin/user source groups.');
 assert(!managerUi.includes("label:'系统插件'")&&!managerUi.includes("label:'用户插件'"),'Plugin Manager must not use source-only sections as its primary information architecture.');
 assert(managerUi.includes('const groupId=pluginTypeMeta(plugin).id')&&!managerUi.includes("plugin.source==='builtin'?'system':'user'"),'Plugin cards must mount into the explicit pluginType section rather than the legacy source group.');
-assert(managerUi.includes('renderResourceStatus(resourceOwners,resourceGeneration)'),'The plugin manager must supply owning cards and the current generation to native resource rendering.');
+assert(managerUi.includes('resourceCards?.renderResourceStatus(resourceOwners,resourceGeneration)'),'The plugin manager must supply owning cards and the current generation to native resource rendering.');
 // Exercise the actual manager's resource selection/deduplication and polling
 // function against synthetic native status only; card painting is a recording
 // seam, while the existing hosted browser fixture covers the DOM itself.
 async function verifyResourceManager(){
-  const start=managerUi.indexOf('  const resourceLabels=Object.freeze(');
-  const end=managerUi.indexOf('  function renderList(',start);
+  const resourceSource=fs.readFileSync(path.join(__dirname,'../src/core/plugins/manager-resource-cards.js'),'utf8');
+  const html=fs.readFileSync(path.join(__dirname,'../src/index.html'),'utf8');
+  const moduleIndex=html.indexOf('core/plugins/manager-resource-cards.js');
+  assert(moduleIndex>=0&&moduleIndex<html.indexOf('core/plugins/manager-ui.js'),'Resource module must load before the actual manager.');
+  const start=resourceSource.indexOf('  const resourceLabels=Object.freeze(');
+  const end=resourceSource.indexOf('  function begin(',start);
   assert(start>=0&&end>start,'Shared resource status runtime must be present.');
   let visible=true,reads=0,rows=[],deferred=false,waiters=[],timers=[];
   const state={resourceGeneration:1,resourceTimer:null,resourceRefresh:null,resourceRetrying:new Set(),resourceRetryCompleted:new Set(),busy:new Set()};
@@ -59,7 +63,7 @@ async function verifyResourceManager(){
     setTimeout:(callback,delay)=>{timers.push({callback,delay});return timers.length;},clearTimeout:()=>{},
     bridge:{read:()=>{reads++;return deferred?new Promise(resolve=>waiters.push(resolve)):Promise.resolve(rows);},retry:null},
     record:(card,id,states)=>seen.push({correct:cards.get(id)===card,id,states:Array.from(states)})};
-  vm.runInNewContext(managerUi.slice(start,end)+`
+  vm.runInNewContext(resourceSource.slice(start,end)+`
 resourceBridge=()=>bridge;
 paintResourceCard=(card,id,statuses)=>record(card,id,statuses);
 globalThis.windowResource=renderResourceStatus;`,ctx);

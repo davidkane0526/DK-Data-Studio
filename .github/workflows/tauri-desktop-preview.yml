@@ -79,6 +79,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
           node tests/test-startup-visual-perf.js
           if ($LASTEXITCODE -ne 0) { throw 'Previous native build/test command failed.' }
+      # A signed push runs this once in the credentials-free prerequisite
+      # of its signed workflow; ordinary development pushes still run it here.
+      - name: Shared framework and real renderer resource card gates
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[tauri-preview-publish]')
+        shell: pwsh
+        run: |
+          node scripts/check-shared-ui-contracts.js
+          if ($LASTEXITCODE -ne 0) { throw 'Shared UI contract failed.' }
       - name: Test and compile the production Rust host
         run: |
           rustup toolchain install stable --profile minimal

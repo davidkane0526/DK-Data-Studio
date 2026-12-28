@@ -1,3 +1,8 @@
+# Tauri Preview 0.1.63
+
+- Permit an explicitly requested signed connectivity/plugin update to complete live when all actual paired native operations and listeners are idle. Retain the existing deferral for active operations, unsettled native ownership and unknown resource scope; never close a live peer merely to install an update.
+- Use the same module boundary, semantic theme ownership, rendered resource-card and Unit contract gates as the Electron host before release. Keep the plugin card recovery module separate from the manager coordinator.
+
 # Tauri Preview 0.1.62
 
 - Retry failed paired plugin resource installation from the owning card. A genuine local click initiates exactly one fresh verified job and the card updates without reopening the manager.

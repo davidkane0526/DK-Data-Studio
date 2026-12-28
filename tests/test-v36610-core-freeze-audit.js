@@ -5,6 +5,12 @@ const read=rel=>fs.readFileSync(path.join(root,rel),'utf8');
 const json=rel=>JSON.parse(read(rel));
 const pkg=json('package.json');
 const connectivity=read('src/plugins/connectivity-center/plugin.js');
+const smb=read('src/plugins/connectivity-center/smb-panel.js');
+const connectivityManifest=JSON.parse(read('src/plugins/connectivity-center/plugin.json'));
+assert(connectivityManifest.scripts.includes('smb-panel.js')&&connectivityManifest.scripts.indexOf('smb-panel.js')<connectivityManifest.scripts.indexOf('plugin.js')&&
+  connectivity.includes("ctx.modules.require('smbPanel').mount(")&&smb.includes("DKDSPluginModules.define('builtin.connectivity-center','smbPanel'"),
+  'Connectivity must mount the declared SMB panel module before its workbench entry.');
+
 const connectivityPresentation=read('src/styles/presentation/connectivity.css');
 const coreModuleBudget=48*1024;
 
@@ -13,7 +19,7 @@ for(const token of ['.dksmb-window{','.dksmb-nav{','.dksmb-browser{','.dksmb-too
   assert(!connectivityPresentation.includes(token),`Core presentation must not know SMB domain selector ${token}`);
 }
 for(const token of ['dksmb-window dkds-dialog-shell dkds-material-role-elevated','dksmb-nav dkds-material-role-sidebar','dksmb-browser dkds-material-role-surface','dksmb-toolbar dkds-material-role-chrome','dksmb-connection dkds-material-role-sidebar','dksmb-foot dkds-material-role-chrome']){
-  assert(connectivity.includes(token),`SMB must describe its visual identity through generic Core semantic roles: ${token}`);
+  assert(smb.includes(token),`SMB must describe its visual identity through generic Core semantic roles: ${token}`);
 }
 
 const auditedModules=[

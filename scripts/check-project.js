@@ -36,6 +36,7 @@ function main() {
 
 const required = [
   'src/generated/runtime/plugin-kernel.js',
+  'src/core/plugins/manager-resource-cards.js',
   'src/core/plugins/manager-ui.js',
   'src/core/host/platform.js',
   'src/core/data/edit-memory.js',

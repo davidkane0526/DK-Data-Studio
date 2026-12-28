@@ -9,7 +9,42 @@ concurrency:
   group: dkds-tauri-preview-release
   cancel-in-progress: false
 jobs:
+  shared-ui-health:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-publish]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Shared framework and real renderer resource card gates
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Shared UI dependencies failed.' }
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Shared UI renderer staging failed.' }
+          node scripts/check-shared-ui-contracts.js
+          if ($LASTEXITCODE -ne 0) { throw 'Shared UI contract failed.' }
+      # Exact native active/closing/unknown inventory witness, without keys or
+      # external instruments. The release package cannot start if this fails.
+      - name: Verify paired native idle witness and active admission
+        env:
+          DKDS_TAURI_TOP_PREVIEW: '1'
+        shell: pwsh
+        run: |
+          node scripts/prepare-tauri-desktop.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Paired witness staging failed.' }
+          $flags='paired-peer,official-hot-main,native-project-sharing,top-ci'
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags mcp_peer_challenge -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Native paired resource witness failed.' }
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags connectivity_hot_idle -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Connectivity idle/active admission failed.' }
   package:
+    needs: shared-ui-health
     if: github.repository == 'davidkane0526/DK-Data-Studio' && contains(github.event.head_commit.message, '[tauri-preview-publish]')
     environment: dkds-tauri-preview-release
     runs-on: windows-latest

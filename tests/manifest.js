@@ -1422,6 +1422,8 @@ module.exports = {
       "file": "tests/test-top-startup-profile-v3521.js",
       "args": []
     },
+    { "file": "tools/quality/architecture-hygiene.js", "args": [] },
+    { "file": "tests/test-plugin-resource-card-ui.js", "args": [] },
     {
       "file": "tests/test-plugin-manager.js",
       "args": []
@@ -3969,6 +3971,8 @@ module.exports = {
       "file": "tests/test-state-store.js",
       "args": []
     },
+    { "file": "tools/quality/architecture-hygiene.js", "args": [] },
+    { "file": "tests/test-plugin-resource-card-ui.js", "args": [] },
     {
       "file": "tests/test-plugin-manager.js",
       "args": []

@@ -284,6 +284,10 @@ impl BoundProject {
             actor_running.store(false,Ordering::Release);
             drop(listener);
             jobs.shutdown().await;
+            // Keep current/owner receipt alive through native lease cleanup.
+            #[cfg(windows)]
+            drop(_native);
+            drop(live);
         });
         Ok(ProjectEndpoint{addr,running,stop,task:Some(task)})
     }
@@ -312,7 +316,9 @@ impl ProjectEndpoint {
 impl Drop for ProjectEndpoint {
     fn drop(&mut self) {
         self.stop_now();
-        if let Some(task)=self.task.take() { task.abort(); }
+        // Route is revoked synchronously; detached actor performs receipt-
+        // tracked native grant/listener/child cleanup before becoming idle.
+        self.task.take();
     }
 }
 
@@ -591,12 +597,14 @@ mod tests {
         let server=Arc::new(peer(&pair(&ka,&b,&kb),ka.clone(),b));
         let client=peer(&pair(&kb,&a,&ka),kb,a);
         let route=Arc::new(AtomicBool::new(true));let current=route.clone();
-        let bound=BoundProject::reserve(Scope::Loopback,0,server,Arc::new(move||current.load(Ordering::Acquire))).unwrap();
+        let receipt=Arc::new(());let witness=Arc::downgrade(&receipt);
+        let bound=BoundProject::reserve(Scope::Loopback,0,server,Arc::new(move||{let _activity=&receipt;current.load(Ordering::Acquire)})).unwrap();
         let addr=bound.addr;
         refused(addr).await;
         let (_retire,lease,hits,_)=lease(None);
         let endpoint=bound.activate(lease,Instant::now()+Duration::from_secs(20)).unwrap();
         assert_eq!(endpoint.addr(),addr);assert!(endpoint.running());
+        assert_eq!(witness.strong_count(),1);
         // The shipping whole-project owner actually serves paginated Index,
         // Workflows and lifetime-bound Rows, not the legacy Catalog route.
         assert!(read_one(&Scope::Loopback,addr,&client,Q_ROWS,None,||true).await.is_err());
@@ -617,6 +625,7 @@ mod tests {
             while endpoint.running(){tokio::time::sleep(Duration::from_millis(20)).await}
         }).await.unwrap();
         endpoint.stop().await;
+        assert_eq!(witness.strong_count(),0,"paired owner receipt retained after fully stopped actor");
         refused(addr).await;
         assert_eq!(hits.load(Ordering::SeqCst),4);
     }
