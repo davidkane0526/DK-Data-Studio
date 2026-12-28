@@ -29,6 +29,16 @@ function create(win){
   typeof i.version==='string'&&/^\d+\.\d+\.\d+$/.test(i.version)&&
   typeof i.digest==='string'&&/^[a-f0-9]{64}$/.test(i.digest)&&!/^0+$/.test(i.digest)&&text(i.documentToken)&&text(i.ownerToken);
  const runId=v=>typeof v==='string'&&/^dkts-routine-paired-[a-f0-9]{32}$/.test(v)&&!v.endsWith('0'.repeat(32));
+ // Diagnostic of the real private registered host, compiled into this
+ // isolated hosted proof only. No session, digest, project, grant or packet.
+ // Native never uses it as authorization; only the fixture reads it.
+ if(win.__DKDSPairedBrandProofDiagnostic===true){
+  Object.defineProperty(win,'__DKDSPairedBrandBindingWitness',{value:()=>Object.freeze({
+   subscribed:subscribers.size,
+   matching:[...subscribers.values()].filter(row=>row.request.version==='0.8.9003').length,
+   recoveryMatching:[...archiveSubscribers.values()].filter(row=>row.request.version==='0.8.9003').length
+  })});
+ }
  const accept=payload=>{
   if(!localMain())return false;
   if(['verify-original-archive','cancel-original-archive'].includes(payload?.kind)){
@@ -57,6 +67,9 @@ function create(win){
  try{Object.defineProperty(win,acceptKey,{value:accept,writable:false,configurable:false,enumerable:false});}catch{return null;}
  const host=Object.freeze({
   canBind,
+  // Feature discovery only. An absent marker on an older native host is
+  // false, including when newer UI files have been hot-staged.
+  supportsSmuTimeSystem:win.__DKDSPairedRoutineSmuTimeSystemEnabled===true,
   subscribeScope(request,handler){
    if(!canBind(request)||typeof handler!=='function')throw Error('Paired scope subscription unavailable.');
    const key=Symbol('paired-routine-subscriber');

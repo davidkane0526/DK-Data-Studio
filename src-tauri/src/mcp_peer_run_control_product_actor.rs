@@ -447,17 +447,18 @@ impl ProductActor{
 mod tests{
     use super::*;
     fn native()->NativeAttestation{NativeAttestation{peer:[1;32],owner:[2;32],durable_owner:[6;32],epoch:7,revision:11}}
-    fn open()->(tempfile::TempDir,ProductActor,NativeAttestation,String,String){
+    fn open()->(tempfile::TempDir,ProductActor,NativeAttestation,String,String){open_steps(json!(["dc-system"]))}
+    fn open_steps(steps:Value)->(tempfile::TempDir,ProductActor,NativeAttestation,String,String){
         let a=native();let profile=tempfile::tempdir().unwrap();let mut f=ProductActor::new_product(a,profile.path()).unwrap();
         let sess=th(f.session());let(p,_)=f.action("controllerOpen",&json!({})).unwrap();let ticket=p["ticket"].clone();
-        let args=json!({"session":sess,"ticket":ticket,"recipe":"11".repeat(32),"binding":"22".repeat(32),"ownerHint":"33".repeat(32),"steps":["dc-system"],"loops":1});
+        let args=json!({"session":sess,"ticket":ticket,"recipe":"11".repeat(32),"binding":"22".repeat(32),"ownerHint":"33".repeat(32),"steps":steps,"loops":1});
         assert!(f.action("approve",&args).is_err(),"controller cannot bypass renderer method route");
         assert!(f.renderer_action("controllerStart",&json!({}),Some(a)).is_err());
         let auth=f.renderer_action("approve",&args,Some(a)).unwrap();
         let lease=auth["leaseToken"].as_str().unwrap().to_owned();let selection=auth["selectionToken"].as_str().unwrap().to_owned();
         assert_eq!(f.obs().unwrap().scope.owner,a.owner);assert_eq!(f.obs().unwrap().scope.peer,a.peer);
         assert_eq!(f.obs().unwrap().scope.epoch,a.epoch);assert_eq!(f.obs().unwrap().revision,a.revision);
-        let selected=json!({"selectionToken":selection,"steps":["dc-system"],"loopCount":1,"canStart":true,"blocker":"none","stopCapability":"owned-run-only"});
+        let selected=json!({"selectionToken":selection,"steps":steps,"loopCount":1,"canStart":true,"blocker":"none","stopCapability":"owned-run-only"});
         f.renderer_action("complete",&json!({"session":sess,"ticket":ticket,"ok":true,"value":selected}),Some(a)).unwrap();
         (profile,f,a,lease,selection)
     }
@@ -650,6 +651,38 @@ mod tests{
         let m=ProfileJournalManager::open_profile(profile.path()).unwrap();assert!(m.ensure_ready().is_err());let list=m.histories().unwrap();let h=m.reopen_scope(list[0].id).unwrap();
         assert_eq!(h.recovery_state(),super::super::journal::RecoveryState::CommittedUncertain);assert_eq!(h.recovery_run(),Some(reserved));assert!(!h.contains_run(reserved));
         assert_eq!(h.unbound_claim().unwrap().reserved_run,Some(reserved));assert_eq!(h.events().len(),2);
+    }
+
+    #[test]fn smu_time_system_approval_is_exact_typed_and_keeps_existing_receipt_ownership(){
+        let(_profile,mut f,a,lease,selection)=open_steps(json!(["dc-system","smu-time-system"]));
+        assert_eq!(f.selection.as_ref().unwrap().steps,vec![codec::RoutineStep::DcSystem,codec::RoutineStep::SmuTimeSystem]);
+        assert!(f.action("controllerStart",&json!({"requestId":"01".repeat(16),"selectionToken":selection,"timeProgram":{}})).is_err());
+        let(id,ticket,run)=bound(&mut f,a,&lease,&selection);let duplicate=f.action("controllerStart",&json!({"requestId":id,"selectionToken":selection})).unwrap().0;
+        assert!(duplicate["packet"].is_null());assert!(duplicate["receipt"]["runToken"].is_null());
+        assert!(f.action("controllerStop",&json!({"requestId":"02".repeat(16),"runToken":run})).is_err()); // not yet bound
+        record_bound(&mut f,a,&lease,&id,&ticket,&run).unwrap();
+        let p=json!({"runToken":run});let journal=f.br().unwrap().journal().events().to_vec();
+        assert!(f.action("controllerStop",&json!({"requestId":"02".repeat(16),"runToken":"99".repeat(16)})).is_err());
+        let wrong=receipt("running",Some(&run),Some(91),Some(90),"pending","pending",false,None);
+        assert!(f.observe_progress(&id,&run,&wrong,Some(a)).is_err());
+        let progress=receipt("running",Some(&run),Some(4),Some(90),"pending","pending",false,None);
+        f.observe_progress(&id,&run,&progress,Some(a)).unwrap();assert_eq!(f.action("controllerStatus",&p).unwrap().0,progress);
+        assert_eq!(f.br().unwrap().journal().events(),journal);
+        let terminal=receipt("terminal",Some(&run),Some(90),Some(90),"commands-sent","pending",false,Some("completed"));
+        let mut packet=json!({"session":th(f.session()),"ticket":ticket,"leaseToken":lease,"requestId":id,"receipt":terminal,"runFingerprint":"55".repeat(32),"archiveFingerprint":null});
+        f.renderer_action("record",&packet,Some(a)).unwrap();f.after_delivery().unwrap();assert!(f.br().unwrap().hot_busy());
+        let archived=receipt("terminal",Some(&run),Some(90),Some(90),"commands-sent","archived",false,Some("completed"));
+        packet["receipt"]=archived.clone();packet["archiveFingerprint"]=json!("66".repeat(32));
+        f.renderer_action("record",&packet,Some(a)).unwrap();f.after_delivery().unwrap();
+        f.renderer_action("complete",&json!({"session":th(f.session()),"ticket":ticket,"ok":true,"value":archived}),Some(a)).unwrap();f.after_delivery().unwrap();
+        let(s,exit)=f.action("controllerExit",&json!({})).unwrap();assert!(exit);assert_eq!(s["starts"],1);assert_eq!(s["archived"],1);assert_eq!(s["busy"],false);assert_eq!(s["historyVerified"],true);
+    }
+    #[test]fn smu_time_system_does_not_admit_other_time_or_untyped_parameters(){
+        let profile=tempfile::tempdir().unwrap();let a=native();let mut f=ProductActor::new_product(a,profile.path()).unwrap();
+        let(p,_)=f.action("controllerOpen",&json!({})).unwrap();let mut args=json!({"session":th(f.session()),"ticket":p["ticket"],"recipe":"11".repeat(32),"binding":"22".repeat(32),"ownerHint":"33".repeat(32),"steps":["smu-time-system"],"loops":1});
+        assert_eq!(f.approval_shape(&args).unwrap().0,vec![codec::RoutineStep::SmuTimeSystem]);
+        for bad in ["time","smu-time-point-by-point","smu-time-list","retention","stress","kult","pmu-time"]{args["steps"]=json!([bad]);assert!(f.approval_shape(&args).is_err());}
+        args["steps"]=json!(["smu-time-system"]);args["timeProgram"]=json!({});assert!(f.approval_shape(&args).is_err());assert!(!f.has_scope());
     }
 
 }

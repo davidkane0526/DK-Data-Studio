@@ -56,6 +56,8 @@ paired-run-control-candidate = ["paired-test-context-candidate"]
 paired-run-renderer-candidate = ["paired-run-control-candidate"]
 # Held production candidate, never enabled by existing release workflow.
 paired-run-product-candidate = ["paired-test-context-candidate", "official-hot-main"]
+# Never an official release: exact hosted branded UI + finite synthetic TCP fixture.
+paired-run-product-branded-proof = ["paired-run-product-candidate", "top-ci"]
 custom-protocol = ["tauri/custom-protocol"]
 experimental-top = []
 # Native owner and project-wide read-only sharing for the signed Windows host.

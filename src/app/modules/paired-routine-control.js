@@ -125,7 +125,11 @@ function bindings(native,{isMain=()=>false,appWritable=()=>false}={}){
    })();
    return drain;
   }
-  const facade=Object.freeze({async bind(createBridge){
+  const facade=Object.freeze({
+   // No new callback or authority. Only this exact private official SDK
+   // mount can discover support; native still validates actual consent.
+   supportsSmuTimeSystem:native.supportsSmuTimeSystem===true,
+   async bind(createBridge){
    if(bound||disposed||!ownerLive()||typeof createBridge!=='function')return null;
    bound=true;
    const onScope=acceptScope=event=>{

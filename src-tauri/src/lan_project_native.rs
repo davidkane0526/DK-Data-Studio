@@ -139,12 +139,40 @@ pub(crate) fn paired_run_fixture_selected()->bool{
     root.file_name().and_then(|x|x.to_str())==Some("native-zip-fixture")&&parent.parent()==Some(tmp.as_path())&&
         name.starts_with(prefix)&&name.len()==prefix.len()+32&&name[prefix.len()..].bytes().all(|x|x.is_ascii_hexdigit())
 }
+// Only the exact DKTS brand proof branch may exercise the actual product
+// owner in a top-ci build. All paths are newly created runner scratch;
+// ordinary production has no localhost-fixture option.
+pub(crate) fn paired_run_branded_fixture_selected()->bool{
+    if !cfg!(all(feature="top-ci",feature="paired-run-product-branded-proof"))||
+        std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||
+        std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||
+        std::env::var("GITHUB_REPOSITORY").as_deref()!=Ok("davidkane0526/DK-Test-Studio")||
+        std::env::var("GITHUB_REF").as_deref()!=Ok("refs/heads/proof/dkts-paired-smu-time-system-291")||
+        !matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("mcp-peer-product-branded-provider"|"mcp-peer-product-branded-receiver"|"mcp-peer-product-branded-recovery-resume"))||
+        !std::env::args_os().any(|a|a=="--paired-peer-product-proof")||
+        !std::env::args_os().any(|a|a=="--paired-run-product-branded-proof"){return false}
+    let Some(tmp)=std::env::var_os("RUNNER_TEMP").and_then(|v|std::fs::canonicalize(v).ok())else{return false};
+    let Some(root)=std::env::var_os("DKDS_TOP_QA_DIR").and_then(|v|std::fs::canonicalize(v).ok())else{return false};
+    let Some(parent)=root.parent()else{return false};
+    let Some(name)=parent.file_name().and_then(|x|x.to_str())else{return false};
+    let prefix="dkds-peer-product-";
+    root.file_name().and_then(|x|x.to_str())==Some("native-zip-fixture")&&parent.parent()==Some(tmp.as_path())&&
+        name.starts_with(prefix)&&name.len()==prefix.len()+32&&name[prefix.len()..].bytes().all(|x|x.is_ascii_hexdigit())
+}
+#[cfg(feature="paired-run-product-branded-proof")]
+pub(crate) fn paired_run_branded_fixture_root(app:&AppHandle)->Option<std::path::PathBuf>{
+    if !paired_run_branded_fixture_selected(){return None}
+    let role=std::env::var("DKDS_TOP_QA_PHASE").ok()?;
+    let expected=if role=="mcp-peer-product-branded-receiver"{"com.dk.datastudio.tauripreview"}else{"studio.dk.test.tauripreview"};
+    if app.config().identifier!=expected{return None}
+    std::fs::canonicalize(std::env::var_os("DKDS_TOP_QA_DIR")?).ok()
+}
 pub(crate) fn production_selected() -> bool {
     production_mode(
         cfg!(feature="native-project-sharing"),
         cfg!(feature="top-ci"),
         cfg!(feature="dkts-shadow-ci"),
-        presentation_fixture_selected()||full_product_hot_proof()||paired_context_fixture_selected()||paired_run_fixture_selected(),
+        presentation_fixture_selected()||full_product_hot_proof()||paired_context_fixture_selected()||paired_run_fixture_selected()||paired_run_branded_fixture_selected(),
     )
 }
 
@@ -300,7 +328,8 @@ pub(crate) fn start(app: &AppHandle) -> tauri::Result<()> {
             // normalized URL, project mount and independent approval.
             let hot=cfg!(all(target_arch="x86_64",feature="official-hot-main"))&&hot_app.config().identifier=="studio.dk.test.tauripreview";
             let paired_run=cfg!(all(target_arch="x86_64",feature="paired-run-product-candidate"))&&hot_app.config().identifier=="studio.dk.test.tauripreview"&&!paired_run_fixture_selected();
-            let js = format!("(()=>{{const base='{TARGET}',url=location.href,prefix=base+'&dkdsMainHot=';const candidate={hot}&&url.startsWith(prefix)&&/^[a-f0-9]{{48}}$/.test(url.slice(prefix.length));if(window!==window.top||(url!==base&&!candidate))return;let key='{key}';Object.defineProperty(window,'__DKDSConsumeNativeIntake',{{value:()=>{{const once=key;key=null;return once;}}}});if({paired_run})Object.defineProperty(window,'__DKDSPairedRoutineMountEnabled',{{value:true}});}})()");
+            let paired_brand_proof=paired_run&&paired_run_branded_fixture_selected();
+            let js = format!("(()=>{{const base='{TARGET}',url=location.href,prefix=base+'&dkdsMainHot=';const candidate={hot}&&url.startsWith(prefix)&&/^[a-f0-9]{{48}}$/.test(url.slice(prefix.length));if(window!==window.top||(url!==base&&!candidate))return;let key='{key}';Object.defineProperty(window,'__DKDSConsumeNativeIntake',{{value:()=>{{const once=key;key=null;return once;}}}});if({paired_run}){{Object.defineProperty(window,'__DKDSPairedRoutineMountEnabled',{{value:true}});Object.defineProperty(window,'__DKDSPairedRoutineSmuTimeSystemEnabled',{{value:true}});}}if({paired_brand_proof})Object.defineProperty(window,'__DKDSPairedBrandProofDiagnostic',{{value:true}});}})()");
             let next = core.clone();
             let boot = state.clone();
             let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |status,_| {
@@ -371,6 +400,12 @@ impl ScopeReadFailure{
         Self::Dispatch=>"无法检查当前项目".into(),
         Self::Timeout|Self::NoScope=>"当前项目未就绪".into(),
         Self::DocumentChanged=>"主窗口文档已变更".into()
+    }}
+    #[cfg(feature="paired-run-product-branded-proof")]
+    fn label(&self)->&'static str{match self{
+        Self::State(_)=>"native-state-unavailable",Self::MissingDocument=>"missing-document",
+        Self::Dispatch=>"dispatch-refused",Self::Timeout=>"timeout-no-fresh-witness",
+        Self::NoScope=>"missing-or-invalid-scope",Self::DocumentChanged=>"document-changed"
     }}
 }
 async fn read_attested_scope_tracked(
@@ -569,9 +604,21 @@ impl ReceiverScope {
     /// tracked independently across the wait.
     #[cfg(all(target_arch="x86_64",feature="paired-run-product-candidate"))]
     pub(crate) async fn current_product_tracked(&self,activity:Option<std::sync::Arc<()>>)->bool{
-        if !self.same_main(){return false}
+        if !self.same_main(){
+            #[cfg(feature="paired-run-product-branded-proof")]
+            if paired_run_branded_fixture_selected(){println!("BRANDED_ROUTE_TRACE owner-observation kind=native-main-before-not-current elapsedMs=0");}
+            return false
+        }
+        let started=Instant::now();
         let read=read_attested_scope_tracked_detail(&self.window,&self.state,scope_observation::PRODUCT_SCOPE_WAIT,activity).await;
-        read.as_ref().is_ok_and(|(doc,scope)|scope_observation::exact((&self.snapshot.0,&self.snapshot.1),(doc,scope),self.same_main()))
+        let current=read.as_ref().is_ok_and(|(doc,scope)|scope_observation::exact((&self.snapshot.0,&self.snapshot.1),(doc,scope),self.same_main()));
+        #[cfg(feature="paired-run-product-branded-proof")]
+        if paired_run_branded_fixture_selected()&&(!current||started.elapsed()>Duration::from_millis(350)){
+            let label=match &read{Ok(_)if current=>"fresh-exact",Ok(_)=>"owner-or-document-mismatch",Err(e)=>e.label()};
+            println!("BRANDED_ROUTE_TRACE owner-observation kind={label} elapsedMs={}",started.elapsed().as_millis());
+        }
+        #[cfg(not(feature="paired-run-product-branded-proof"))]let _=started;
+        current
     }
     pub(crate) async fn current_tracked(&self,activity:Option<std::sync::Arc<()>>) -> bool {
         self.same_main()

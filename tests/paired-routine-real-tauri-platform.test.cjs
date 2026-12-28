@@ -5,7 +5,7 @@ const source=rel=>fs.readFileSync(path.join(root,rel),'utf8');
 const nativeHost=require('../src/app/modules/paired-routine-native-host');
 const paired=require('../src/app/modules/paired-routine-control');
 
-function livePlatform({tauri=true,label='main',href='http://tauri.localhost/src/index.html?dkdsNativeOwner=1',feature=true}={}){
+function livePlatform({tauri=true,label='main',href='http://tauri.localhost/src/index.html?dkdsNativeOwner=1',feature=true,timeSystem=false}={}){
   // Execute the actual packaged compatibility web bridge and platform
   // classifier in their real loading order. The known Tauri native host
   // marker predates the compatibility shim. No fake authorization or IPC.
@@ -16,7 +16,8 @@ function livePlatform({tauri=true,label='main',href='http://tauri.localhost/src/
   const window={location,document,innerWidth:900,innerHeight:700,addEventListener(){},dispatchEvent(){},
     matchMedia:()=>({matches:false}),DKDSStyleGate:{set(){},setToken(){}},
     ...(tauri?{DKDSTauriProjectHost:{},__TAURI__:{window:{getCurrentWindow:()=>({label})},core:{invoke(){invoked++;throw Error('No native IPC on mount')}}}}:{}),
-    ...(feature?{__DKDSPairedRoutineMountEnabled:true}:{})};
+    ...(feature?{__DKDSPairedRoutineMountEnabled:true}:{}),
+    ...(timeSystem!==false?{__DKDSPairedRoutineSmuTimeSystemEnabled:timeSystem}:{})};
   const context=vm.createContext({window,document,location,navigator:{userAgent:'Windows WebView2',maxTouchPoints:0},
     DKDSStyleGate:window.DKDSStyleGate,URLSearchParams,URL,setTimeout,clearTimeout,CustomEvent:class{},console});
   vm.runInContext(source('src/web-bridge.js'),context,{filename:'src/web-bridge.js'});
@@ -46,6 +47,7 @@ test('real Tauri platform remains main native SDK owner despite packaged compati
   const def={manifest:{id:'com.dkts.keithley-4200',version:'0.8.9000'}};
   const sdk=host.pairedRoutineControlFor(def,()=>true,fn=>{cleanup=fn},'signed-fixture-entry');
   assert.ok(sdk,'actual Tauri config must create private mount facade despite compatibility shim');
+  assert.equal(sdk.supportsSmuTimeSystem,false,'older native host without exact marker never advertises time route');
   let started=0;
   const mount=await sdk.bind(()=>{started++;throw Error('No scope event was issued');});
   assert.ok(mount,'private subscriber must bind actual native host');
@@ -65,5 +67,18 @@ test('normal web, auxiliary Tauri, wrong origin and feature-off hosts expose no 
     assert.equal(cfg.pairedRoutineControlFor,undefined,JSON.stringify(opts));
     assert.equal(cfg.pairedArchiveRecoveryFor,undefined,JSON.stringify(opts));
     assert.equal(h.invoked(),0);
+  }
+});
+
+test('fixed-bias time capability is strict, private and only present with real main native binding',()=>{
+  const def={manifest:{id:'com.dkts.keithley-4200',version:'0.8.9000'}};
+  for(const [timeSystem,expected] of [[true,true],[false,false],['true',false],[1,false]]){
+    const h=livePlatform({timeSystem});const cfg=actualConfigure(h.window);
+    const sdk=cfg.pairedRoutineControlFor(def,()=>true,()=>{},'signed-fixture-entry');
+    assert.ok(sdk);assert.equal(sdk.supportsSmuTimeSystem,expected);assert.ok(Object.isFrozen(sdk));assert.equal(h.invoked(),0);
+    assert.equal(cfg.pairedRoutineControlFor({manifest:{id:'com.example.other'}},()=>true,()=>{},'other-source'),null);
+  }
+  for(const opts of [{feature:false},{label:'child'},{tauri:false},{href:'https://example.invalid/src/index.html'}]){
+    const h=livePlatform({...opts,timeSystem:true});assert.equal(actualConfigure(h.window).pairedRoutineControlFor,undefined);assert.equal(h.invoked(),0);
   }
 });

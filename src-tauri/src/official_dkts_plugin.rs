@@ -363,6 +363,12 @@ mod signed {
         let plugin=seal.next().and_then(version).ok_or("发行版插件版本无效。")?;
         let core=seal.next().and_then(version).ok_or("发行版 Core 版本无效。")?;
         if seal.next().is_some(){return Err("发行版宿主身份无效。".into());}
+        #[cfg(feature="paired-run-product-branded-proof")]
+        if crate::lan_project_native::paired_run_branded_fixture_selected(){
+            let base=crate::lan_project_native::paired_run_branded_fixture_root(app).ok_or("Branded fixture profile unavailable")?.join("product-signed-plugin-profile");
+            fs::create_dir_all(&base).map_err(|_|"Cannot create isolated product signed profile")?;ordinary_dir(&base)?;
+            return Ok((base,key,HostVersion{plugin,core}));
+        }
         #[cfg(feature="official-hot-main-proof")]
         if crate::main_hot_product_e2e::selected(app){
             let base=crate::main_hot_product_e2e::root(app)?.join("official-product-proof-profile");
@@ -895,6 +901,10 @@ mod signed {
     include!("official_dkts_external.rs");
 
     pub async fn dispatch(app:AppHandle,window:WebviewWindow,request:Request)->Result<Value,String>{
+        #[cfg(feature="paired-run-product-branded-proof")]
+        if crate::lan_project_native::paired_run_branded_fixture_selected()&&!matches!(&request,Request::List){
+            return Err("Hosted branded selector proof has no external update operations".into())
+        }
         let request=match request {
             Request::ExternalCheck{script_base,loaded_version,document_token}=>return external_check(app,window,script_base,loaded_version,document_token).await,
             Request::ExternalInstall{script_base,loaded_version,document_token,version,sha256}=>return external_install(app,window,script_base,loaded_version,document_token,version,sha256).await,
