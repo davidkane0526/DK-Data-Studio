@@ -169,13 +169,26 @@ try{
      $nodes=@($u.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{!$_.Current.IsOffscreen})
      $body=($nodes|ForEach-Object{$_.Current.Name}) -join "`n"
      $ok=@($nodes|Where-Object{$_.Current.Name -eq '更新' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled})
-     if($body.Contains('0.8.285') -and $body.Contains('自动重启') -and $ok.Count -eq 1){$modal=$h;$r=$ok[0].Current.BoundingRectangle;break}
+     if($body.Contains('0.8.286') -and $body.Contains('自动重启') -and $ok.Count -eq 1){$modal=$h;$r=$ok[0].Current.BoundingRectangle;break}
    }catch [System.Windows.Automation.ElementNotAvailableException]{}}
    Start-Sleep -Milliseconds 200
  }while([DateTime]::UtcNow -lt $end)
  if(!$modal){throw 'Missing exact approved version native hot-capable modal'}
- Write-Host 'SIGNED HOT UPDATE APPROVAL: manual=true exactPluginVersion=0.8.285 automaticRestartDisclosed=true'
+ # The production confirm page intentionally arms acceptance 350ms after ready.
+ # Do not send the first button press until the same exact visible modal is armed.
+ Start-Sleep -Milliseconds 1000
+ if([PairedProductDialogProof]::Dialog([uint32]$ownPid,'更新 DKTS 插件') -ne $modal){throw 'Exact approval changed while waiting for arming'}
+ $u=[System.Windows.Automation.AutomationElement]::FromHandle($modal)
+ $nodes=@($u.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)|Where-Object{!$_.Current.IsOffscreen})
+ $body=($nodes|ForEach-Object{$_.Current.Name}) -join "`n"
+ $ok=@($nodes|Where-Object{$_.Current.Name -eq '更新' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled})
+ if(!$body.Contains('0.8.286') -or !$body.Contains('自动重启') -or $ok.Count -ne 1){throw 'Exact approval content changed'}
+ $r=$ok[0].Current.BoundingRectangle
  [PairedProductDialogProof]::Click([uint32]$ownPid,'更新 DKTS 插件',$modal,$r.Left,$r.Top,$r.Width,$r.Height)
+ $end=[DateTime]::UtcNow.AddSeconds(8)
+ while([PairedProductDialogProof]::StillVisible($modal) -and [DateTime]::UtcNow -lt $end){Start-Sleep -Milliseconds 100}
+ if([PairedProductDialogProof]::StillVisible($modal)){throw 'Synthetic trusted click did not close armed native modal; state not yet approved'}
+ Write-Host 'SIGNED HOT UPDATE APPROVAL: armedNativeModalClosed=true actualClick=true exactPluginVersion=0.8.286 automaticRestartDisclosed=true'
  $seen=@();$end=[DateTime]::UtcNow.AddSeconds(90)
  do{
    try{$seen=@((Trace $trace) -split '\r?\n'|Where-Object{$_ -match '^official-hot-(?:staged|deferred-[a-z-]+|reason-[a-z-]+|restart-requested|applying|applied|native-[a-z-]+)\t'})}catch [IO.IOException]{}
@@ -187,14 +200,14 @@ try{
  Write-Host ('SIGNED HOT TRACE STAGES: '+($all -join ','))
  $child.Refresh();Write-Host ('OLD SIGNED PROCESS EXITED: '+$child.HasExited)
  if(!$child.HasExited){
-   $relevant=@(Rows $child|Where-Object {$_.Current.Name -match '插件更新|安装更新|热更新|重启|更新失败|等待|0\.8\.285'}|ForEach-Object{$_.Current.Name}|Select-Object -Unique)
+   $relevant=@(Rows $child|Where-Object {$_.Current.Name -match '插件更新|安装更新|热更新|重启|更新失败|等待|0\.8\.286'}|ForEach-Object{$_.Current.Name}|Select-Object -Unique)
    Write-Host ('HOT STATUS UI WITNESS: '+($relevant|ConvertTo-Json -AsArray -Compress))
  }
  $unknown=@($seen|Where-Object {$_ -match '^official-hot-reason-unknown-resource-scope	'}).Count -gt 0
  $restart=@($seen|Where-Object {$_ -match '^official-hot-restart-requested	'}).Count -gt 0
  $applied=@($seen|Where-Object {$_ -match '^official-hot-applied	'}).Count -gt 0
  if(!$unknown -or !$restart -or $applied){throw 'Expected exact unknown-scope red evidence missing'}
- $proof=[pscustomobject]@{host='0.3.182';target='0.8.285';freshProfile=$true;ownerListenersBefore=0;pairTrustBefore=0;manualApproval=$true;hotUnknownScope=$unknown;restartRequested=$restart;hotAppliedBeforeRestart=$applied}
+ $proof=[pscustomobject]@{host='0.3.182';target='0.8.286';freshProfile=$true;ownerListenersBefore=0;pairTrustBefore=0;manualApproval=$true;hotUnknownScope=$unknown;restartRequested=$restart;hotAppliedBeforeRestart=$applied}
  Write-Host ('SIGNED HOT IDLE RED: '+($proof|ConvertTo-Json -Compress));$proof|ConvertTo-Json|Set-Content (Join-Path $env:RUNNER_TEMP 'dkts-182-hot-idle-red.json')
  $null=$child.WaitForExit(20000)
 }finally{
