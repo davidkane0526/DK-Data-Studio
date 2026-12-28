@@ -88,4 +88,4 @@ assert(audit.includes('Dev Repo')&&audit.includes('Source Release'),'Repository 
 
 console.log(`v3.62 repository/module hygiene PASS: desktop entry=${bytes('desktop/main.js')} B, TER feature=${bytes('src/plugins/ter-analysis/feature-runtime.js')} B, large exceptions=0, App/Kernel SCC=0.`);
 
-require('../scripts/check-shared-ui-contracts').verifyManifest();
+require('../tools/quality/check-shared-ui-contracts').verifyManifest();

@@ -1,3 +1,7 @@
+# 3.72.125
+
+- Place the common framework and real-renderer release check with the other quality tools, retaining the existing scripts-directory boundary and every resource UI/Unit test.
+
 # 3.72.124
 
 - Require the shared framework and real-renderer resource action gates for release; exercise the same action identity and computed theme geometry in both host-bridge shapes, including trusted clicks, stale status reads and hidden-page polling.
