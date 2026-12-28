@@ -91,8 +91,15 @@ jobs:
           $version = node scripts/tauri-preview-release.cjs version
           if ($LASTEXITCODE -ne 0) { throw "Invalid release request." }
           if (-not $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT) { throw "Pinned compiler resource was not staged; refusing a signed release with reduced functionality." }
+          # Optional scope is an explicit reviewed request, absent/false leaves
+          # the ordinary signed installer unchanged.
+          $pairedStatus = node scripts/tauri-preview-release.cjs paired-status-feature
+          if ($LASTEXITCODE -ne 0 -or $pairedStatus -cnotin @('ordinary','paired-status-mcp-candidate','paired-test-context-candidate')) { throw 'Invalid explicit paired status MCP feature request.' }
+          $featureArgs = @{}
+          if ($pairedStatus -ceq 'paired-status-mcp-candidate') { $featureArgs.PairedStatusMcp = $true }
+          if ($pairedStatus -ceq 'paired-test-context-candidate') { $featureArgs.PairedStatusMcp = $true; $featureArgs.PairedTestContextMcp = $true }
           # Tauri config pins the separate product, install identity, endpoint and public key.
-          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json" -UiBaselineSnapshot "$env:RUNNER_TEMP/dkds-staged-ui-baseline" -PythonResourceRoot $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT
+          ./scripts/build-tauri-preview-release.ps1 -Overlay "$env:RUNNER_TEMP/preview-overlay.json" -UiBaselineSnapshot "$env:RUNNER_TEMP/dkds-staged-ui-baseline" -PythonResourceRoot $env:DKDS_TOP_CI_PYTHON_RESOURCE_ROOT @featureArgs
           if ($LASTEXITCODE -ne 0) { throw "Signed preview build failed." }
           $installers = @(Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected one preview installer." }
