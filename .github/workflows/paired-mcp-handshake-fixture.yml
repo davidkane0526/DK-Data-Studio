@@ -27,7 +27,7 @@ jobs:
           cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features paired-status-mcp-candidate,preview-updater mcp_peer_challenge -- --nocapture
           if($LASTEXITCODE -ne 0){throw 'Paired protocol or regression failed'}
   actual-two-apps:
-    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-mcp-handshake-61' && contains(github.event.head_commit.message, '[paired-handshake-fixture]')
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-mcp-handshake-61' && (contains(github.event.head_commit.message, '[paired-handshake-fixture]') || contains(github.event.head_commit.message, '[paired-actual-ui]'))
     runs-on: windows-latest
     timeout-minutes: 38
     env:

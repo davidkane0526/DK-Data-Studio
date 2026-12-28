@@ -105,6 +105,9 @@ public static class ScopedScopeUi{
  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [StructLayout(LayoutKind.Sequential)] public struct Rect{public int L,T,R,B;}
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
+ [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int cmd);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
@@ -120,12 +123,41 @@ function Wait-File($p,[string]$path,[int]$seconds=90){
  do{if($p.HasExited){throw 'Fixture exited before expected marker'};if(Test-Path -LiteralPath $path -PathType Leaf){return};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $deadline)
  throw ('Fixture marker missing: '+[IO.Path]::GetFileName($path))
 }
+$script:fixtureApps=@()
 function Owned-Main($app){
  $app.Process.Refresh();$h=$app.Process.MainWindowHandle
  if(![ScopedScopeUi]::Own($h,[uint32]$app.Process.Id)){throw 'Expected owned main HWND'}
  if([ScopedScopeUi]::GetForegroundWindow() -ne $h){
+  # Only these two known disposable app windows may be repositioned/focused.
+  # Minimize the OTHER foreground app rather than trying to override Windows'
+  # foreground lock or interacting with an unrelated desktop process.
+  foreach($other in $script:fixtureApps){
+   if($other.Process.Id -ne $app.Process.Id -and !$other.Process.HasExited){
+    $other.Process.Refresh();$o=$other.Process.MainWindowHandle
+    if([ScopedScopeUi]::Own($o,[uint32]$other.Process.Id) -and [ScopedScopeUi]::GetForegroundWindow() -eq $o){$null=[ScopedScopeUi]::ShowWindowAsync($o,6);Start-Sleep -Milliseconds 350}
+   }
+  }
+  $null=[ScopedScopeUi]::ShowWindowAsync($h,9);Start-Sleep -Milliseconds 200
   $el=[System.Windows.Automation.AutomationElement]::FromHandle($h);try{$el.SetFocus()}catch{}
   $null=[ScopedScopeUi]::SetForegroundWindow($h);Start-Sleep -Milliseconds 350
+  if([ScopedScopeUi]::GetForegroundWindow() -ne $h){
+   # A normal physical click of the visible owned upper frame (not a button)
+   # grants foreground like a user would. Never click overlapped/foreign hits.
+   $r=[ScopedScopeUi+Rect]::new()
+   if([ScopedScopeUi]::GetWindowRect($h,[ref]$r)){
+    foreach($fraction in @(0.5,0.25,0.75)){
+     $pos=[ScopedScopeUi+Point]::new([int]($r.L+($r.R-$r.L)*$fraction),($r.T+3))
+     $hit=[ScopedScopeUi]::WindowFromPoint($pos)
+     if($hit -ne [IntPtr]::Zero -and [ScopedScopeUi]::GetAncestor($hit,2) -eq $h -and [ScopedScopeUi]::SetCursorPos($pos.X,$pos.Y)){
+       $a=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($pos.X,$pos.Y))
+       if($a.Current.ControlType -notin @([System.Windows.Automation.ControlType]::Button,[System.Windows.Automation.ControlType]::Edit,[System.Windows.Automation.ControlType]::CheckBox,[System.Windows.Automation.ControlType]::MenuItem)){
+         [ScopedScopeUi]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[ScopedScopeUi]::mouse_event(4,0,0,0,[UIntPtr]::Zero);Start-Sleep -Milliseconds 300
+         if([ScopedScopeUi]::GetForegroundWindow() -eq $h){break}
+       }
+     }
+    }
+   }
+  }
  }
  if([ScopedScopeUi]::GetForegroundWindow() -ne $h){throw 'App not foreground'}
  return $h
@@ -222,6 +254,7 @@ $provider=$null;$receiver=$null;$config=$null
 try {
   $provider=Start-Role 'provider';Wait-File $provider.Process (Join-Path $provider.Root 'scoped-own-card.json')
   $receiver=Start-Role 'receiver';Wait-File $receiver.Process (Join-Path $receiver.Root 'scoped-own-card.json')
+  $script:fixtureApps=@($provider,$receiver)
   $a=Get-Content -Raw (Join-Path $provider.Root 'scoped-own-card.json')|ConvertFrom-Json
   $b=Get-Content -Raw (Join-Path $receiver.Root 'scoped-own-card.json')|ConvertFrom-Json
   if($a.peer -ceq $b.peer -or $a.fingerprint -ceq $b.fingerprint){throw 'Synthetic peers are not independent'}
