@@ -14,8 +14,9 @@
     <div class="dkai-actions dkds-toolbar"><button id="dkaiPeerStart" class="primary" type="button">开放本机状态</button><button id="dkaiPeerStop" type="button">停止开放</button><button id="dkaiPeerQuery" type="button">查询对方状态</button></div>
     <div id="dkaiPeerMcpPanel" class="dkai-section hidden" role="group" aria-label="配对 MCP">
       <div class="dkai-section-title">配对 MCP</div>
-      <p class="dkds-meta">只读 DKTS 版本与连接状态。使用上方所选电脑、接口和对方 IPv4，需独立授权。</p>
+      <p id="dkaiPeerMcpHelp" class="dkds-meta">只读 DKTS 版本与连接状态。使用上方所选电脑、接口和对方 IPv4，需独立授权。</p>
       <div class="dkai-grid">
+        <div id="dkaiPeerMcpPurposeField" class="dkai-field dkds-field full hidden"><label for="dkaiPeerMcpPurpose">授权用途</label><select id="dkaiPeerMcpPurpose"><option value="status" selected>连接状态（只读）</option><option value="current-test">当前测试（只读）</option></select></div>
         <div class="dkai-field dkds-field"><label for="dkaiPeerMcpPort">MCP 配对端口</label><input id="dkaiPeerMcpPort" type="number" min="1024" max="65535" value="8769"></div>
         <div class="dkai-field dkds-field"><label>本机提供状态</label><small id="dkaiPeerMcpServing" class="dkds-meta" role="status">未开启</small></div>
         <div class="dkai-field dkds-field full"><label for="dkaiPeerMcpAddress">本机 MCP 客户端地址</label><input id="dkaiPeerMcpAddress" value="" placeholder="未连接" readonly><small id="dkaiPeerMcpRemote" class="dkds-meta" role="status"></small></div>
@@ -51,20 +52,38 @@
       const v=mcpState.client?.address;
       const m=typeof v==='string'&&/^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/mcp$/.exec(v);return m&&Number(m[1])<=65535?v:'';
     }
+    function selectedPurpose(){
+      return mcpState.contextSupported===true&&get('McpPurpose').value==='current-test'?'current-test':'status';
+    }
+    function activePurpose(session){
+      return session?.purpose==='current-test'?'current-test':session?.purpose==='status'||session?.purpose===undefined?'status':null;
+    }
+    function purposeLabel(session){
+      const purpose=activePurpose(session);
+      return purpose==='current-test'?'当前测试':purpose==='status'?'连接状态':'未知用途';
+    }
     function mcpPaint(){
       const ready=mcpState.supported===true;
       get('McpPanel').classList.toggle('hidden',!ready);
+      const context=ready&&mcpState.contextSupported===true;
+      get('McpPurposeField').classList.toggle('hidden',!context);
+      get('McpPurpose').disabled=pending||!context;
+      if(!context)get('McpPurpose').value='status';
+      const currentTest=selectedPurpose()==='current-test';
       get('McpPort').disabled=pending||!ready;
       const peer=selected('Device',state.peers),iface=selected('Interface',state.interfaces),valid=!!peer&&!!iface&&mcpPort()!==null;
       const actions={Start:ready&&valid&&mcpState.providerAvailable===true&&!mcpState.serving,
         Stop:ready&&!!mcpState.serving,Connect:ready&&valid&&get('Target').value.trim()!==''&&!mcpState.client,
-        Disconnect:ready&&!!mcpState.client,Copy:ready&&!!clientAddress()};
+        Disconnect:ready&&!!mcpState.client,Copy:ready&&!!clientAddress()&&!!activePurpose(mcpState.client)};
       Object.entries(actions).forEach(([id,value])=>{get('Mcp'+id).disabled=pending||!value;});
       get('McpAddress').value=ready?clientAddress():'';
       if(ready){
         const short=id=>typeof id==='string'&&id.length>24?id.slice(0,17)+'…':id||'—';
-        setText('#dkaiPeerMcpServing',mcpState.serving?'已开放 · '+mcpState.serving.address+' · '+short(mcpState.serving.peer):'未开启');
-        setText('#dkaiPeerMcpRemote',mcpState.client?'对方：'+mcpState.client.target+' · '+short(mcpState.client.peer):'');
+        setText('#dkaiPeerMcpStart',currentTest?'开放当前测试 MCP':'开放 MCP 状态');
+        setText('#dkaiPeerMcpConnect',currentTest?'连接当前测试 MCP':'连接对方 MCP');
+        setText('#dkaiPeerMcpHelp',currentTest?'只读当前测试类型、运行状态与计数，不含名称或原始测量值。切换工程或测试页后需重新授权。':'只读 DKTS 版本与连接状态。使用上方所选电脑、接口和对方 IPv4，需独立授权。');
+        setText('#dkaiPeerMcpServing',mcpState.serving?'已开放 · '+purposeLabel(mcpState.serving)+' · '+mcpState.serving.address+' · '+short(mcpState.serving.peer):'未开启');
+        setText('#dkaiPeerMcpRemote',mcpState.client?'对方：'+purposeLabel(mcpState.client)+' · '+mcpState.client.target+' · '+short(mcpState.client.peer):'');
       }
     }
     async function refreshScopedMcp(){
@@ -117,12 +136,16 @@
             const peer=selected('Device',state.peers),iface=selected('Interface',state.interfaces),port=mcpPort();
             if(!peer||!iface||port===null)throw Error();
             Object.assign(request,{peer:peer.id,fingerprint:peer.fingerprint,revision:state.revision,index:iface.index,address:iface.address,port});
+            if(selectedPurpose()==='current-test')request.purpose='current-test';
             if(action==='mcp_connect'){request.target=get('Target').value.trim();if(!request.target)throw Error();}
           }
           const result=await invoke(request);
           if(action==='mcp_copy'){
             if(!result||result.url!==clientAddress()||!clientAddress()||typeof result.token!=='string'||!result.token||/[\r\n]/.test(result.token))throw Error();
-            await copyText(JSON.stringify({mcpServers:{'dkts-paired-status':{url:result.url,headers:{'x-dkds-token':result.token}}}},null,2));
+            const purpose=activePurpose(mcpState.client);
+            if(!purpose)throw Error();
+            const name=purpose==='current-test'?'dkts-paired-current-test':'dkts-paired-status';
+            await copyText(JSON.stringify({mcpServers:{[name]:{url:result.url,headers:{'x-dkds-token':result.token}}}},null,2));
             setText('#dkaiPeerMcpState','已复制 MCP 配置');
           }else{
             await refreshScopedMcp();
@@ -172,6 +195,7 @@
       Object.entries({Refresh:'status',Initialize:'initialize',Copy:'copy',Pair:'pair',Revoke:'revoke',Start:'start',Stop:'stop',Query:'query'}).forEach(([id,action])=>dom.on(get(id),'click',()=>void run(action)));
       ['Device','Interface'].forEach(id=>dom.on(get(id),'change',paint));
       ['Target','McpPort'].forEach(id=>dom.on(get(id),'input',paint));
+      dom.on(get('McpPurpose'),'change',paint);
       Object.entries({Start:'mcp_start',Stop:'mcp_stop',Connect:'mcp_connect',Disconnect:'mcp_disconnect',Copy:'mcp_copy'}).forEach(([id,action])=>dom.on(get('Mcp'+id),'click',()=>void runScopedMcp(action)));
     }
     return async()=>{

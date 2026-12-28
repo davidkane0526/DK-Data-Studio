@@ -3,17 +3,22 @@
 use super::*;
 use super::super::direct_tls::endpoint::scoped_status::{PeerPlan,PurposeLease,Provider,Receiver};
 use std::sync::atomic::{AtomicU64,Ordering};
+use crate::mcp_peer_ipc::McpPurpose;
+#[cfg(feature="paired-test-context-candidate")]
+use super::super::direct_tls::endpoint::scoped_status::{ContextRead,TestContext,TestContextSource};
 
 #[derive(Clone,PartialEq,Eq)]
 struct Choice{
-    scope:NetScope,peer:Identity,fingerprint:[u8;32],revision:u64,owner:u64,port:u16,target:Option<SocketAddrV4>,
+    scope:NetScope,peer:Identity,fingerprint:[u8;32],revision:u64,owner:u64,port:u16,target:Option<SocketAddrV4>,purpose:McpPurpose,
 }
-struct ServeSlot{choice:Choice,endpoint:Option<Provider>,cache:Arc<StatusCache>,poll:JoinHandle<()>}
+struct ServeSlot{choice:Choice,endpoint:Option<Provider>,cache:Option<Arc<StatusCache>>,poll:Option<JoinHandle<()>>}
 impl ServeSlot{
     fn active(&self)->bool{self.endpoint.as_ref().is_some_and(Provider::active)}
-    async fn stop(mut self){self.cache.invalidate();self.poll.abort();if let Some(e)=self.endpoint.take(){e.stop().await;}let _=(&mut self.poll).await;}
+    fn cleanup_pending(&self)->bool{self.poll.as_ref().is_some_and(|p|!p.is_finished())||self.endpoint.as_ref().is_some_and(Provider::cleanup_pending)}
+    fn cancel_cache(&self){if let Some(c)=&self.cache{c.invalidate();}if let Some(p)=&self.poll{p.abort();}}
+    async fn stop(mut self){self.cancel_cache();if let Some(e)=self.endpoint.take(){e.stop().await;}if let Some(p)=self.poll.take(){let _=p.await;}}
 }
-impl Drop for ServeSlot{fn drop(&mut self){self.cache.invalidate();self.poll.abort();self.endpoint.take();}}
+impl Drop for ServeSlot{fn drop(&mut self){self.cancel_cache();self.endpoint.take();}}
 struct ClientSlot{choice:Choice,endpoint:Option<Receiver>}
 impl ClientSlot{
     fn active(&self)->bool{self.endpoint.as_ref().is_some_and(Receiver::active)}
@@ -26,9 +31,31 @@ impl State{
     // polling tasks have fully returned. Detached COM/child receipts remain
     // independently counted by the Host weak ledger until actual completion.
     fn purge_retired(&mut self){
-        if self.server.as_ref().is_some_and(|s|s.poll.is_finished()&&s.endpoint.as_ref().is_none_or(|e|!e.cleanup_pending())){self.server.take();}
+        if self.server.as_ref().is_some_and(|s|!s.cleanup_pending()){self.server.take();}
         if self.client.as_ref().is_some_and(|s|s.endpoint.as_ref().is_none_or(|e|!e.cleanup_pending())){self.client.take();}
     }
+}
+
+#[cfg(feature="paired-test-context-candidate")]
+async fn context_witness(app:&AppHandle,window:&WebviewWindow,owner:u64,expected:[u16;3],activity:Arc<()>)->Result<TestContext,String>{
+    const CONTEXT_SCRIPT:&str=r#"(()=>{if(window.top!==window||location.pathname!=='/src/index.html')return null;return window.__DKDSPairedContextWitness?.()??null})()"#;
+    if generation(app,window)?!=owner||active_version(app)?!=Some(expected){return Err(deny())}
+    let expected_url=window.url().map_err(|_|deny())?.to_string();
+    let expected_version=format!("{}.{}.{}",expected[0],expected[1],expected[2]);
+    let(tx,rx)=tokio::sync::oneshot::channel();window.with_webview(move|platform|{
+        let Ok(core)=(unsafe{platform.controller().CoreWebView2()})else{return};
+        let mut raw=PWSTR::null();
+        if unsafe{core.Source(&mut raw)}.is_err()||CoTaskMemPWSTR::from(raw).to_string()!=expected_url{return}
+        let done=ExecuteScriptCompletedHandler::create(Box::new(move|status,json|{
+            let _activity=&activity;
+            let value=if status.is_ok()&&json.len()<=1024{
+                serde_json::from_str::<TestContext>(&json).ok().filter(|row|row.checked()&&row.version==expected_version&&serde_json::from_str::<Value>(&json).ok()==serde_json::to_value(row).ok())
+            }else{None};
+            let _=tx.send(value);Ok(())
+        }));let script=CoTaskMemPWSTR::from(CONTEXT_SCRIPT);unsafe{let _=core.ExecuteScript(*script.as_ref().as_pcwstr(),&done);}
+    }).map_err(|_|deny())?;
+    let row=tokio::time::timeout(Duration::from_millis(900),rx).await.map_err(|_|deny())?.map_err(|_|deny())?.ok_or("当前 4200A 插件没有就绪的当前测试只读源。")?;
+    if generation(app,window)?!=owner||active_version(app)?!=Some(expected){return Err(deny())}Ok(row)
 }
 
 pub(super) struct Slots{state:Mutex<State>,revision:Arc<AtomicU64>,serial:tokio::sync::Mutex<()>}
@@ -40,7 +67,7 @@ impl Slots{
         // Completed, stopped handles can remain as inert UI choices. Only
         // actual actor/poll continuation blocks; detached native receipts
         // are independently counted by Host even after slot removal.
-        Ok(u32::from(state.server.as_ref().is_some_and(|s|!s.poll.is_finished()||s.endpoint.as_ref().is_some_and(Provider::cleanup_pending)))+
+        Ok(u32::from(state.server.as_ref().is_some_and(ServeSlot::cleanup_pending))+
            u32::from(state.client.as_ref().is_some_and(|c|c.endpoint.as_ref().is_some_and(Receiver::cleanup_pending))))
     }
     pub(super) fn invalidate(&self){
@@ -54,24 +81,33 @@ impl Slots{
         // generate a token, open a port or query the other machine.
         let mut state=self.state.lock().map_err(|_|deny())?;state.purge_retired();
         let serving=state.server.as_ref().filter(|s|s.active()).and_then(|s|s.endpoint.as_ref().map(|e|
-            json!({"peer":s.choice.peer.stable_peer,"address":e.address().to_string()})));
+            json!({"peer":s.choice.peer.stable_peer,"address":e.address().to_string(),"purpose":s.choice.purpose.label()})));
         let client=state.client.as_ref().filter(|s|s.active()).and_then(|s|s.endpoint.as_ref().map(|e|
-            json!({"peer":s.choice.peer.stable_peer,"target":e.target().to_string(),"address":e.url()})));
-        Ok(json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"serving":serving,"client":client}))
+            json!({"peer":s.choice.peer.stable_peer,"target":e.target().to_string(),"address":e.url(),"purpose":s.choice.purpose.label()})));
+        Ok(json!({"supported":true,"providerAvailable":active_version(app)?.is_some(),"contextSupported":cfg!(feature="paired-test-context-candidate"),"serving":serving,"client":client}))
     }
     fn still_current(&self,app:&AppHandle,window:&WebviewWindow,owner:u64,epoch:u64)->Result<(),String>{
         if self.epoch()!=epoch||generation(app,window)?!=owner{return Err(deny())}Ok(())
     }
     fn lease(&self,app:&AppHandle,window:&WebviewWindow,root:PathBuf,owner:u64,epoch:u64,
-             local_pin:[u8;32],plan:PeerPlan,activity:Arc<()>)->Result<PurposeLease,String>{
+             local_pin:[u8;32],plan:PeerPlan,activity:Arc<()>,purpose:McpPurpose,provider_version:Option<[u16;3]>)->Result<PurposeLease,String>{
         let rev=self.revision.clone();let a=app.clone();let w=window.clone();
         // Ownership, exact identity/revision and live local interface are
         // native witnesses rechecked by each transport before releasing.
         let current=Arc::new(move|plan:&PeerPlan|->bool{
             rev.load(Ordering::Acquire)==epoch&&generation(&a,&w).ok()==Some(owner)&&
+            provider_version.is_none_or(|v|active_version(&a).ok().flatten()==Some(v))&&
             dpapi::load(&root,local_pin).ok().is_some_and(|book|plan.matches_book(&book))&&rev.load(Ordering::Acquire)==epoch
         });
-        PurposeLease::grant_tracked(plan,current,activity).map_err(|_|deny())
+        match purpose{
+            McpPurpose::Status=>PurposeLease::grant_tracked(plan,current,activity).map_err(|_|deny()),
+            McpPurpose::CurrentTest=>{
+                #[cfg(feature="paired-test-context-candidate")]
+                {PurposeLease::grant_context_tracked(plan,current,activity).map_err(|_|deny())}
+                #[cfg(not(feature="paired-test-context-candidate"))]
+                {Err(deny())}
+            }
+        }
     }
     pub(super) async fn command(&self,host:&Host,app:&AppHandle,window:&WebviewWindow,request:Request)->Result<Value,String>{
         crate::local_main(window)?;
@@ -96,29 +132,42 @@ impl Slots{
             _=>{}
         }
         let owner=generation(app,window)?;let epoch=self.epoch();
-        let (peer,fingerprint,revision,index,ip,port,target)=match request{
-            Request::McpStart{peer,fingerprint,revision,index,address:ip,port}=>(peer,fingerprint,revision,index,ip,port,None),
-            Request::McpConnect{peer,fingerprint,revision,index,address:ip,target,port}=>(peer,fingerprint,revision,index,ip,port,Some(SocketAddrV4::new(address(&target)?,port))),
+        let (peer,fingerprint,revision,index,ip,port,target,purpose)=match request{
+            Request::McpStart{peer,fingerprint,revision,index,address:ip,port,purpose}=>(peer,fingerprint,revision,index,ip,port,None,purpose),
+            Request::McpConnect{peer,fingerprint,revision,index,address:ip,target,port,purpose}=>(peer,fingerprint,revision,index,ip,port,Some(SocketAddrV4::new(address(&target)?,port)),purpose),
             _=>return Err(deny()),
         };
+        if purpose==McpPurpose::CurrentTest&&!cfg!(feature="paired-test-context-candidate"){return Err(deny())}
         let scope=scope_for(app,index,address(&ip)?)?;
         let root=Host::root(app)?;let key=host.store(&root,false)?.ok_or("请先完成设备配对。")?;
         let book=dpapi::load(&root,key.public_key())?;
         let id=selected(&book,revision,&peer,&fingerprint)?;let fp=parse_fp(&fingerprint)?;
         let plan=PeerPlan::checked(scope,&book,key.clone(),id.clone(),revision,fp).map_err(|_|deny())?;
         if !plan.route_valid(port,target){return Err("配对 MCP 仅支持选定同一私网接口和有效专用端口（不占用 8766–8768）。".into())}
-        let choice=Choice{scope,peer:id.clone(),fingerprint:fp,revision,owner,port,target};
+        let choice=Choice{scope,peer:id.clone(),fingerprint:fp,revision,owner,port,target,purpose};
         let running={let state=self.state.lock().map_err(|_|deny())?;
             if target.is_some(){state.client.as_ref().filter(|x|x.active()).map(|s|s.choice==choice)}
             else{state.server.as_ref().filter(|x|x.active()).map(|s|s.choice==choice)}};
         if let Some(same)=running{return if same{self.state_json(app)}else{Err("请停止当前对应的配对 MCP 连接后再修改。".into())}}
         let local_pin=key.public_key();
+        let context=purpose==McpPurpose::CurrentTest;
+        let activity=host.activity()?;
+        let provider_version=if target.is_none(){Some(active_version(app)?.ok_or("请打开 4200A 测试页面，等待官方只读源就绪。")?)}else{None};
+        #[cfg(feature="paired-test-context-candidate")]
+        let context_source=if context&&target.is_none(){
+            let expected=provider_version.ok_or_else(deny)?;
+            let a=app.clone();let read:ContextRead=Arc::new(move|w,receipt|{let a=a.clone();Box::pin(async move{context_witness(&a,&w,owner,expected,receipt).await.map_err(|e|e.into())})});
+            let source=TestContextSource::capture(app,activity.clone(),read).await.map_err(|_|"当前工程只读源尚未就绪。")?;
+            context_witness(app,window,owner,expected,activity.clone()).await?;
+            if !source.current().await{return Err(deny())}Some(source)
+        }else{None};
+        let access=if context{"DKTS current test context only (type, run state and counts; no names, measurement values or commands)."}else{"DKTS connection status only."};
         let message=if let Some(t)=target{
-            format!("Device: {}\nFingerprint:\n{}\nPeer: {}\nAccess: DKTS connection status only.\nCreate a local-only standard MCP adapter. Does not grant any other tools or project access.",id.stable_peer,hex(fp),t)
+            format!("Device: {}\nFingerprint:\n{}\nPeer: {}\nAccess: {}\nCreate a local-only standard MCP adapter. Does not grant any other tools or project access.",id.stable_peer,hex(fp),t,access)
         }else{
-            format!("Device: {}\nFingerprint:\n{}\nBind: {}:{}\nAccess: DKTS connection status only.\nShare only the two status fields with this exact paired device.",id.stable_peer,hex(fp),ip,port)
+            let extra=if context{"Share only the fixed resource dkts://paired/current-test, until the current project or tab changes."}else{"Share only the two status fields with this exact paired device."};
+            format!("Device: {}\nFingerprint:\n{}\nBind: {}:{}\nAccess: {}\n{}",id.stable_peer,hex(fp),ip,port,access,extra)
         };
-        if target.is_none()&&active_version(app)?.is_none(){return Err("请打开 4200A 测试页面，等待官方状态源就绪。".into())}
         let title=if target.is_some(){"连接配对只读 MCP"}else{"开放配对只读 MCP"};
         let approved=confirm(window,title,message).await?;self.still_current(app,window,owner,epoch)?;
         if !approved{return self.state_json(app)}
@@ -126,8 +175,9 @@ impl Slots{
         // route. Re-read durable trust after the modal; not a renderer bit.
         let current=dpapi::load(&root,local_pin)?;
         if !plan.matches_book(&current)||!plan.route_valid(port,target){return Err(deny())}
-        let activity=host.activity()?;
-        let lease=self.lease(app,window,root,owner,epoch,local_pin,plan,activity.clone())?;
+        #[cfg(feature="paired-test-context-candidate")]
+        if let Some(source)=&context_source{if !source.current().await{return Err(deny())}}
+        let lease=self.lease(app,window,root,owner,epoch,local_pin,plan,activity.clone(),purpose,if context{provider_version}else{None})?;
         if let Some(target)=target{
             let endpoint=Receiver::connect(lease,target).await.map_err(|_|"无法与已配对的只读 MCP 端点建立连接。")?;
             if self.still_current(app,window,owner,epoch).is_err(){endpoint.stop().await;return Err(deny())}
@@ -135,6 +185,15 @@ impl Slots{
             {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.client=new.take();}}
             if let Some(c)=new{c.stop().await;return Err(deny())}
         }else{
+            #[cfg(feature="paired-test-context-candidate")]
+            if let Some(source)=context_source{
+                let endpoint=Provider::open_context(lease,port,source.clone()).await.map_err(|_|"无法开启当前工程只读 MCP 专用端口。")?;
+                if !source.current().await||self.still_current(app,window,owner,epoch).is_err(){endpoint.stop().await;return Err(deny())}
+                let mut new=Some(ServeSlot{choice,endpoint:Some(endpoint),cache:None,poll:None});
+                {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.server=new.take();}}
+                if let Some(s)=new{s.stop().await;return Err(deny())}
+                return self.state_json(app)
+            }
             let version=active_version(app)?.ok_or_else(deny)?;
             let cache=Arc::new(StatusCache::new(owner,version));
             cache.publish(owner,witness(app,window,owner,version,activity.clone()).await?).map_err(|_|deny())?;
@@ -152,7 +211,7 @@ impl Slots{
                 }
                 c.invalidate();
             });
-            let mut new=Some(ServeSlot{choice,endpoint:Some(endpoint),cache,poll});
+            let mut new=Some(ServeSlot{choice,endpoint:Some(endpoint),cache:Some(cache),poll:Some(poll)});
             {let mut s=self.state.lock().map_err(|_|deny())?;if self.epoch()==epoch&&generation(app,window)?==owner{s.server=new.take();}}
             if let Some(s)=new{s.stop().await;return Err(deny())}
         }
@@ -168,7 +227,9 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
     use std::io::Write;
     generation(app,window)?;
     if proof_root(app)?.as_deref()!=Some(root){return Err(deny())}
-    if !matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("mcp-peer-scope-provider"|"mcp-peer-scope-receiver")){return Err(deny())}
+    let phase=std::env::var("DKDS_TOP_QA_PHASE").map_err(|_|deny())?;
+    let context=cfg!(feature="paired-test-context-candidate")&&matches!(phase.as_str(),"mcp-peer-context-provider"|"mcp-peer-context-receiver")&&std::env::args().any(|a|a=="--paired-current-test-proof");
+    if !matches!(phase.as_str(),"mcp-peer-scope-provider"|"mcp-peer-scope-receiver")&&!context{return Err(deny())}
     fn existing(path:&Path,cap:u64)->Result<Option<Vec<u8>>,String>{
         let m=match fs::symlink_metadata(path){Ok(m)=>m,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(_)=>return Err(deny())};
         use std::os::windows::fs::MetadataExt;
@@ -202,6 +263,7 @@ pub(super) fn fixture(host:&Host,app:&AppHandle,window:&WebviewWindow,root:&Path
         "peer-scope-pair-finished"=>Ok(json!(existing(&root.join("scoped-pair-finished"),4)?.as_deref()==Some(b"done".as_slice()))),
         "peer-scope-ready"=>{new_file(&root.join("scoped-ui-ready"),b"ready")?;Ok(json!(true))}
         "peer-scope-switch"=>Ok(json!(existing(&root.join("scoped-connected"),5)?.as_deref()==Some(b"true".as_slice()))),
+        "peer-scope-project-switch" if context&&phase=="mcp-peer-context-provider"=>Ok(json!(existing(&root.join("scoped-project-switch"),4)?.as_deref()==Some(b"true".as_slice()))),
         "peer-scope-finish"=>Ok(json!(existing(&root.join("scoped-finish"),4)?.as_deref()==Some(b"done".as_slice()))),
         _=>Err(deny()),
     }

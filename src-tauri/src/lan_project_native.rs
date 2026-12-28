@@ -80,12 +80,30 @@ fn full_product_hot_proof()->bool{
     std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted")&&
     std::env::var("DKDS_TOP_QA_PHASE").as_deref()==Ok("native-main-hot-product-e2e")
 }
+// Test-only selection for the independently proved current-test resource.
+// Requires the exact hosted argument, phase and disposable scratch shape.
+pub(crate) fn paired_context_fixture_selected()->bool{
+    if !cfg!(all(feature="top-ci",feature="paired-test-context-candidate"))||
+        std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true")||
+        std::env::var("RUNNER_ENVIRONMENT").as_deref()!=Ok("github-hosted")||
+        std::env::var("GITHUB_REPOSITORY").as_deref()!=Ok("davidkane0526/DK-Data-Studio")||
+        !matches!(std::env::var("DKDS_TOP_QA_PHASE").as_deref(),Ok("mcp-peer-context-provider"|"mcp-peer-context-receiver"))||
+        !std::env::args_os().any(|a|a=="--paired-peer-product-proof")||
+        !std::env::args_os().any(|a|a=="--paired-current-test-proof"){return false}
+    let Some(tmp)=std::env::var_os("RUNNER_TEMP").and_then(|v|std::fs::canonicalize(v).ok())else{return false};
+    let Some(root)=std::env::var_os("DKDS_TOP_QA_DIR").and_then(|v|std::fs::canonicalize(v).ok())else{return false};
+    let Some(parent)=root.parent()else{return false};
+    let Some(name)=parent.file_name().and_then(|x|x.to_str())else{return false};
+    let prefix="dkds-peer-product-";
+    root.file_name().and_then(|x|x.to_str())==Some("native-zip-fixture")&&parent.parent()==Some(tmp.as_path())&&
+        name.starts_with(prefix)&&name.len()==prefix.len()+32&&name[prefix.len()..].bytes().all(|x|x.is_ascii_hexdigit())
+}
 pub(crate) fn production_selected() -> bool {
     production_mode(
         cfg!(feature="native-project-sharing"),
         cfg!(feature="top-ci"),
         cfg!(feature="dkts-shadow-ci"),
-        presentation_fixture_selected()||full_product_hot_proof(),
+        presentation_fixture_selected()||full_product_hot_proof()||paired_context_fixture_selected(),
     )
 }
 
@@ -299,6 +317,14 @@ async fn read_attested_scope(
     state: &Shared,
     timeout: Duration,
 ) -> Result<(Document, Scope), String> {
+    read_attested_scope_tracked(window,state,timeout,None).await
+}
+async fn read_attested_scope_tracked(
+    window: &WebviewWindow,
+    state: &Shared,
+    timeout: Duration,
+    activity: Option<std::sync::Arc<()>>,
+) -> Result<(Document, Scope), String> {
     let _read=HotRead::begin(state)?;
     let initial = state
         .lock()
@@ -326,6 +352,7 @@ async fn read_attested_scope(
                 return;
             }
             let done = ExecuteScriptCompletedHandler::create(Box::new(move |status, json| {
+                let _activity=&activity;
                 let _ = tx.send(if status.is_ok() && json.len() <= 4096 {
                     serde_json::from_str::<Scope>(&json).ok()
                 } else {
@@ -399,6 +426,9 @@ pub(crate) struct ReceiverScope {
 #[cfg(feature = "companion-loopback")]
 impl ReceiverScope {
     pub(crate) async fn capture(app: &AppHandle) -> Option<Self> {
+        Self::capture_tracked(app,None).await
+    }
+    pub(crate) async fn capture_tracked(app: &AppHandle,activity:Option<std::sync::Arc<()>>) -> Option<Self> {
         if !selected() {
             return None;
         }
@@ -411,7 +441,7 @@ impl ReceiverScope {
             return None;
         }
         let state = app.try_state::<NativeProjectOwner>()?.inner().0.clone();
-        let (doc, scope) = read_attested_scope(&window, &state, Duration::from_millis(350))
+        let (doc, scope) = read_attested_scope_tracked(&window, &state, Duration::from_millis(350),activity)
             .await
             .ok()?;
         if scope.project_id.is_empty() || scope.tab_id.is_empty() || scope.mount == 0 {
@@ -440,8 +470,11 @@ impl ReceiverScope {
                 .is_ok_and(|s| s.document.as_ref() == Some(&self.snapshot.0))
     }
     pub(crate) async fn current(&self) -> bool {
+        self.current_tracked(None).await
+    }
+    pub(crate) async fn current_tracked(&self,activity:Option<std::sync::Arc<()>>) -> bool {
         self.same_main()
-            && read_attested_scope(&self.window, &self.state, Duration::from_millis(350))
+            && read_attested_scope_tracked(&self.window, &self.state, Duration::from_millis(350),activity)
                 .await
                 .is_ok_and(|(doc, scope)| ObservationOwner(doc, scope) == self.snapshot)
             && self.same_main()

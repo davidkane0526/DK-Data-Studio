@@ -10,6 +10,73 @@ use tokio_rustls::{TlsAcceptor,TlsConnector};
 use serde_json::{json,Value};
 use ring::rand::{SecureRandom,SystemRandom};
 const ALPN:&[u8]=b"dkds-paired-status-mcp/1";
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Purpose{Status,#[cfg(feature="paired-test-context-candidate")] Context}
+impl Purpose{
+    fn alpn(self)->&'static [u8]{match self{Self::Status=>ALPN,#[cfg(feature="paired-test-context-candidate")] Self::Context=>b"dkds-paired-test-context-mcp/1"}}
+    fn list(self)->&'static str{match self{Self::Status=>"tools/list",#[cfg(feature="paired-test-context-candidate")] Self::Context=>"resources/list"}}
+    fn allowed(self,v:&Value)->bool{match self{Self::Status=>codec::parse_op(v).is_some(),#[cfg(feature="paired-test-context-candidate")] Self::Context=>context_codec::parse_op(v).is_some()}}
+    fn rpc_error(self,v:&Value)->Value{match self{Self::Status=>codec::rpc_error_request(v),#[cfg(feature="paired-test-context-candidate")] Self::Context=>context_codec::rpc_error_request(v)}}
+    fn validate(self,v:&Value,r:&Value)->Result<()>{match self{Self::Status=>codec::validate(v,r),#[cfg(feature="paired-test-context-candidate")] Self::Context=>context_codec::validate(v,r)}}
+}
+#[cfg(feature="paired-test-context-candidate")]
+use super::super::scoped_test_context_codec as context_codec;
+#[cfg(feature="paired-test-context-candidate")]
+pub(crate) use context_codec::{TestContext,Connection,TestKind,ActiveRun,RunState,RunKind};
+#[cfg(all(windows,feature="paired-test-context-candidate"))]
+pub(crate) type ContextRead=Arc<dyn Fn(tauri::WebviewWindow,Arc<()>)->std::pin::Pin<Box<dyn std::future::Future<Output=Result<TestContext>>+Send>>+Send+Sync>;
+#[cfg(all(windows,feature="paired-test-context-candidate"))]
+type ContextCheck=Arc<dyn Fn()->std::pin::Pin<Box<dyn std::future::Future<Output=bool>+Send>>+Send+Sync>;
+#[cfg(all(windows,feature="paired-test-context-candidate"))]
+type ContextFetch=Arc<dyn Fn(Arc<()>)->std::pin::Pin<Box<dyn std::future::Future<Output=Result<TestContext>>+Send>>+Send+Sync>;
+#[cfg(all(windows,feature="paired-test-context-candidate"))]
+#[derive(Clone)]
+pub(crate) struct TestContextSource{check:ContextCheck,fetch:ContextFetch}
+#[cfg(all(windows,feature="paired-test-context-candidate"))]
+impl TestContextSource{
+    // Capture the precise original native scope once, not whichever scope
+    // happens to be active when the remote request arrives.
+    pub(crate) async fn capture(app:&tauri::AppHandle,activity:Arc<()>,read:ContextRead)->Result<Self>{
+        let owner=Arc::new(crate::lan_project_native::ReceiverScope::capture_tracked(app,Some(activity.clone())).await.ok_or_else(reject)?);
+        let window=owner.window().clone();
+        let check:ContextCheck=Arc::new(move||{let owner=owner.clone();let activity=activity.clone();Box::pin(async move{owner.current_tracked(Some(activity)).await})});
+        let fetch:ContextFetch=Arc::new(move|receipt|read(window.clone(),receipt));
+        Ok(Self{check,fetch})
+    }
+    pub(crate) async fn current(&self)->bool{(self.check)().await}
+    async fn read(&self,lease:&PurposeLease)->Result<TestContext>{
+        if !lease.live()||!self.current().await||!lease.live(){return Err(reject().into())}
+        let activity=lease.activity.clone().ok_or_else(reject)?;
+        // Native WebView2 callback must retain this receipt independently
+        // until its actual completion, even if this future is cancelled.
+        let result=(self.fetch)(activity).await?;
+        if !result.checked()||!lease.live()||!self.current().await||!lease.live(){return Err(reject().into())}
+        Ok(result)
+    }
+}
+#[derive(Clone)]
+enum Data{
+    Status{owner:u64,cache:Arc<StatusCache>},
+    #[cfg(all(windows,feature="paired-test-context-candidate"))] Context(TestContextSource),
+}
+impl Data{
+    fn purpose(&self)->Purpose{match self{Self::Status{..}=>Purpose::Status,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Purpose::Context}}
+    fn immediate(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>true}}
+    fn check_interval(&self)->Duration{match self{Self::Status{..}=>CHECK,#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(_)=>Duration::from_secs(2)}}
+    async fn current(&self)->bool{match self{Self::Status{owner,cache}=>cache.current(*owner),#[cfg(all(windows,feature="paired-test-context-candidate"))] Self::Context(source)=>source.current().await}}
+    async fn response(&self,v:&Value,lease:&PurposeLease)->Result<Value>{
+        match self{
+            Self::Status{owner,cache}=>codec::response(v,codec::parse_op(v).ok_or_else(reject)?,cache,*owner),
+            #[cfg(all(windows,feature="paired-test-context-candidate"))]
+            Self::Context(source)=>{
+                let op=context_codec::parse_op(v).ok_or_else(reject)?;
+                let snapshot=if op==context_codec::Op::Read{Some(source.read(lease).await?)}else{None};
+                if !lease.live()||!source.current().await||!lease.live(){return Err(reject().into())}
+                context_codec::response(v,op,snapshot)
+            }
+        }
+    }
+}
 const MAX_STREAMS:usize=4;
 const CHECK:Duration=Duration::from_millis(400);
 
@@ -30,30 +97,34 @@ impl PeerPlan {
         self.scope.current()&&port>=1024&&!matches!(port,8766|8767|8768)&&self.scope.allows_port(port)&&
         target.is_none_or(|t|t.port()==port&&self.scope.admits(SocketAddrV4::new(self.scope.ip(),1),t.into()))
     }
-    fn tls_server(&self)->Result<Arc<rustls::ServerConfig>>{
+    fn tls_server(&self,purpose:Purpose)->Result<Arc<rustls::ServerConfig>>{
         let mut c=server_config(self.key.clone(),self.card.public_key)?;
-        Arc::get_mut(&mut c).ok_or_else(reject)?.alpn_protocols=vec![ALPN.to_vec()];Ok(c)
+        Arc::get_mut(&mut c).ok_or_else(reject)?.alpn_protocols=vec![purpose.alpn().to_vec()];Ok(c)
     }
-    fn tls_client(&self)->Result<Arc<rustls::ClientConfig>>{
+    fn tls_client(&self,purpose:Purpose)->Result<Arc<rustls::ClientConfig>>{
         let mut c=client_config(self.key.clone(),self.card.public_key)?;
-        Arc::get_mut(&mut c).ok_or_else(reject)?.alpn_protocols=vec![ALPN.to_vec()];Ok(c)
+        Arc::get_mut(&mut c).ok_or_else(reject)?.alpn_protocols=vec![purpose.alpn().to_vec()];Ok(c)
     }
 }
 type Current=Arc<dyn Fn(&PeerPlan)->bool+Send+Sync>;
 #[derive(Clone)]
-pub(crate) struct PurposeLease{plan:Arc<PeerPlan>,active:Arc<AtomicBool>,cancel:watch::Sender<bool>,current:Current,activity:Option<Arc<()>>}
+pub(crate) struct PurposeLease{plan:Arc<PeerPlan>,active:Arc<AtomicBool>,cancel:watch::Sender<bool>,current:Current,activity:Option<Arc<()>>,purpose:Purpose}
 impl PurposeLease {
     // Native product caller constructs this only after the exact purpose
     // dialog returned OK and owner/trust generation has been revalidated.
     pub(crate) fn grant(plan:PeerPlan,current:Current)->Result<Self>{
-        Self::grant_inner(plan,current,None)
+        Self::grant_inner(plan,current,None,Purpose::Status)
     }
     pub(crate) fn grant_tracked(plan:PeerPlan,current:Current,activity:Arc<()>)->Result<Self>{
-        Self::grant_inner(plan,current,Some(activity))
+        Self::grant_inner(plan,current,Some(activity),Purpose::Status)
     }
-    fn grant_inner(plan:PeerPlan,current:Current,activity:Option<Arc<()>>)->Result<Self>{
+    #[cfg(feature="paired-test-context-candidate")]
+    pub(crate) fn grant_context_tracked(plan:PeerPlan,current:Current,activity:Arc<()>)->Result<Self>{
+        Self::grant_inner(plan,current,Some(activity),Purpose::Context)
+    }
+    fn grant_inner(plan:PeerPlan,current:Current,activity:Option<Arc<()>>,purpose:Purpose)->Result<Self>{
         let(cancel,_)=watch::channel(false);
-        let out=Self{plan:Arc::new(plan),active:Arc::new(AtomicBool::new(true)),cancel,current,activity};
+        let out=Self{plan:Arc::new(plan),active:Arc::new(AtomicBool::new(true)),cancel,current,activity,purpose};
         if !out.live(){return Err(reject().into())}Ok(out)
     }
     // Control handle does not prolong activity after the actor and every
@@ -72,20 +143,20 @@ impl PurposeLease {
             SocketAddr::V4(s)=>self.plan.scope.admits(s,addr.into()),_=>false})
     }
 }
-async fn serve_one(tcp:TcpStream,addr:SocketAddrV4,lease:PurposeLease,owner:u64,cache:Arc<StatusCache>)->Result<()>{
-    if !lease.live()||!lease.provider_socket(&tcp,addr)||!cache.current(owner){return Err(reject().into())}
+async fn serve_one(tcp:TcpStream,addr:SocketAddrV4,lease:PurposeLease,data:Data)->Result<()>{
+    if !lease.live()||!lease.provider_socket(&tcp,addr)||!data.current().await||!lease.live(){return Err(reject().into())}
     let end=Instant::now()+DEADLINE;
-    let mut stream=timeout_at(end,TlsAcceptor::from(lease.plan.tls_server()?).accept(tcp)).await??;
+    let mut stream=timeout_at(end,TlsAcceptor::from(lease.plan.tls_server(lease.purpose)?).accept(tcp)).await??;
     let current=|s:&tokio_rustls::server::TlsStream<TcpStream>|{
-        let(t,c)=s.get_ref();lease.live()&&cache.current(owner)&&lease.provider_socket(t,addr)&&c.alpn_protocol()==Some(ALPN)&&peer_cert(c.peer_certificates(),lease.plan.card.public_key)
+        let(t,c)=s.get_ref();lease.live()&&lease.provider_socket(t,addr)&&c.alpn_protocol()==Some(lease.purpose.alpn())&&peer_cert(c.peer_certificates(),lease.plan.card.public_key)
     };
     if !current(&stream){return Err(reject().into())}
     let raw=read_frame(&mut stream,end).await?;
     if !current(&stream){return Err(reject().into())}
     let v:Value=serde_json::from_slice(&raw)?;
-    let op=codec::parse_op(&v).ok_or_else(reject)?;
-    let r=codec::response(&v,op,&cache,owner)?;
-    if !current(&stream){return Err(reject().into())}
+    if !data.current().await||!current(&stream){return Err(reject().into())}
+    let r=timeout_at(end,data.response(&v,&lease)).await??;
+    if !data.current().await||!current(&stream){return Err(reject().into())}
     write_frame(&mut stream,end,&serde_json::to_vec(&r)?).await
 }
 
@@ -94,22 +165,30 @@ pub(crate) struct Provider{
 }
 impl Provider{
     pub(crate) async fn open(lease:PurposeLease,port:u16,owner:u64,cache:Arc<StatusCache>)->Result<Self>{
-        if !lease.live()||!cache.current(owner)||!lease.plan.route_valid(port,None){return Err(reject().into())}
+        Self::open_data(lease,port,Data::Status{owner,cache}).await
+    }
+    #[cfg(all(windows,feature="paired-test-context-candidate"))]
+    pub(crate) async fn open_context(lease:PurposeLease,port:u16,source:TestContextSource)->Result<Self>{
+        Self::open_data(lease,port,Data::Context(source)).await
+    }
+    async fn open_data(lease:PurposeLease,port:u16,data:Data)->Result<Self>{
+        if lease.purpose!=data.purpose()||!lease.live()||!data.current().await||!lease.live()||!lease.plan.route_valid(port,None){return Err(reject().into())}
         let addr=SocketAddrV4::new(lease.plan.scope.ip(),port);let socket=TcpSocket::new_v4()?;
         socket.bind(addr.into())?;let listener=socket.listen(MAX_STREAMS as u32)?;
-        if listener.local_addr().ok()!=Some(addr.into())||!lease.live()||!cache.current(owner){return Err(reject().into())}
+        if listener.local_addr().ok()!=Some(addr.into())||!lease.live()||!data.current().await||!lease.live(){return Err(reject().into())}
         let l=lease.clone();let running=tokio::spawn(async move{
             let mut streams=JoinSet::new();let slots=Arc::new(Semaphore::new(MAX_STREAMS));
+            let mut tick=tokio::time::interval(data.check_interval());tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                if !l.live()||!cache.current(owner){break}
+                if !l.live()||!data.immediate(){break}
                 tokio::select! {
                     biased;
                     _=l.cancelled()=>break,
-                    _=tokio::time::sleep(CHECK)=>{},
+                    _=tick.tick()=>{if !data.current().await||!l.live(){break}},
                     next=listener.accept()=>{let Ok((tcp,remote))=next else{break};if !l.plan.scope.admits(addr,remote){continue}
                         let Ok(slot)=slots.clone().try_acquire_owned()else{continue};
-                        let lease=l.clone();let cache=cache.clone();
-                        streams.spawn(async move{let _slot=slot;let _=serve_one(tcp,addr,lease,owner,cache).await;});
+                        let lease=l.clone();let data=data.clone();
+                        streams.spawn(async move{let _slot=slot;let _=serve_one(tcp,addr,lease,data).await;});
                     },
                     _=streams.join_next(),if !streams.is_empty()=>{},
                 }
@@ -130,14 +209,14 @@ async fn request(lease:&PurposeLease,addr:SocketAddrV4,v:&Value)->Result<Value>{
     let socket=TcpSocket::new_v4()?;socket.bind(SocketAddrV4::new(lease.plan.scope.ip(),0).into())?;
     let tcp=timeout_at(end,socket.connect(addr.into())).await??;
     if !lease.client_socket(&tcp,addr)||!lease.live(){return Err(reject().into())}
-    let mut stream=timeout_at(end,TlsConnector::from(lease.plan.tls_client()?).connect(rustls::pki_types::ServerName::try_from(NAME)?,tcp)).await??;
+    let mut stream=timeout_at(end,TlsConnector::from(lease.plan.tls_client(lease.purpose)?).connect(rustls::pki_types::ServerName::try_from(NAME)?,tcp)).await??;
     let current=|s:&tokio_rustls::client::TlsStream<TcpStream>|{
-        let(t,c)=s.get_ref();lease.live()&&lease.client_socket(t,addr)&&c.alpn_protocol()==Some(ALPN)&&peer_cert(c.peer_certificates(),lease.plan.card.public_key)};
+        let(t,c)=s.get_ref();lease.live()&&lease.client_socket(t,addr)&&c.alpn_protocol()==Some(lease.purpose.alpn())&&peer_cert(c.peer_certificates(),lease.plan.card.public_key)};
     if !current(&stream){return Err(reject().into())}
     write_frame(&mut stream,end,&serde_json::to_vec(v)?).await?;
     let r:Value=serde_json::from_slice(&read_frame(&mut stream,end).await?)?;
     if !current(&stream){return Err(reject().into())}
-    codec::validate(v,&r)?;Ok(r)
+    lease.purpose.validate(v,&r)?;Ok(r)
 }
 pub(crate) struct Receiver{
     target:SocketAddrV4,addr:SocketAddr,token:Arc<str>,lease:PurposeLease,task:Option<JoinHandle<()>>,
@@ -147,7 +226,7 @@ impl Receiver{
         if !lease.live()||!lease.plan.route_valid(target.port(),Some(target)){return Err(reject().into())}
         let init=json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":crate::mcp_http::VERSION,"capabilities":{},"clientInfo":{"name":"DKDS paired MCP","version":"1"}}});
         request(&lease,target,&init).await?;
-        request(&lease,target,&json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})).await?;
+        request(&lease,target,&json!({"jsonrpc":"2.0","id":2,"method":lease.purpose.list(),"params":{}})).await?;
         if !lease.live(){return Err(reject().into())}
         let listener=crate::mcp_http::bind(0,false).await?;let addr=listener.local_addr()?;
         if !addr.ip().is_loopback()||!lease.live(){return Err(reject().into())}
@@ -172,7 +251,7 @@ impl Receiver{
                      let(body,protocol)=parcel.scoped_status_request();
                      if body.len()>LIMIT||!matches!(protocol,""|crate::mcp_http::VERSION|"2025-11-25"){return Err("配对 MCP 请求无效。".into())}
                      let v:Value=serde_json::from_str(body).map_err(|_|"配对 MCP 请求无效。")?;
-                     if codec::parse_op(&v).is_none(){return Ok(codec::rpc_error_request(&v))}
+                     if !l.purpose.allowed(&v){return Ok(l.purpose.rpc_error(&v))}
                      if !l.live(){return Err("配对 MCP 授权已停止。".into())}
                      request(&l,target,&v).await.map_err(|_|"配对 DKTS 状态不可用。".into())
                  }},stop).await;
@@ -283,5 +362,50 @@ mod tests {
         let Reservation::Ready(w)=gate.reserve(&owner,&gate_provider,probe).unwrap()else{panic!("stopped scope must become idle")};
         assert!(gate.verify_idle(&w,probe));gate.abort(&w).unwrap();
         println!("PAIRED MCP PRODUCT TRANSPORT: exactBoundSyntheticEndpoints=true standardLocalHTTP=true toolListCount=1 remoteStopClosesAdapter=true");
+    }
+    #[cfg(all(windows,feature="paired-test-context-candidate"))]
+    #[tokio::test]
+    async fn context_read_rejects_owner_change_and_revocation_during_fetch(){
+        use std::sync::atomic::{AtomicU64,Ordering};
+        let a=key();let b=key();let bid=id("context-peer");
+        let ba=book(&a,bid.clone(),&b);
+        let owner=Arc::new(AtomicU64::new(1));
+        let allowed=Arc::new(AtomicBool::new(true));
+        let grant={let allowed=allowed.clone();PurposeLease::grant_context_tracked(plan(&ba,a.clone(),bid.clone()),Arc::new(move|_|allowed.load(Ordering::Acquire)),Arc::new(())).unwrap()};
+        let check:ContextCheck={let owner=owner.clone();Arc::new(move||{let owner=owner.clone();Box::pin(async move{owner.load(Ordering::Acquire)==1})})};
+        fn snapshot()->TestContext{TestContext{schema:1,version:"0.8.284".into(),connection:Connection::Connected,selected_test_kind:Some(TestKind::PmuSmuCorun),active_run:None,shutdown_unknown:false}}
+        let good=TestContextSource{check:check.clone(),fetch:Arc::new(|_receipt|Box::pin(async{Ok(snapshot())}))};
+        assert_eq!(good.read(&grant).await.unwrap(),snapshot());
+        let changed=TestContextSource{check:check.clone(),fetch:{let owner=owner.clone();Arc::new(move|_receipt|{let owner=owner.clone();Box::pin(async move{owner.store(2,Ordering::Release);Ok(snapshot())})})}};
+        assert!(changed.read(&grant).await.is_err());
+        owner.store(1,Ordering::Release);
+        let revoked=TestContextSource{check,fetch:{let allowed=allowed.clone();Arc::new(move|_receipt|{let allowed=allowed.clone();Box::pin(async move{allowed.store(false,Ordering::Release);Ok(snapshot())})})}};
+        assert!(revoked.read(&grant).await.is_err());
+    }
+
+    #[cfg(all(windows,feature="paired-test-context-candidate"))]
+    #[tokio::test]
+    async fn context_transport_exact_resource_and_distinct_status_alpn(){
+        let a=key();let b=key();let aid=id("context-a");let bid=id("context-b");let remote=spare().await;
+        let ba=book(&a,bid.clone(),&b);let bb=book(&b,aid.clone(),&a);
+        let mk=|p|PurposeLease::grant_context_tracked(p,Arc::new(|_|true),Arc::new(())).unwrap();
+        let ready=Arc::new(AtomicBool::new(true));
+        let src=TestContextSource{check:{let ready=ready.clone();Arc::new(move||{let ready=ready.clone();Box::pin(async move{ready.load(Ordering::Acquire)})})},fetch:Arc::new(|_receipt|Box::pin(async{Ok(TestContext{schema:1,version:"0.8.284".into(),connection:Connection::Connected,selected_test_kind:Some(TestKind::Dc),active_run:None,shutdown_unknown:false})}))};
+        let wrong=PurposeLease::grant(plan(&ba,a.clone(),bid.clone()),Arc::new(|_|true)).unwrap();
+        assert!(Provider::open_context(wrong,remote.port(),src.clone()).await.is_err());
+        let provider=Provider::open_context(mk(plan(&ba,a,bid)),remote.port(),src).await.unwrap();
+        let wrong=PurposeLease::grant(plan(&bb,b.clone(),aid.clone()),Arc::new(|_|true)).unwrap();
+        assert!(Receiver::connect(wrong,remote).await.is_err(),"status grant cannot negotiate current-test ALPN");
+        let receiver=Receiver::connect(mk(plan(&bb,b,aid)),remote).await.unwrap();
+        let(url,token)=receiver.copy().unwrap();
+        let list=json!({"jsonrpc":"2.0","id":1,"method":"resources/list","params":{}});
+        assert_eq!(post(&url,&token,list).await.1["result"]["resources"][0]["uri"],context_codec::URI);
+        let read=json!({"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":context_codec::URI}});
+        let(code,reply)=post(&url,&token,read.clone()).await;assert_eq!(code,200);assert!(context_codec::validate(&read,&reply).is_ok());
+        assert_eq!(post(&url,&token,json!({"jsonrpc":"2.0","id":3,"method":"tools/list"})).await.1["error"]["code"],-32601);
+        ready.store(false,Ordering::Release);
+        let end=Instant::now()+Duration::from_secs(10);
+        while provider.active()||receiver.active(){assert!(Instant::now()<end);tokio::time::sleep(Duration::from_millis(50)).await;}
+        provider.stop().await;receiver.stop().await;
     }
 }

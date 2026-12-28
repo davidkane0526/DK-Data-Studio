@@ -1,0 +1,36 @@
+name: Paired current test context fixture
+on:
+  push:
+    branches: [proof/paired-mcp-context-64]
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/paired-mcp-context-64' && contains(github.event.head_commit.message, '[paired-mcp-context-64-proof]')
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      DKDS_TAURI_TOP_PREVIEW: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/mcp-paired-peer-settings.test.cjs tests/tauri-paired-peer-ui.test.cjs tests/tauri-mcp-host.test.cjs
+      - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - run: node scripts/prepare-tauri-desktop.cjs
+      - name: Verify independent current-test resource, status regression, owner lifetime and ordinary HTTP
+        shell: pwsh
+        run: |
+          $flags='paired-test-context-candidate,preview-updater,official-hot-main,native-project-sharing,top-ci'
+          foreach($name in @('mcp_peer_challenge','mcp_peer_ipc','connectivity_hot_idle','lan_project_native','mcp_http')){
+            cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features $flags $name -- --nocapture
+            if($LASTEXITCODE -ne 0){throw "Native $name regression failed"}
+          }
+          $ordinary='custom-protocol,experimental-top,preview-updater,native-project-sharing,native-window-recording-internal,paired-peer,official-hot-main'
+          cargo +stable check --locked --release --manifest-path src-tauri/Cargo.toml --features $ordinary
+          if($LASTEXITCODE -ne 0){throw 'Default feature-off release host failed to compile'}
+          cargo +stable check --locked --release --manifest-path src-tauri/Cargo.toml --features "$ordinary,paired-status-mcp-candidate"
+          if($LASTEXITCODE -ne 0){throw 'Status-only release host failed to compile'}

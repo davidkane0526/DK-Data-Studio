@@ -642,3 +642,7 @@ mod paired_handshake_fixture;
 #[cfg(any(test, feature = "paired-status-mcp-candidate"))]
 #[path = "mcp_peer_scoped_status_codec.rs"]
 mod scoped_status_codec;
+
+#[cfg(feature="paired-test-context-candidate")]
+#[path="mcp_peer_scoped_test_context_codec.rs"]
+mod scoped_test_context_codec;

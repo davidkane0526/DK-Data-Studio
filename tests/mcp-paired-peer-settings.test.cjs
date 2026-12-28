@@ -4,13 +4,17 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const src=fs.readFileSync(require.resolve('../src/plugins/connectivity-center/agent-settings.js'),'utf8');
-function peerHarness(nativeCredentials,supported=true,scopedSupported=false){
+function peerHarness(nativeCredentials,supported=true,scopedSupported=false,contextSupported=false){
   // Include the actual markup constant used by the lazy mounting path.
   const peerSource=src.slice(src.indexOf('  const peerMarkup='),src.indexOf('  function mcpPresentation('));
   const mount=vm.runInNewContext(peerSource+'\nmountPeer');
   const elements=new Map(),handlers=new Map(),requests=[],messages=[],lookups=[],copies=[];
-  const mcp={supported:scopedSupported,providerAvailable:true,serving:null,client:null};
-  const el=id=>({id,value:id==='dkaiPeerMcpPort'?'8769':'',hidden:false,classList:{toggle(_,v){},remove(){}},replaceChildren(){this.value='';},ownerDocument:{createElement:()=>({})},setAttribute(){}});
+  const mcp={supported:scopedSupported,contextSupported,providerAvailable:true,serving:null,client:null};
+  const el=id=>{
+    const node={id,value:id==='dkaiPeerMcpPort'?'8769':id==='dkaiPeerMcpPurpose'?'status':'',hidden:false,replaceChildren(){this.value='';},ownerDocument:{createElement:()=>({})},setAttribute(){}};
+    node.classList={toggle(name,v){if(name==='hidden')node.hidden=v;},remove(name){if(name==='hidden')node.hidden=false;}};
+    return node;
+  };
   // The only peer-adjacent node present prior to mounting.
   elements.set('#dkaiPairedStatusSlot',el('dkaiPairedStatusSlot'));
   const element=id=>{lookups.push(id);return elements.get(id)||null;};
@@ -25,8 +29,8 @@ function peerHarness(nativeCredentials,supported=true,scopedSupported=false){
     connectivity:{mcp:{nativeCredentials,pairedPeer:async request=>{
       requests.push(JSON.parse(JSON.stringify(request)));
       if(request.action.startsWith('mcp_')){
-        if(request.action==='mcp_start')mcp.serving={peer:request.peer,address:request.address+':'+request.port};
-        if(request.action==='mcp_connect')mcp.client={peer:request.peer,target:request.target,address:'http://127.0.0.1:55000/mcp'};
+        if(request.action==='mcp_start')mcp.serving={peer:request.peer,address:request.address+':'+request.port,purpose:request.purpose||'status'};
+        if(request.action==='mcp_connect')mcp.client={peer:request.peer,target:request.target,address:'http://127.0.0.1:55000/mcp',purpose:request.purpose||'status'};
         if(request.action==='mcp_stop')mcp.serving=null;
         if(request.action==='mcp_disconnect')mcp.client=null;
         if(request.action==='mcp_copy')return {url:mcp.client.address,token:'synthetic-token-only-copy'};
@@ -129,4 +133,42 @@ test('only explicit status-scope actions use selected pairing, independent port 
   await h.click('McpStop');
   assert.deepEqual(h.requests.at(-2),{action:'mcp_stop'});
   assert.equal(h.element('#dkaiPeerMcpStop').disabled,true);
+});
+
+
+test('status-only native hosts hide purpose selection and never send unsupported context',async()=>{
+  const h=peerHarness(true,true,true,false);await h.refresh();
+  assert.equal(h.element('#dkaiPeerMcpPurposeField').hidden,true);
+  assert.equal(h.element('#dkaiPeerMcpPurpose').disabled,true);
+  h.element('#dkaiPeerMcpPurpose').value='current-test'; // a stale renderer draft is discarded
+  await h.click('McpStart');
+  assert.equal(h.requests.at(-2).action,'mcp_start');
+  assert.equal(h.requests.at(-2).purpose,undefined);
+  assert.equal(h.element('#dkaiPeerMcpPurpose').value,'status');
+  assert(h.messages.includes('开放 MCP 状态'));
+  assert(h.messages.includes('连接对方 MCP'));
+});
+test('current-test purpose is explicit, independent, and copies the actual connected scope',async()=>{
+  const h=peerHarness(true,true,true,true);await h.refresh();
+  const selector=h.element('#dkaiPeerMcpPurpose');
+  assert.equal(h.element('#dkaiPeerMcpPurposeField').hidden,false);
+  assert.equal(selector.value,'status');
+  assert.deepEqual(h.requests,[{action:'status'},{action:'mcp_status'}]);
+  selector.value='current-test';h.handlers.get('dkaiPeerMcpPurposechange')();
+  assert(h.messages.includes('开放当前测试 MCP'));
+  assert(h.messages.includes('连接当前测试 MCP'));
+  assert.equal(h.requests.length,2); // selection never opens or connects
+  await h.click('McpStart');
+  assert.deepEqual(h.requests.at(-2),{action:'mcp_start',peer:'peer',fingerprint:'fp',revision:3,index:5,address:'192.168.0.2',port:8769,purpose:'current-test'});
+  assert(h.messages.some(m=>m.startsWith('已开放 · 当前测试')));
+  h.element('#dkaiPeerTarget').value='192.168.0.3';
+  await h.click('McpConnect');
+  assert.deepEqual(h.requests.at(-2),{action:'mcp_connect',peer:'peer',fingerprint:'fp',revision:3,index:5,address:'192.168.0.2',port:8769,purpose:'current-test',target:'192.168.0.3'});
+  assert(h.messages.some(m=>m.startsWith('对方：当前测试')));
+  selector.value='status';h.handlers.get('dkaiPeerMcpPurposechange')();
+  await h.click('McpCopy'); // switching the draft does not relabel the existing authorized channel
+  assert.deepEqual(JSON.parse(h.copies[0]),{mcpServers:{'dkts-paired-current-test':{url:'http://127.0.0.1:55000/mcp',headers:{'x-dkds-token':'synthetic-token-only-copy'}}}});
+  assert(!h.messages.some(m=>m.includes('synthetic-token-only-copy')));
+  await h.click('McpDisconnect');await h.click('McpStop');
+  assert.equal(h.element('#dkaiPeerMcpCopy').disabled,true);
 });
