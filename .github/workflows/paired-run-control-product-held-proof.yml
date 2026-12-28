@@ -47,8 +47,30 @@ jobs:
           Write-Output 'Actual standard user token confirmed (not administrator).'
           # A shared parent-runner temp would grant mutation to another
           # user's SID. Use the actual standard token's native profile.
-          $local=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
-          if([string]::IsNullOrWhiteSpace($local) -or !(Test-Path -LiteralPath $local -PathType Container)){throw 'Actual standard native LocalAppData unavailable'}
+          # PowerShell's .NET KnownFolder lookup inherited the parent
+          # environment. Ask the actual current token's native profile.
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          using System.ComponentModel;
+          public static class DkdsNativeProfile {
+            [DllImport("userenv.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+            static extern bool GetUserProfileDirectory(IntPtr token,StringBuilder path,ref uint size);
+            public static string Profile(IntPtr token){
+              uint n=0;GetUserProfileDirectory(token,null,ref n);
+              if(n==0||n>32768)throw new Win32Exception(Marshal.GetLastWin32Error());
+              var path=new StringBuilder((int)n);
+              if(!GetUserProfileDirectory(token,path,ref n))throw new Win32Exception(Marshal.GetLastWin32Error());
+              return path.ToString();
+            }
+          }
+          "@
+          $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+          $local=Join-Path ([DkdsNativeProfile]::Profile($identity.AccessToken.DangerousGetHandle())) 'AppData\Local'
+          if(!(Test-Path -LiteralPath $local -PathType Container)){throw 'Actual standard token local profile unavailable'}
+          if((Get-Acl -LiteralPath $local).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value){throw 'Actual standard local profile owner mismatch'}
+          Write-Output 'Native profile resolved with current token and exact owner verified.'
           $tmp=Join-Path $local ('DKDS-ACL-proof-'+[Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $tmp -ErrorAction Stop|Out-Null
           try {
@@ -76,18 +98,24 @@ jobs:
             if(Test-Path -LiteralPath $proof){Remove-Item -LiteralPath $proof -Recurse -Force -ErrorAction SilentlyContinue}
           }
       - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
         with:
           node-version: '22'
       - run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+        if: ${{ !cancelled() }}
       - run: node scripts/prepare-tauri-desktop.cjs
+        if: ${{ !cancelled() }}
       - name: Atomic append-only raw publication vs ordinary user editing
+        if: ${{ !cancelled() }}
         run: node --test tests/artifact-store-module-boundary.test.cjs
       - name: Build and run actual Windows native private profile tests, no top-ci and no instrument
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --features custom-protocol,paired-run-product-candidate mcp_peer_run_product:: -- --test-threads=1
           if($LASTEXITCODE -ne 0){throw 'Held production candidate failed native Windows tests'}
       - name: Build ordinary candidate feature-off gate (type check, no publication)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           cargo +stable check --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,paired-test-context-candidate,official-hot-main
