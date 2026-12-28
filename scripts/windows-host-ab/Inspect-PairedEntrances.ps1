@@ -140,6 +140,26 @@ function Inspect($brand,$repo,$p,$pub){
      $child=Start-Process -FilePath $exe -WorkingDirectory $dest -PassThru
      Click $child @('软件管理 ▾','软件管理')
      Click $child @('局域网网页版')
+     $entry=Observe $child @('跨电脑工程') $false $true 40
+     Write-Host ("SIGNED PROJECT ENTRY UI: "+([pscustomobject]@{brand=$brand;version=$p.version;present=$true;offscreen=$entry.Current.IsOffscreen;enabled=$entry.Current.IsEnabled}|ConvertTo-Json -Compress))
+     if($entry.Current.IsOffscreen){
+       [object]$scroll=$null
+       if($entry.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern,[ref]$scroll)){
+          ([System.Windows.Automation.ScrollItemPattern]$scroll).ScrollIntoView();Start-Sleep -Milliseconds 250
+       }else{
+          # Is the visible LAN settings control inside a scrollable surface?
+          # Only move its own supported UIA ancestor, never a generic remote command.
+          $node=$entry;$walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker
+          for($n=0;$n -lt 8 -and $node;$n++){
+             [object]$parentScroll=$null
+             if($node.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern,[ref]$parentScroll)){
+                $pattern=[System.Windows.Automation.ScrollPattern]$parentScroll
+                if($pattern.Current.VerticallyScrollable){$pattern.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,100);Start-Sleep -Milliseconds 200;break}
+             }
+             $node=$walker.GetParent($node)
+          }
+       }
+     }
      Click $child @('跨电脑工程')
      $share=Observe $child @('共享当前工程') $true $false
      $receive=Observe $child @('查看对方工程') $true $false
