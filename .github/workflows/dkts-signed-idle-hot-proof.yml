@@ -1,0 +1,23 @@
+name: Signed DKTS 0.3.182 idle official hot update red proof
+on:
+  push:
+    branches: [proof/dkts-182-hot-idle]
+permissions:
+  contents: read
+jobs:
+  signed-idle:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/dkts-182-hot-idle' && contains(github.event.head_commit.message, '[signed-idle-hot-red]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./scripts/windows-host-ab/Probe-DktsIdleOfficialUpdate.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-signed-idle-hot-red
+          path: ${{ runner.temp }}/dkts-182-hot-idle-red.json
+          if-no-files-found: warn
