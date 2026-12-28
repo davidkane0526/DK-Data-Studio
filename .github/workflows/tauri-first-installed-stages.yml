@@ -1,0 +1,24 @@
+name: Signed Tauri .68 actual first installed launch stage isolation
+on:
+  push:
+    branches: [proof/tauri-first-install-stages-68]
+permissions:
+  contents: read
+jobs:
+  first-visible-windows:
+    if: github.repository == 'davidkane0526/DK-Data-Studio' && github.ref == 'refs/heads/proof/tauri-first-install-stages-68' && contains(github.event.head_commit.message, '[tauri-first-show-trace-68]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Actual signed installer, five separate native-ready and post-ready Tools launch traces on one hosted image
+        shell: pwsh
+        run: ./scripts/windows-host-ab/Measure-TauriFirstShow.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tauri-first-installed-stage-observations
+          path: ${{ runner.temp }}/tauri-first-show-observations.json
+          if-no-files-found: warn
