@@ -48,6 +48,8 @@ ring = "=0.17.14"
 [features]
 companion-loopback = ["dep:rustls","dep:rcgen","dep:tokio-rustls"]
 paired-peer = ["companion-loopback","dep:ring"]
+# Unreleased, independently authorized one-tool paired MCP candidate.
+paired-status-mcp-candidate = ["paired-peer"]
 custom-protocol = ["tauri/custom-protocol"]
 experimental-top = []
 # Native owner and project-wide read-only sharing for the signed Windows host.

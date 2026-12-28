@@ -37,6 +37,11 @@ pub struct Parcel {
     protocol_version: String,
 }
 
+#[cfg(feature="paired-status-mcp-candidate")]
+impl Parcel {
+    pub(crate) fn scoped_status_request(&self)->(&str,&str){(&self.body,&self.protocol_version)}
+}
+
 #[cfg(test)]
 impl Parcel {
     pub(crate) fn paired_fixture_request(&self) -> (&str, &str) {
