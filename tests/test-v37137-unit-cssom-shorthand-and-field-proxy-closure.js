@@ -18,7 +18,7 @@ const dc=read('src/plugins/data-center/unit-presentation.js');
 // generic AnalysisWorkbench button geometry must never touch that Field proxy.
 assert(/\.dkds-analysis-workbench button:not\(\s*\.dkds-field-control,/.test(workbenchCss),
   'AnalysisWorkbench generic button geometry must exclude canonical Field proxy buttons.');
-assert(workbenchCss.includes('min-height:var(--dkds-workbench-button-min-height)')&&workbenchCss.includes('padding:4px var(--plugin-control-pad-x)'),
+assert(workbenchCss.includes('min-height:var(--dkds-workbench-button-min-height)')&&workbenchCss.includes('padding-block:var(--dkds-action-optic-top,4px) var(--dkds-action-optic-bottom,4px)')&&workbenchCss.includes('padding-inline:var(--dkds-action-optic-start,var(--plugin-control-pad-x)) var(--dkds-action-optic-end,var(--plugin-control-pad-x))'),
   'The generic button fallback remains available for real workbench actions.');
 
 // Unit Layout supports shorthand geometry. Applying a shorthand and then

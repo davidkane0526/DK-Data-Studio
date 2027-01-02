@@ -600,8 +600,10 @@ textarea:not(.dkds-field-control):not(.dkds-analysis-workbench *):not(.schema-pa
   white-space:nowrap;
   height:var(--dkds-plugin-manager-toolbar-action-height);
   min-height:var(--dkds-plugin-manager-toolbar-action-height);
-  padding-block:var(--dkds-plugin-manager-toolbar-action-padding-block);
-  padding-inline:var(--dkds-plugin-manager-toolbar-action-padding-inline);
+  --dkds-action-block-base:var(--dkds-plugin-manager-toolbar-action-padding-block);
+  --dkds-action-inline-base:var(--dkds-plugin-manager-toolbar-action-padding-inline);
+  padding-block:var(--dkds-action-optic-top,var(--dkds-plugin-manager-toolbar-action-padding-block)) var(--dkds-action-optic-bottom,var(--dkds-plugin-manager-toolbar-action-padding-block));
+  padding-inline:var(--dkds-action-optic-start,var(--dkds-plugin-manager-toolbar-action-padding-inline)) var(--dkds-action-optic-end,var(--dkds-plugin-manager-toolbar-action-padding-inline));
 }
 .plugin-manager-note{
   padding:9px 11px;
@@ -742,8 +744,10 @@ textarea:not(.dkds-field-control):not(.dkds-analysis-workbench *):not(.schema-pa
 .plugin-card-actions button{
   height:var(--dkds-plugin-card-action-height);
   min-height:var(--dkds-plugin-card-action-height);
-  padding-block:var(--dkds-plugin-card-action-padding-block);
-  padding-inline:var(--dkds-plugin-card-action-padding-inline);
+  --dkds-action-block-base:var(--dkds-plugin-card-action-padding-block);
+  --dkds-action-inline-base:var(--dkds-plugin-card-action-padding-inline);
+  padding-block:var(--dkds-action-optic-top,var(--dkds-plugin-card-action-padding-block)) var(--dkds-action-optic-bottom,var(--dkds-plugin-card-action-padding-block));
+  padding-inline:var(--dkds-action-optic-start,var(--dkds-plugin-card-action-padding-inline)) var(--dkds-action-optic-end,var(--dkds-plugin-card-action-padding-inline));
   font-size:var(--plugin-font-meta,11px)
 }
 /* A resource retry is one more ordinary card action, not a compressed label. */

@@ -33,7 +33,10 @@ has('src/styles/structure/sdk-semantic-surfaces.css','.dkds-surface-header:where
 has('src/styles/structure/sdk-semantic-surfaces.css','[data-dkds-unit-template="section-v2"][data-dkds-unit-variant="disclosure"]>summary.dkds-surface-header{ display:list-item; min-block-size:var(--ui-control-h); align-content:center; list-style-position:inside; cursor:pointer; }','native disclosure header layout');
 has('src/styles/structure/metrics.css','--dkds-visual-gap:8px;','visual gap token');
 has('src/styles/structure/metrics.css','--dkds-visual-pad-x:10px;','visual horizontal inset token');
-has('src/styles/structure/super-top-contract.css','.dkds-action-button{min-width:30px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;word-break:keep-all;overflow-wrap:normal;}','action geometry + atomic text');
+const actionCss='src/styles/structure/super-top-contract.css';
+has(actionCss,'.dkds-action-button{--dkds-action-inline-base:10px;--dkds-action-block-base:0px;min-width:30px;', 'action base geometry');
+has(actionCss,'padding-block:var(--dkds-action-optic-top,var(--dkds-action-block-base)) var(--dkds-action-optic-bottom,var(--dkds-action-block-base));','action independent block optics and fallback');
+has(actionCss,'padding-inline:var(--dkds-action-optic-start,var(--dkds-action-inline-base)) var(--dkds-action-optic-end,var(--dkds-action-inline-base));display:inline-flex;align-items:center;justify-content:center;gap:var(--dkds-action-optic-gap,6px);white-space:nowrap;word-break:keep-all;overflow-wrap:normal;}','action optical inline fallback and atomic label');
 has('src/styles/structure/desktop-chrome-geometry.css','.dkds-portable-icon-action{ box-sizing:border-box;width:26px;min-width:26px;max-width:26px;','header icon geometry');
 has('src/styles/structure/sdk-semantic-surfaces.css','.dkds-check{display:flex;align-items:center;gap:7px;font-size:var(--plugin-font-label,12px)}','check gap');
 

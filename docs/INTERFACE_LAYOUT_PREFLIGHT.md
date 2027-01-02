@@ -198,3 +198,22 @@ the keyboard, rotating, opening a native sheet, and leaving/resuming the app.
 Record the renderer position, the native status popover target, both AI light
 stage positions and original screenshot dimensions. The cloud fixture runs
 no instrument measurements and does not use a user's files.
+
+## Ordinary Action optical spacing
+
+Keep a normal labelled action intrinsic. A ContentRow, full-width command, choice, or
+fixed chrome retains its existing width/hit-area contract; Local UI must not add a
+second padding or ink-measurement owner. Core resolves the real font's line box,
+upper/lower glyph ink and side bearings, independently measuring a leading text
+glyph or simple SVG and an optional trailing menu caret. Edge/gap geometry follows
+the local type and density, not a global 16 px rule. The native button remains the
+click and keyboard target; no experiment, theme color or saved setting is changed.
+
+SVG contours are measured for bounded, visible, axis-aligned shapes. Masked,
+rotated, external, unsupported or complex artwork, rich/multiline or unsupported
+label layouts, and compact/icon-only/fused chrome keep their authored fallback;
+do not claim their visible contour was measured. Geometry is read in batches,
+cached per font/label, and invalidated on scoped mutations, font readiness and
+profile changes. The content-width owner consumes pending optics before its one
+natural-width read. Run `node tests/test-action-optical-spacing.js` after building
+the renderer for pixel, click, keyboard, density and Plugin Manager checks.

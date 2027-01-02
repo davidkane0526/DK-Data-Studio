@@ -200,6 +200,7 @@ class LayoutUnitRuntime extends FoundationUnitRuntime {
       if(needsNatural){
         // One batched measurement at max-content, then the real tracks below.
         set(node,'grid-template-columns',`repeat(${children.length||1},max-content)`);
+        globalThis.DKDSActionOptics?.beforeNaturalMeasure(children);
         natural=children.map(child=>Math.ceil(child.getBoundingClientRect().width));
       }
       return policy.items.map((item,index)=>({

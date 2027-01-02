@@ -219,15 +219,19 @@ button.plugin-status-item{cursor:pointer;}
    DKDS UI Infrastructure — plugin-neutral workspace layer
    ========================================================= */
 .dkds-action-group{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;}
-.dkds-action-button{min-width:30px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;word-break:keep-all;overflow-wrap:normal;}.dkds-action-button:disabled{cursor:not-allowed;}
+.dkds-action-button{--dkds-action-inline-base:10px;--dkds-action-block-base:0px;min-width:30px;
+  padding-block:var(--dkds-action-optic-top,var(--dkds-action-block-base)) var(--dkds-action-optic-bottom,var(--dkds-action-block-base));
+  padding-inline:var(--dkds-action-optic-start,var(--dkds-action-inline-base)) var(--dkds-action-optic-end,var(--dkds-action-inline-base));display:inline-flex;align-items:center;justify-content:center;gap:var(--dkds-action-optic-gap,6px);white-space:nowrap;word-break:keep-all;overflow-wrap:normal;}.dkds-action-button:disabled{cursor:not-allowed;}
 /* Core-owned semantic action density. Plugins may request a density on a
    container, but the Core component owner remains the only geometry writer. */
 [data-dkds-action-density="regular"] .dkds-action-button{
   min-height:var(--dkds-action-regular-height,32px);
-  padding-block:var(--dkds-action-regular-padding-block,4px);
+  --dkds-action-block-base:var(--dkds-action-regular-padding-block,4px);
   line-height:1.15;
 }
 
+[data-dkds-action-optics="ink"]>:is(.dkds-action-icon,svg){translate:0 var(--dkds-action-optic-icon-shift,0px)}
+[data-dkds-action-optics="ink"]>.dkds-action-caret{translate:0 var(--dkds-action-optic-caret-shift,0px);margin-inline-start:var(--dkds-action-optic-caret-gap-adjust,0px)}
 .dkds-action-icon{font-size:12px;line-height:1;}.dkds-action-caret{font-size:var(--ui-font-tiny,10px);}.dkds-action-separator{width:1px;height:20px;margin:0 2px;}
 .dkds-ui-workspace{min-width:0;min-height:0;position:relative;}.dkds-ui-region{min-width:0;min-height:0;}
 /* Core layout splitter geometry. Presentation is owned by the visual layer. */
