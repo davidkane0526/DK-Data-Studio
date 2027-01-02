@@ -204,7 +204,10 @@ body.plugin-window-host{
   .dkds-plot-legend-item
 ){
   min-height:var(--dkds-workbench-button-min-height);
-  padding:4px var(--plugin-control-pad-x);
+  --dkds-action-block-base:4px;
+  --dkds-action-inline-base:var(--plugin-control-pad-x);
+  padding-block:var(--dkds-action-optic-top,4px) var(--dkds-action-optic-bottom,4px);
+  padding-inline:var(--dkds-action-optic-start,var(--plugin-control-pad-x)) var(--dkds-action-optic-end,var(--plugin-control-pad-x));
   white-space:nowrap;
 }
 .dkds-analysis-workbench label,

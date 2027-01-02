@@ -117,7 +117,7 @@
     let headers=0,actionsCount=0,fields=0,tabsCount=0;
     const scan=(selector,fn)=>{if(base.matches?.(selector))fn(base);for(const el of base.querySelectorAll(selector))fn(el);};
     scan('.dkds-surface-header,.dkds-plot-view-head,.dkds-group-plot-head,.analysis-chart-title,.trend-card-header,.floating-header',el=>{if(!el.dataset.dkdsComponentIdentity)semantic(el,el.matches('[data-dkds-inspector-header],[data-dkds-surface-kind="inspector"] *')?'inspectorHeader':'panelHeader','','core-runtime');headers++;});
-    scan('button:not(.dkds-field-control)',el=>{if(!el.dataset.dkdsComponentIdentity){if(el.closest('[role="menu"]'))semantic(el,'menuItem','','core-runtime');else if(el.getAttribute('role')==='tab'||el.closest('[role="tablist"]'))semantic(el,'tab','','core-runtime');else semantic(el,'toolbarAction','','core-runtime');}actionsCount++;});
+    scan('button:not(.dkds-field-control)',el=>{if(!el.dataset.dkdsComponentIdentity){if(el.closest('[role="menu"]'))semantic(el,'menuItem','','core-runtime');else if(el.getAttribute('role')==='tab'||el.closest('[role="tablist"]'))semantic(el,'tab','','core-runtime');else semantic(el,'toolbarAction','','core-runtime');}globalThis.DKDSActionOptics?.register(el);actionsCount++;});
     scan('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),select,textarea,.dkds-field-control',el=>{if(!el.dataset.dkdsComponentIdentity)semantic(el,'field','','core-runtime');fields++;});
     scan('[role="tab"]',()=>tabsCount++);
     scan('.dataset-item,.plugin-manager-card,.trend-card,[data-dkds-motion="interactive-card"]',el=>{if(!el.dataset.dkdsMotionRole){el.dataset.dkdsMotionRole='interactive-card';el.dataset.dkdsMotionRoleOwner='core-runtime';}});
@@ -201,7 +201,7 @@
     if(domObserverCleanup)return;
     const hub=window.DKDSDOMMutationHub;
     if(!hub?.subscribe)return;
-    domObserverCleanup=hub.subscribe('core.components.hydration',records=>{for(const record of records)for(const node of record.addedNodes||[])queueHydration(node);},{childList:true,subtree:true});
+    domObserverCleanup=hub.subscribe('core.components.hydration',records=>{for(const record of records)for(const node of record.addedNodes||[])queueHydration(node);if(records.some(r=>r.removedNodes?.length))globalThis.DKDSActionOptics?.prune();},{childList:true,subtree:true});
   };
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else queueMicrotask(start);
 })();

@@ -1,3 +1,7 @@
+# 3.72.127
+
+- Resolve ordinary Action spacing from the actual text and icon ink at the current font size. Preserve assigned layout widths, native hit targets and compact title-bar controls; update content-row measurement in the same frame as a language change.
+
 # 3.72.126
 
 Tauri Preview application version: 0.1.64.

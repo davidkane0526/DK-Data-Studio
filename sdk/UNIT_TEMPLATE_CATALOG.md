@@ -113,8 +113,9 @@ Selectors: `:root`, `.dkds-action-button`
 | `headerPlacementMinWidthPx` | 34 |
 | `headerPlotMinWidthPx` | 30 |
 | `headerPadInlinePx` | 8 |
-Source files: `src/styles/structure/super-top-contract.css`, `src/styles/structure/desktop-chrome-geometry.css`
+Source files: `src/core/ui/action-optics.js`, `src/styles/structure/super-top-contract.css`, `src/styles/structure/desktop-chrome-geometry.css`
 Selectors: `.dkds-action-button`, `[data-dkds-action-density="regular"] .dkds-action-button`, `.dkds-portable-icon-action`, `.dkds-portable-placement-trigger`, `.dkds-plot-view-action`
+Runtime note: Core measures visible label, glyph and plain SVG ink for ordinary actions; static values are CSS fallback and minimum click budgets, not fixed final optical insets.
 
 ### header
 

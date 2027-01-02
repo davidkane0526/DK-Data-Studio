@@ -392,7 +392,9 @@
       ]
     },
     "action": {
+      "runtime": "Core measures visible label, glyph and plain SVG ink for ordinary actions; static values are CSS fallback and minimum click budgets, not fixed final optical insets.",
       "files": [
+        "src/core/ui/action-optics.js",
         "src/styles/structure/super-top-contract.css",
         "src/styles/structure/desktop-chrome-geometry.css"
       ],
