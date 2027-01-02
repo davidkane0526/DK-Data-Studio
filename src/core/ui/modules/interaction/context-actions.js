@@ -126,7 +126,12 @@ const menuRemove=(el,property)=>StyleGate.remove(el,property,{owner:CONTEXT_MENU
       this.owner=owner;this.container=resolveElement(container);this.spec={...spec};this.actions=[];this.state={};this.cleanups=[];this.menu=null;
       if(!this.container)throw new Error('ActionGroup container not found.');
       this.container.classList.add('dkds-action-group','dkds-integrated-action-group','dkds-material-role-control');
-      const separatedHeader=this.container.classList.contains('dkds-plugin-header-actions')||spec.integrated===false;
+      // An ordinary dynamic Action uses a single-button wrapper for its menu,
+      // registration and lifecycle, not for a second border or material surface.
+      const singleUnit=this.container.dataset.dkdsUnitTemplate==='action-v2'&&
+        !this.container.parentElement?.closest?.('.dkds-integrated-action-group,.dkds-portable-header,.dkds-surface-header,.floating-header,.dkds-group-plot-head,.dkds-plot-view-head,.analysis-chart-title');
+      const separatedHeader=this.container.classList.contains('dkds-plugin-header-actions')||
+        spec.integrated===false||(spec.integrated===undefined&&singleUnit);
       if(separatedHeader){
         this.container.classList.add('dkds-separated-action-group');
         this.container.classList.remove('dkds-integrated-action-group','dkds-material-role-control');

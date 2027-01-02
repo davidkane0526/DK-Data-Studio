@@ -100,6 +100,24 @@ module.exports=async({evaluate,size,click,press,pixels,coarse})=>{
   });
   assert.equal(result.manager.chrome,0);assert.ok(result.manager.measured.length);
   assert.ok(result.manager.measured.every(pair=>pair[1]==='ink'&&Math.abs(pair[2]-pair[3])<=2),JSON.stringify(result.manager));
+  // Re-scan real Unit products twice: a factory's quiet/destructive intent must
+  // survive shell mutations. A lone Action is not a second painted control.
+  const families=await evaluate(()=>{
+    const h=document.createElement('section');document.body.append(h);
+    const u=DKDSUI.createScope('fixture.pixel-actions',{root:h}).unitTemplates;
+    const solitary=u.action.create(h,{id:'single',label:'Page',menu:()=>[]}).element;
+    const grouped=u.toolbar.create(h,{variant:'segmented'}).element;
+    const ordinary=u.toolbar.create(h,{variant:'ordinary'}).element;
+    const factory=document.createElement('button');factory.className='dkds-plot-view-action';
+    factory.dataset.dkdsComponentVariant='quiet';factory.dataset.dkdsComponentVariantOwner='core-plot-view';h.append(factory);
+    const row=u.action.create(h,{id:'remove',label:'−',direct:true}).button;
+    DKDSUIParts.markRowButton(row,'remove');
+    for(let i=0;i<3;i++)DKDSSemanticUI.assign(h);
+    const data=[solitary.classList.contains('dkds-integrated-action-group'),grouped.matches('.dkds-segmented-command-group'),ordinary.matches('.dkds-segmented-command-group'),
+      factory.dataset.dkdsComponentVariant,factory.dataset.dkdsComponentVariantOwner,row.dataset.dkdsComponentVariant,row.dataset.dkdsRowButton];
+    h.remove();return data;
+  });
+  assert.deepEqual(families,[false,true,false,'quiet','core-plot-view','destructive','remove']);
   console.log('Native Action optical geometry PASS',JSON.stringify(result));
 };
 if(require.main===module)run(__filename);

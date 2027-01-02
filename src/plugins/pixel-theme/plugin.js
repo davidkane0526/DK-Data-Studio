@@ -1,4 +1,4 @@
-DKDSPlugins.define({"id":"com.dkds.theme.pixel","name":"Pixel","version":"1.0.0","apiVersion":"1.19.0","entry":"plugin.js","pluginType":"theme","requiresCore":["ui.theme"],"description":"奶油白底、粉色按键与薄荷色树列表的浅色像素主题。","scripts":["plugin.js"],"enabled":true,"order":34,"capabilities":["ui.theme"]}, async ctx => {
+DKDSPlugins.define({"id":"com.dkds.theme.pixel","name":"Pixel","version":"1.1.0","apiVersion":"1.19.0","entry":"plugin.js","pluginType":"theme","requiresCore":["ui.theme"],"description":"双模式像素主题：浅色奶油白、深色暮紫，配粉色按键与薄荷点缀。","scripts":["plugin.js"],"enabled":true,"order":34,"capabilities":["ui.theme"]}, async ctx => {
   // Palette roles, not page selectors. The scientific series and scales stay native.
   const ink='#30263E',soft='#57475B',edge='#715466',key='#FF96D1',paper='#FFFAED',
     cream='#FFE7A2',lilac='#DBCCF3',mint='#CBE8BB',aqua='#ABE5E2',selected='#FFA7CD',
@@ -61,6 +61,87 @@ DKDSPlugins.define({"id":"com.dkds.theme.pixel","name":"Pixel","version":"1.0.0"
     }
     components[id]={...base,variants};
   }
+  const flatFinish={
+    material:{materialBlur:0,materialBlurStrong:0,materialSaturation:1,materialTintOpacity:1,materialNoiseOpacity:0,
+      specularHighlight:'transparent',innerHighlight:'transparent',glassEdge:'transparent'},
+    motion:{motionFast:0,motionNormal:0,motionSlow:0,easeStandard:'linear',easeEmphasized:'linear',hoverLift:0,pressScale:1},
+    effects:{headerGradientStart:'transparent',headerGradientEnd:'transparent',accentGlow:'transparent',edgeGlow:'transparent',
+      ambientTint:'transparent',glowIntensity:0,glowRadius:0,gradientDirection:'horizontal'}
+  };
+
+  // Ink and mint are reserved for small surfaces. Large panes remain low-chroma charcoal
+  // so a long instrument session is legible without the candy-bright diagnostic palette.
+  function nightMode(){
+    const ink='#F1EBF4',softInk='#C5B9CE',darkInk='#281C29',
+      canvas='#181720',paper='#22212E',rack='#2A2735',rail='#1D2628',line='#776D82',
+      berry='#F3A3CA',darkPink='#62354E',roseInk='#FFDAEB',mintInk='#B8E4D9',focus='#99DBCD',shade='#100E17';
+    const keyShadow='1px 2px 0 '+shade,pressed='inset 0 2px 0 #271B2B',selected='inset 0 -2px 0 #BC739A';
+    const tokens={
+      canvas,surface:paper,surfaceSoft:'#292732',surfaceHover:'#333441',surfaceElevated:'#302D3D',surfaceSidebar:rail,
+      controlBg:'#302D3B',controlHover:'#3D3A48',divider:'#544C5F',dividerHover:'#B09BAC',
+      controlBorder:line,controlBorderHover:focus,scrollbar:'#606070',scrollbarHover:'#A79DB1',
+      text:ink,textSoft:softInk,muted:'#B5AABB',accent:berry,accentHover:'#FFBDDA',accentSoft:'#462B3C',
+      accentAlt:'#A8CFCB',accentAltHover:mintInk,accentAltSoft:'#293E40',focus,
+      success:'#B4D7AB',successSoft:'#2A3A32',warning:'#E9CD94',warningSoft:'#40352F',
+      danger:'#FFB1B9',dangerSoft:'#4B2B37',info:'#A9D4EE',infoSoft:'#2C3746',
+      selectionSurface:darkPink,selectionText:roseInk,selectionBorder:'#CB83AC',activeSurface:'#70415A',activeText:'#FFEAF2',
+      disabledSurface:'#373240',disabledText:'#B9ACBF',shadow1:keyShadow,shadow2:'2px 2px 0 '+shade,
+      shadowFloat:'3px 3px 0 '+shade,radius:2,radiusLg:3
+    };
+    // Use the same semantic slots, variants, radii and capability gates as the light set.
+    // Each tone has its own idle/hover text pairing (in particular the light primary key).
+    const rolePaint={chrome:rack,sidebar:rail,surface:paper,elevated:'#302D3D',popover:'#302B3A',control:'#302D3B',floating:'#2B3541'};
+    const darkRoles={};
+    for(const [id,light] of Object.entries(roles)){
+      const r=darkRoles[id]={surface:rolePaint[id],border:id==='sidebar'?'#526A66':id==='surface'?'#50495B':line,text:ink};
+      if('radius' in light)Object.assign(r,{radius:light.radius,shadow:light.shadow==='none'?'none':'2px 2px 0 '+shade});
+    }
+    // Fill, hover, edge, foreground. Quiet/action/selection remain distinguishable
+    // even when a disabled or focused field is adjacent to a pink command button.
+    const tones={
+      shell:[rack,'#383544','#71657A',ink],
+      tree:['#293A37','#334B44','#5A7970',mintInk],
+      tray:['#2A3338','#34454A','#637779','#D3E6E2'],
+      raised:['#3D3449','#494055','#847493','#EADDF6'],
+      field:['#22222E','#2C303A','#82768B',ink],
+      quiet:['#3A3331','#483D36','#927D70','#F4DEC1'],
+      rose:['#60334F','#703F5B','#BE80A3',roseInk],
+      primary:[berry,'#FFC0DC','#F8C8E1',darkInk],
+      selected:[darkPink,'#72425B','#CD87AD',roseInk],
+      active:['#70415A','#784962','#DF97B9','#FFEAF2'],
+      info:['#2B3A49','#344A5B','#739CBD','#C9E5F7'],
+      success:['#293D33','#344E41','#779A7A','#C5E5B9'],
+      danger:['#4A2C38','#603741','#AF7885','#FFD2D9'],
+      stratum:['#333041','#3D394D','#716780','#E6DCEF'],
+      rail:[rail,'#2B3B3D','#566D68',mintInk],
+      base:[paper,'#34323E',line,ink]
+    };
+    const defaults={tab:'raised',toolbarAction:'rose',toolbarGroup:'tray',panelHeader:'stratum',inspectorHeader:'raised',
+      menuItem:'base',chip:'quiet',statusBar:'shell',floatingChrome:'tray',field:'field',treeRow:'tree'};
+    const quietTones={toolbarGroup:'tray',panelHeader:'stratum',inspectorHeader:'stratum',menuItem:'base',
+      statusBar:'shell',floatingChrome:'tray',field:'field',treeRow:'rail'};
+    const variantTones={selected:'selected',active:'active',quiet:'quiet',primary:'primary',secondary:'raised',
+      destructive:'danger',danger:'danger',info:'info',success:'success',warning:'quiet'};
+    function paint(tone,radius,lifted,name){
+      const [surface,surfaceHover,border,text]=tones[tone];
+      return {surface,surfaceHover,surfaceActive:tokens.activeSurface,surfaceSelected:darkPink,
+        text,textSoft:tone==='primary'?'#4B3343':tone==='active'?'#E4C9D8':softInk,textActive:tokens.activeText,textSelected:roseInk,
+        border,borderHover:focus,borderActive:tokens.selectionBorder,indicator:border,radius,
+        shadow:name==='selected'?selected:name==='active'?pressed:lifted?keyShadow:'none',
+        shadowHover:lifted?'1px 2px 0 '+shade:'none',shadowActive:pressed,shadowSelected:selected};
+    }
+    const darkComponents={};
+    for(const [id,light] of Object.entries(components)){
+      const lifted=['toolbarAction','tab','chip'].includes(id);
+      const base=darkComponents[id]=paint(defaults[id],light.radius,lifted);
+      base.variants={};
+      for(const name of Object.keys(light.variants)){
+        const tone=(name==='quiet'&&quietTones[id])||variantTones[name];
+        base.variants[name]=paint(tone,light.radius,lifted,name);
+      }
+    }
+    return {tokens,appearance:{roles:darkRoles,components:darkComponents},...flatFinish};
+  }
   const profile=ctx.ui.theme.register('default',{
     label:'Pixel',metadata:{family:'pixel',contract:'3.10.0'},
     recipes:{chrome:'clear',sidebar:'clear',surface:'clear',elevated:'clear',popover:'clear',control:'clear',floating:'clear'},
@@ -81,14 +162,9 @@ DKDSPlugins.define({"id":"com.dkds.theme.pixel","name":"Pixel","version":"1.0.0"
           radius:2,radiusLg:3
         },
         appearance:{roles,components},
-        material:{materialBlur:0,materialBlurStrong:0,materialSaturation:1,materialTintOpacity:1,materialNoiseOpacity:0,
-          specularHighlight:'transparent',innerHighlight:'transparent',glassEdge:'transparent'},
-        motion:{motionFast:0,motionNormal:0,motionSlow:0,easeStandard:'linear',easeEmphasized:'linear',hoverLift:0,pressScale:1},
-        effects:{headerGradientStart:'transparent',headerGradientEnd:'transparent',accentGlow:'transparent',edgeGlow:'transparent',
-          ambientTint:'transparent',glowIntensity:0,glowRadius:0,gradientDirection:'horizontal'}
+        ...flatFinish
       },
-      // This is an intentionally light theme; never apply its light paint in dark mode.
-      dark:{}
+      dark:nightMode()
     }
   });
   let lease=null;

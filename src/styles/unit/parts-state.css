@@ -217,20 +217,13 @@
 [data-dkds-header="compact"] .dkds-plot-view-head{
  box-sizing:border-box;height:35px;min-height:35px;max-height:35px
 }
-/* The + and - of a parameter row: opaque edges, the minus red, both drawn as lines. */
+/* A row action differs by icon and semantic variant, not by a fixed local
+   paint recipe. Native enabled/disabled, hover and keyboard states stay with
+   Component Appearance; leave room for header-specific geometry below. */
 button:where(:not(.dkds-field-control))[data-dkds-row-button]{
- --dkds-row-add:var(--dkds-light-action-tone,rgb(15 159 154));--dkds-row-remove:var(--danger,rgb(210 59 69));--dkds-row-base:var(--surface-primary,white);
- box-sizing:border-box;border-radius:6px;box-shadow:none;opacity:1
-}
-/* In a title bar the + and - sit on the bar's own colour: a thin tint of their colour, not a solid block. */
-:where(.dkds-surface-header) button:where(:not(.dkds-field-control))[data-dkds-row-button]{--dkds-row-base:transparent}
-button:where(:not(.dkds-field-control))[data-dkds-row-button="add"]{
- color:var(--dkds-row-add);
- background:color-mix(in srgb,var(--dkds-row-add) 10%,var(--dkds-row-base)) padding-box
+ box-sizing:border-box
 }
 button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]{
- color:var(--dkds-row-remove);border:1px solid color-mix(in srgb,var(--dkds-row-remove) 55%,var(--dkds-row-base));
- background:color-mix(in srgb,var(--dkds-row-remove) 9%,var(--dkds-row-base)) padding-box;
  block-size:28px;min-block-size:28px;max-block-size:28px;padding-block:0
 }
 /* In a title bar the + and - are smaller: no taller than the title line, so the bar keeps its height and a bar
@@ -246,9 +239,6 @@ button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]:not(:empt
 }
 button:where(:not(.dkds-field-control))[data-dkds-row-button]::after{
  content:'';position:absolute;inset:0;margin:auto;inline-size:var(--dkds-row-glyph,10px);block-size:1px;background:currentColor;pointer-events:none
-}
-button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]::after{
- background:var(--dkds-row-remove)
 }
 button:where(:not(.dkds-field-control))[data-dkds-row-button="add"]::before{
  content:'';position:absolute;inset:0;margin:auto;inline-size:1px;block-size:var(--dkds-row-glyph,10px);background:currentColor;pointer-events:none

@@ -146,6 +146,10 @@
     const component=resolveComponent(el);if(component?.definition?.expectedRole)return component.definition.expectedRole;
     return resolveMaterialRole(component?.target||el);
   }
+  // Core factories also author variants outside the component builder. Do not
+  // re-label their declarations as inferred: the next scan would erase quiet
+  // (or destructive) from native toolbar, scientific plot and dialog controls.
+  const factoryVariantOwners=new Set(['core-dialog','core-portable-view','core-plot-view','core-scientific-navigation']);
   function assignElement(el){
     if(!el?.dataset)return false;
     let changed=false;
@@ -161,7 +165,7 @@
       if(el.dataset.dkdsComponentIdentityOwner!=='core-runtime'){el.dataset.dkdsComponentIdentityOwner='core-runtime';changed=true;}
     }
     const context=componentContextOf(el);if(context){if(el.dataset.dkdsComponentContext!==context){el.dataset.dkdsComponentContext=context;changed=true;}if(el.dataset.dkdsComponentContextOwner!=='core-runtime'){el.dataset.dkdsComponentContextOwner='core-runtime';changed=true;}}
-    const explicitVariant=el.dataset.dkdsComponentVariantOwner==='core-component'&&String(el.dataset.dkdsComponentVariant||'').trim();
+    const explicitVariant=(el.dataset.dkdsComponentVariantOwner==='core-component'||factoryVariantOwners.has(el.dataset.dkdsComponentVariantOwner))&&(COMPONENT_VARIANT_MAP[componentId]||[]).includes(el.dataset.dkdsComponentVariant);
     if(!explicitVariant){
       const variant=variantOf(el,componentId);
       if(variant){

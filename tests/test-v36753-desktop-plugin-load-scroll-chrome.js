@@ -47,7 +47,7 @@ const appearance=read('src/styles/theme/component-appearance.css');
 const chromeGeometry=read('src/styles/structure/desktop-chrome-geometry.css');
 assert(workspace.includes('--dkds-header-action-height:22px;')&&workspace.includes('height:28px;'),'Compact scientific titlebars must retain a 22 px action slot inside the 28 px title strip.');
 assert(chromeGeometry.includes('align-items:center')&&chromeGeometry.includes('height:var(--dkds-header-action-height,26px);'),'Canonical Desktop Chrome Geometry must center the slot-driven action hit region.');
-assert(appearance.includes('--dkds-titlebar-action-radius:6px'));
+assert(appearance.includes('--dkds-titlebar-action-radius:var(--dkui-component-toolbar-action-variant-quiet-radius,var(--dkui-component-toolbar-action-radius,6px))'),'The theme owns quiet header radius; unthemed fallback remains 6px.');
 
 // NOTE: the former v3.67.53 scroll "gate" only searched for a CSS selector and
 // therefore produced a false positive when an inline runtime containment rule
