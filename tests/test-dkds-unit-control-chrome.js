@@ -48,6 +48,8 @@ legend(view,'fixed-items');view.plot=plot();card.append(view.plot);legend(view,'
 assert.equal(old.getAttribute('data-dkds-plot-legend-chrome'),null);legend(view,null);
 assert.equal(view.plot.getAttribute('data-dkds-plot-legend-chrome'),null);
 const css=['parts-base','parts-look'].map(name=>fs.readFileSync(p.join(__dirname,'../src/styles/unit',name+'.css'),'utf8')).join('\n');
-assert.match(css,/row-action-chrome="cell"[^{}]+:has\(>button:disabled\)\{opacity:\.4\}/);
+assert.doesNotMatch(css,/row-action-chrome="cell"[^{}]+:has\(>button:disabled\)\{opacity:[^}]+\}/);
+const paint=fs.readFileSync(p.join(__dirname,'../src/styles/theme/component-appearance.css'),'utf8');
+assert.match(paint,/\[data-dkds-component-identity="toolbarAction"\]\[data-dkds-component-variant\]:is\(:disabled,[^{]+\{\s*background:var\(--dkui-disabled-surface\);color:var\(--dkui-disabled-text\);/);
 assert.doesNotMatch(css,/dkts-|keithley|4200/);
 console.log('Opt-in standard chrome validates anatomy, scopes/reset markers and leaves native state untouched.');

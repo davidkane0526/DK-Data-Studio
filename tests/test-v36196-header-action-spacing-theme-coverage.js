@@ -24,7 +24,7 @@ const ter=read('src/plugins/ter-analysis/unit-presentation.js');
 // adjacent labels/icons from visually merging into one segmented capsule.
 assert(actions.includes("classList.add('dkds-action-group','dkds-integrated-action-group','dkds-material-role-control')"),
   'ActionGroup must preserve the integrated default contract.');
-assert(actions.includes("this.container.classList.contains('dkds-plugin-header-actions')||spec.integrated===false"),
+assert(actions.replace(/\s/g,'').includes("this.container.classList.contains('dkds-plugin-header-actions')||spec.integrated===false||(spec.integrated===undefined&&singleUnit)"),
   'Plugin header ActionGroups must opt into the separated header contract.');
 assert(actions.includes("classList.add('dkds-separated-action-group')")&&actions.includes("classList.remove('dkds-integrated-action-group','dkds-material-role-control')"),
   'Separated header groups must remove nested integrated/material ownership.');

@@ -14,7 +14,11 @@ assert(nativeWorkspace.includes('overscroll-behavior-y:auto'),'Native Mobile ver
 // 3.72.111: reviewed Core Theme 3.10 semantic ownership, scoped Gallery
 // modes, measured coverage and disabled/pressed/focus consumption. Preserve
 // the exact reviewed implementation and verify state/owner semantics below.
-assert.strictEqual(treeDigest(walk('src/core/theme')),'3b8478b1ffab37cfd016f39fcdac7751782ef9943cff9608757eb8e7238c2e7d','Core Theme differs from the reviewed 3.72.111 semantic appearance ownership baseline.');
+// 3.72.128 keeps validated variants from the plot, portable, dialog and scientific factories after a second semantic scan.
+assert.strictEqual(treeDigest(walk('src/core/theme')),'16747bf0e7d56860cfdd36785fae4cea8d7b35feb6ffd130097a45ec81e7076f','Core Theme differs from the reviewed 3.72.128 factory-variant baseline.');
+const registry=read('src/core/theme/semantic-registry.js');
+assert(registry.includes('factoryVariantOwners.has(el.dataset.dkdsComponentVariantOwner)')&&registry.includes('(COMPONENT_VARIANT_MAP[componentId]||[]).includes(el.dataset.dkdsComponentVariant)'),
+  'Factory intent must be attributed and valid for the component, not arbitrary plug-in data.');
 const terCss=read('src/plugins/ter-analysis/plugin.css');
 for(const token of ['min-width:118px;width:135px','min-width:105px;width:112px','width:min(860px,100%)','width:min(760px,100%)','grid-template-rows:auto auto auto minmax(320px,1fr)','min-height:38px'])assert(terCss.replace(/\s+/g,'').includes(token.replace(/\s+/g,'')),`TER accepted source-detail geometry missing: ${token}`);
 assert(!/(?:^|[;{}]\s*)(?:background(?:-color)?|color|border(?:-[\w-]+)?|box-shadow|text-shadow|font(?:-family|-size|-weight)?)\s*:/mi.test(terCss),'TER source-parity stylesheet may own geometry only, never visual paint.');
