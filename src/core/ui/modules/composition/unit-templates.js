@@ -28,7 +28,10 @@ class UnitTemplateRuntime extends ScientificUnitRuntime {
     this.section=Object.freeze({create:(host,spec={})=>{assertUnitVariant('section',spec.variant||spec.role||'controls');return this.createSection(host,spec);}});
     this.layout=Object.freeze({create:(host,spec={})=>{assertUnitVariant('layout',spec.variant||'stack');return this.createLayout(host,spec);},apply:(target,spec={})=>{assertUnitVariant('layout',spec.variant||'stack');return this.applyLayout(target,spec);},recipes:LAYOUT_RECIPES,geometryValues:ACCEPTED_LAYOUT_GEOMETRY_VALUES,breakpoints:ACCEPTED_LAYOUT_BREAKPOINTS,fieldGrid:setFieldGrid,treeChrome:setTreeChrome,rowActionChrome:setRowActionChrome});
     this.header=Object.freeze({create:(host,spec={})=>{assertUnitVariant('header',spec.variant||spec.kind||'panel');return this.createHeader(host,spec);},panelChrome:setPanelHeaderChrome,railChrome:setRailHeaderChrome});
-    this.toolbar=Object.freeze({create:(host,spec={})=>{assertUnitVariant('toolbar',spec.variant||'ordinary');return this.createToolbar(host,spec);},contribute:(spec={})=>this.contribute('toolbar',spec)});
+    this.toolbar=Object.freeze({create:(host,spec={})=>{assertUnitVariant('toolbar',spec.variant||'ordinary');
+      const toolbar=this.createToolbar(host,spec);
+      if(spec.variant==='segmented')toolbar.element.classList.add('dkds-segmented-command-group');
+      return toolbar;},contribute:(spec={})=>this.contribute('toolbar',spec)});
     this.action=Object.freeze({create:(host,spec={})=>{if(spec.variant)assertUnitVariant('action',spec.variant);return this.createAction(host,spec);},listEntry:setActionListEntry,presentation:setActionPresentation});
     this.actionRow=Object.freeze({create:(host,spec={})=>{assertUnitVariant('actionRow',spec.variant||'wrap');return this.createActionRow(host,spec);}});
     this.tabs=Object.freeze({create:(host,spec={})=>{assertUnitVariant('tabs',spec.variant||'standard');return this.createTabs(host,spec);},chrome:setTabsChrome});

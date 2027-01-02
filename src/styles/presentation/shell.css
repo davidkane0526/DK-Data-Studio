@@ -164,6 +164,8 @@ body.dkds-modern-ui ::selection{background:var(--dkui-selection-surface);color:v
 
 /* Shell: low-contrast surfaces with a small physical separation from the canvas. */
 body.dkds-modern-ui .version{color:var(--dkui-muted)}
+/* An actionable version is not passive metadata; use its button foreground in all states. */
+body.dkds-modern-ui .dkds-version-trigger>.version{color:inherit;-webkit-text-fill-color:currentColor}
 body.dkds-modern-ui .brand-mark{
   border:0;
   padding:1px;

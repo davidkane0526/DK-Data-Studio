@@ -217,3 +217,8 @@ cached per font/label, and invalidated on scoped mutations, font readiness and
 profile changes. The content-width owner consumes pending optics before its one
 natural-width read. Run `node tests/test-action-optical-spacing.js` after building
 the renderer for pixel, click, keyboard, density and Plugin Manager checks.
+
+## Pixel action families and owner boundary
+- A single ordinary Action owns one painted button. A wrapper used for a menu or subscription is not a second integrated toolbar. Keep explicit furnished/compound controls and scientific title bars integrated.
+- Toolbar actions with the same explicit, valid Core-authored variant keep it after repeated semantic scans. Quiet actions do not silently become primary; add, delete and disabled states inherit the matching theme tokens.
+- Opt a real mutually exclusive mode switch into the segmented Toolbar Unit instead of globally repainting arbitrary button groups. Button-label descendants (including the version badge) inherit the control foreground; do not substitute a generic muted body color.

@@ -669,7 +669,7 @@ button:where(:not(.dkds-field-control))[data-dkds-row-button="remove"]:not(:disa
 select.dkds-field-control[data-dkds-field-select-fit="bounded"]{max-width:100%}
 /* Table-specific grid placement remains in the caller's domain layer. */
 [data-dkds-row-action-chrome="cluster"]{align-self:end;justify-content:end;min-block-size:28px}
-[data-dkds-row-action-chrome="cell"]:has(>button:disabled){opacity:.4}
+/* The disabled row action owns its own theme paint. Do not fade the parent a second time. */
 
 /* Opt-in base geometry. Host/domain refinements in the following layers keep
    their precedence, e.g. a grid body which becomes a row in a named container. */

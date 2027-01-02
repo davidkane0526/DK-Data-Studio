@@ -405,7 +405,16 @@
   });
  }
  // The small + and - at the end of a parameter row.
- function markRowButton(element,kind){element?.setAttribute?.('data-dkds-row-button',kind);return element;}
+ function markRowButton(element,kind){
+  element?.setAttribute?.('data-dkds-row-button',kind);
+  // A row insertion is a secondary action, a removal is destructive; inherit
+  // the same semantic state/disabled paint as all other actions.
+  if(element?.dataset&&(kind==='add'||kind==='remove')){
+   element.dataset.dkdsComponentVariant=kind==='remove'?'destructive':'secondary';
+   element.dataset.dkdsComponentVariantOwner='core-component';
+  }
+  return element;
+ }
  // 'line': title and tools share one line, the title shortens first. 'compact': 35 px title bars inside.
  function markHeader(element,kind){element?.setAttribute?.('data-dkds-header',kind);return element;}
  // A parameter field at the dense row height.

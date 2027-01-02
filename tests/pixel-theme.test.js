@@ -31,13 +31,34 @@ function contrast(a,b){
     }
     assert.ok(contrast(t.disabledText,t.disabledSurface)>=4.5);assert.ok(contrast(t.focus,t.surface)>=3);
     assert.deepEqual(scientific.seriesPalette,[]);assert.deepEqual(dark.scientific.seriesPalette,[]);
-    assert.deepEqual(dark.tokens,{});assert.deepEqual(dark.appearance,{roles:{},components:{}});
-    assert.deepEqual(dark.motion,{});assert.deepEqual(dark.material.base,{});assert.deepEqual(dark.effects,{});
+    // Independently authored dark profile, with the same public contract and flat pixel geometry.
+    const {tokens:d,appearance:night}=dark;
+    assert.equal(d.canvas,'#181720');assert.equal(d.accent,'#F3A3CA');assert.equal(night.components.toolbarAction.variants.quiet.surface,'#3A3331');
+    assert.deepEqual(Object.keys(d).sort(),Object.keys(t).sort());
+    assert.deepEqual(Object.keys(night.roles).sort(),Object.keys(roles).sort());
+    assert.deepEqual(Object.keys(night.components).sort(),Object.keys(c).sort());
+    for(const [id,r] of Object.entries(night.roles)){
+      assert.equal(r.radius,roles[id].radius);
+      assert.notEqual(r.surface,roles[id].surface);assert.ok(contrast(r.text,r.surface)>=4.5,id+' dark role contrast');
+    }
+    for(const [id,part] of Object.entries(night.components)){
+      assert.deepEqual(Object.keys(part.variants).sort(),Object.keys(c[id].variants).sort());
+      for(const [name,v] of Object.entries({normal:part,...part.variants})){
+        for(const [fg,bg] of [['text','surface'],['textSoft','surface'],['text','surfaceHover'],['textActive','surfaceActive'],['textSelected','surfaceSelected']])
+          assert.ok(contrast(v[fg],v[bg])>=4.5,id+'/'+name+' dark '+fg+' on '+bg);
+        assert.equal(v.radius,c[id].radius);
+      }
+    }
+    for(const bg of ['canvas','surface','controlBg','surfaceSidebar'])assert.ok(contrast(d.focus,d[bg])>=3);
+    for(const [a,b] of [['text','canvas'],['textSoft','surface'],['disabledText','disabledSurface'],['accent','canvas'],['success','successSoft'],['danger','dangerSoft'],['warning','warningSoft'],['info','infoSoft']])
+      assert.ok(contrast(d[a],d[b])>=4.5,a+' on '+b);
+    const day=C.resolveProfile(profile,'light');
+    assert.deepEqual(dark.motion,day.motion);assert.deepEqual(dark.material,day.material);assert.deepEqual(dark.effects,day.effects);
     provider.deactivate();assert.equal(disposals,1);
   }
   const built=require('../scripts/generate-plugin-index').buildPluginIndexSource();
   const rows=built.plugins.filter(p=>p.id===manifest.id);assert.equal(rows.length,1);assert.equal(rows[0].source,'builtin');
   assert.deepEqual(rows[0].styleSources,[]);assert.equal(rows[0].manifest.pluginType,'theme');
   assert.ok(!built.plugins.some(p=>p.id==='com.dkds.theme.control-inspector'));
-  console.log('PASS Pixel opt-in, palette / text contrast across 4 capability combinations, independent diagnostic, neutral dark');
+  console.log('PASS Pixel opt-in, palette / text contrast across 4 capability combinations, independent diagnostic, dual-mode semantic + contrast parity');
 })().catch(e=>{console.error(e);process.exitCode=1;});

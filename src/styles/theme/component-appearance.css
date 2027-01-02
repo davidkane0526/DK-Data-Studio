@@ -269,7 +269,7 @@ body.dkds-modern-ui :where(
   [data-dkds-component-identity="panelHeader"],
   [data-dkds-component-identity="inspectorHeader"]
 ) [data-dkds-component-identity="toolbarAction"]{
-  --dkds-titlebar-action-radius:6px;
+  --dkds-titlebar-action-radius:var(--dkui-component-toolbar-action-variant-quiet-radius,var(--dkui-component-toolbar-action-radius,6px));
   --dkds-titlebar-action-surface-hover:var(--dkui-component-toolbar-action-variant-quiet-surface-hover,color-mix(in srgb,var(--dkui-control-hover) 62%,transparent));
   --dkds-titlebar-action-border-hover:transparent;
   --dkds-titlebar-action-shadow-hover:0 1px 2px color-mix(in srgb,var(--dkui-text) 18%,transparent);
